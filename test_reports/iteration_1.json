@@ -1,0 +1,30 @@
+{
+  "summary": "Backend: 26/26 pytest cases passed covering webhook security (401/422), symbol normalization, idempotency (duplicate), setup lifecycle (fill→open, tp→closed with correct R, breakeven→SL=0R, cancel), rejected_phase, emergency pause, skipped_risk, stats/all+demo, chart-data H4+W (synthetic OANDA fallback), trade chart PNG, demo signal, decision patch, settings get/put, telegram test (400 no chat), CSV import with duplicates, pine. Frontend: dashboard+system-status+demo-signal-button+emergency-pause toggle+journal-table+journal-row-0→trade-drawer+drawer tabs (live/w/tg)+statistics heatmap-grid+heatmap-row click+heatmap-metric-pf+import+settings+pine (webhook-url, webhook-secret='br45...', pine-code 16670 chars) all working.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "TradeDrawer", "issues": ["Radix Dialog accessibility warnings: 'DialogContent requires a DialogTitle' and missing Description/aria-describedby. Add VisuallyHidden DialogTitle+Description for screen reader compliance."]},
+      {"screen": "PineScript – Секрет вебхука", "issues": ["Yellow-on-dark #eab308 secret text has low contrast; also before /settings fetch resolves the box appears empty for ~1s. Consider rendering placeholder/skeleton or caching from parent."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_fvg_trader.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "(nice-to-have) Add DialogTitle+Description or VisuallyHidden wrappers to TradeDrawer SheetContent to silence Radix a11y warnings.",
+    "(nice-to-have) Show skeleton for webhook-secret while /api/settings is loading on Pine page."
+  ],
+  "critical_code_review_comments": [
+    "server.py:_ingest – HTTPException raised inside a non-FastAPI function is fine, but process_event doesn't check whether event payload for non-setup includes setup_bar / sanity data; orphan events silently return {status: orphan}. Consider explicit 404 for lifecycle events referencing unknown trades.",
+    "trades.py:process_event – housekeeping uses setup_bar/1000 timestamp comparison; works but if setup_bar is 0 (e.g. demo_history/backtest import) trade would be auto-cancelled instantly — currently filtered via status=pending AND source=live so OK; keep this invariant.",
+    "stats.compute returns defaultdict(dict) for matrix; FastAPI will serialize fine but exposing defaultdict can surprise consumers (OK here).",
+    "DELETE /api/trades 'source' is Literal but queries don't require admin auth (per spec no auth) — ensure this remains intentional in production."
+  ],
+  "updated_files": ["/app/backend/tests/test_fvg_trader.py"],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "100% of tested flows"},
+  "test_credentials": "Webhook secret: br45BLQtO65Pu7MMfnziMd7H (from /app/backend/.env). No auth in app.",
+  "seed_data_creation": "Tests created a few live trades on CHFJPY/GBPUSD/AUDUSD/NZDUSD plus one demo signal and 2 CSV-imported backtest trades on EURUSD. Pause toggled briefly then restored to OFF.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend fully green via pytest at /app/backend/tests/test_fvg_trader.py. Fixture uses CHFJPY (JPY cross, cur not saturated) because initial DB already had ~2.5% USD/EUR exposure making EURUSD-based lifecycle fixtures fail with skipped_risk. If retesting on a fresh DB, EURUSD would work too. Keep pause OFF at end. Telegram chat_id intentionally empty → telegram/test returns 400 and charts_status=no_chat; this is expected."
+}

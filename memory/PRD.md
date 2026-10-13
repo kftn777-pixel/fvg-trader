@@ -1,0 +1,27 @@
+# FVG Trader v1.1 — PRD
+
+## Original problem
+Pine v5 strategy in TradingView finds setups (S1 correction W→H4, S2/S3 trend, R-C/R-A range) on all chosen pairs and sends events to a backend. Backend keeps journal & stats per pair × strategy, renders its own charts (W FVG yellow, D FVG orange, H4 FVG blue, fractals purple, dark) with nearest weekly fractals, sends to Telegram with entry explanation. Risk limit per currency, idempotency, webhook secret, TV IP allowlist, emergency pause, limit cancel after 6 H4 bars, gap-skip, OANDA fallback (text first, charts later). Stats heatmap, slices, equity curves, fractal-vs-fixed target, CSV import, bot-vs-me.
+
+## User choices
+28 OANDA FX + XAUUSD · Telegram bot token given (chat_id pending) · OANDA creds pending · no auth · TV plan unknown.
+
+## Architecture
+FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, telegram_client.py, pine/fvg_trader.pine) + MongoDB (trades, events [unique key], settings, candle_cache) · React (CRA JS) + Tailwind + shadcn + lightweight-charts + recharts.
+
+## Implemented (2026-06)
+- Webhook /api/webhook/tradingview: secret, IP allowlist, idempotency, pause, phase check, per-currency risk → skipped_risk
+- Lifecycle setup/fill/breakeven/tp/sl/cancel/gap_skip, R calc, auto-cancel of stale limits, charts retry queue
+- Telegram text (HTML + ✓/✗ checklist) then album H4(120)/W1(60) via mplfinance; replies for follow-up events
+- Market analysis: Williams fractals p=2 confirmed, FVG with partial mitigation, nearest unswept W fractals (52w), phase
+- OANDA v20 candles with Mongo cache + stale fallback; synthetic DEMO candles when no token (MOCKED)
+- Stats: heatmap matrix, slices, equity portfolio/pair, target compare, bot-vs-me, <30 sample flag
+- CSV import (Strategy Tester list of trades), demo signal/history generator
+- UI pages: Terminal, Journal+drawer, Statistics, Import CSV, Pine Script, Settings
+- Pine v5 script (S1,S2,S3,R-C,R-A, BE, cancels, gap-skip, alert JSON) — not compiled in TV yet
+
+## Backlog
+- P0: user to set Telegram chat_id (Settings → «Найти чат») and OANDA demo token/account
+- P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing
+- P1: forward-test 2–3 months; backtest import per pair
+- P2: re-entry tracking for range on backend, alerts quota helper

@@ -72,7 +72,13 @@ export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
   return (
     <Sheet open={!!tradeId} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" data-testid="trade-drawer" className="w-full sm:w-[80vw] sm:max-w-none bg-[#0a0a0a] border-l border-[#262626] overflow-y-auto scroll-thin">
-        {!t ? <div className="font-mono text-xs text-neutral-500 animate-pulse">загрузка…</div> : (
+        {!t ? (
+          <div>
+            <SheetTitle className="sr-only">Сделка</SheetTitle>
+            <SheetDescription className="sr-only">Загрузка сделки</SheetDescription>
+            <div className="font-mono text-xs text-neutral-500 animate-pulse">загрузка…</div>
+          </div>
+        ) : (
           <>
             <SheetHeader className="mb-4">
               <SheetTitle className="font-display font-black tracking-tight text-2xl flex items-center gap-3">
