@@ -1,0 +1,113 @@
+import io
+from bisect import bisect_left
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import mplfinance as mpf  # noqa: E402
+import pandas as pd  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
+from core import PHASE_NAMES, STRATEGY_NAMES  # noqa: E402
+
+BG = "#0a0a0a"
+COL = {"w": "#eab308", "d": "#f97316", "h4": "#3b82f6", "frac": "#a855f7"}
+STYLE = mpf.make_mpf_style(
+    base_mpf_style="nightclouds", facecolor=BG, figcolor=BG, edgecolor="#262626", gridstyle="",
+    marketcolors=mpf.make_marketcolors(up="#22c55e", down="#ef4444", wick="inherit", edge="inherit"),
+    rc={"axes.labelcolor": "#a3a3a3", "xtick.color": "#737373", "ytick.color": "#a3a3a3", "font.size": 9},
+)
+
+
+def _df(c):
+    return pd.DataFrame(
+        {"Open": [x["o"] for x in c], "High": [x["h"] for x in c], "Low": [x["l"] for x in c], "Close": [x["c"] for x in c]},
+        index=pd.to_datetime([x["t"] for x in c], unit="s"),
+    )
+
+
+def _zones(ax, zones, times, color, label, alpha=0.2):
+    n = len(times)
+    y0, y1 = ax.get_ylim()
+    for z in zones:
+        if z["top"] < y0 or z["bottom"] > y1:
+            continue
+        x0 = max(bisect_left(times, z["t"]), 0) - 0.5
+        ax.add_patch(Rectangle((x0, z["bottom"]), n - x0, z["top"] - z["bottom"], facecolor=color, alpha=alpha,
+                               edgecolor=color, linewidth=0.6))
+        ax.text(n - 0.5, (z["top"] + z["bottom"]) / 2, f" {label}", color=color, fontsize=7, va="center", clip_on=True)
+
+
+def _png(fig):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=110, facecolor=BG, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _hline(ax, n, price, color, text, ls="--"):
+    ax.axhline(price, color=color, linestyle=ls, linewidth=1)
+    ax.text(0, price, f"{text} {price:.5g}", color=color, fontsize=8, va="bottom",
+            bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+
+
+def render_h4(ctx, trade=None):
+    view = ctx["h4"][-120:]
+    times = [x["t"] for x in view]
+    lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
+                         datetime_format="%d.%m", xrotation=0, ylabel="")
+    ax = axes[0]
+    levels = [lo, hi]
+    rng = hi - lo
+    for f, name in ((ctx["frac_up"], "W фрактал ↑"), (ctx["frac_down"], "W фрактал ↓")):
+        if f and lo - rng * 1.5 < f["price"] < hi + rng * 1.5:
+            _hline(ax, len(view), f["price"], COL["frac"], name, ":")
+            levels.append(f["price"])
+    if trade:
+        _hline(ax, len(view), trade["entry"], "#ffffff", "Вход", "-")
+        _hline(ax, len(view), trade["sl"], "#ef4444", "Стоп", "-")
+        _hline(ax, len(view), trade["tp"], "#22c55e", "Тейк", "-")
+        levels += [trade["entry"], trade["sl"], trade["tp"]]
+        ax.text(0.99, 0.97, f"R:R 1:{trade.get('rr', 0):.2f}", transform=ax.transAxes, ha="right", va="top",
+                color="#fff", fontsize=11, bbox={"facecolor": "#1a1a1a", "edgecolor": "#262626"})
+    pad = (max(levels) - min(levels)) * 0.05
+    ax.set_ylim(min(levels) - pad, max(levels) + pad)
+    _zones(ax, ctx["fvg_w"], times, COL["w"], "W FVG", 0.16)
+    _zones(ax, ctx["fvg_d"], times, COL["d"], "D FVG", 0.2)
+    _zones(ax, [z for z in ctx["fvg_h4"] if z["t"] >= times[0]], times, COL["h4"], "H4 FVG", 0.25)
+    title = f"{ctx['symbol']} · H4"
+    if trade:
+        title += f" · {STRATEGY_NAMES.get(trade['strategy'], trade['strategy'])} · {trade['direction'].upper()}"
+    if ctx["source"] == "demo":
+        title += "   [DEMO DATA]"
+    ax.set_title(title, color="#fff", loc="left", fontsize=11)
+    return _png(fig)
+
+
+def render_w1(ctx):
+    view = ctx["w"][-60:]
+    times = [x["t"] for x in view]
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
+                         datetime_format="%m.%y", xrotation=0, ylabel="")
+    ax = axes[0]
+    lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
+    levels = [lo, hi] + [f["price"] for f in (ctx["frac_up"], ctx["frac_down"]) if f]
+    pad = (max(levels) - min(levels)) * 0.04
+    ax.set_ylim(min(levels) - pad, max(levels) + pad)
+    _zones(ax, ctx["fvg_w"], times, COL["w"], "W FVG", 0.2)
+    off = len(ctx["w"]) - len(view)
+    for f in ctx["w_highs"]:
+        if f["i"] >= off:
+            ax.scatter(f["i"] - off, f["price"] * 1.001, marker="v", color=COL["frac"], s=28, alpha=0.4 if f["swept"] else 1)
+    for f in ctx["w_lows"]:
+        if f["i"] >= off:
+            ax.scatter(f["i"] - off, f["price"] * 0.999, marker="^", color=COL["frac"], s=28, alpha=0.4 if f["swept"] else 1)
+    for f, name in ((ctx["frac_up"], "Ближ. W фрактал ↑"), (ctx["frac_down"], "Ближ. W фрактал ↓")):
+        if f:
+            _hline(ax, len(view), f["price"], COL["frac"], name, ":")
+    ph = ctx["phase"]
+    arrow = {"up": " ↑", "down": " ↓"}.get(ph["bias"], "")
+    ax.text(0.01, 0.97, f"Фаза: {PHASE_NAMES[ph['phase']]}{arrow}", transform=ax.transAxes, va="top", color="#fff",
+            fontsize=12, bbox={"facecolor": "#1a1a1a", "edgecolor": COL["frac"]})
+    title = f"{ctx['symbol']} · W1" + ("   [DEMO DATA]" if ctx["source"] == "demo" else "")
+    ax.set_title(title, color="#fff", loc="left", fontsize=11)
+    return _png(fig)

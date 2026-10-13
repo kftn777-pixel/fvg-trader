@@ -1,0 +1,79 @@
+{
+  "app_name": "FVG Trader v1.1",
+  "language": "Russian",
+  "theme": "dark",
+  "typography": {
+    "primary_font": "Chivo, sans-serif",
+    "body_font": "IBM Plex Sans, sans-serif",
+    "mono_font": "JetBrains Mono, monospace",
+    "rules": [
+      "NEVER use Inter for headings.",
+      "Use JetBrains Mono for all financial figures, balances, metrics, and timestamps.",
+      "Use tracking-tight for all headings."
+    ]
+  },
+  "colors": {
+    "background": "#0a0a0a",
+    "surface": "#111111",
+    "surface_elevated": "#1a1a1a",
+    "border": "#262626",
+    "primary": "#3b82f6",
+    "chart_colors": {
+      "w_fvg": "#eab308",
+      "d_fvg": "#f97316",
+      "h4_fvg": "#3b82f6",
+      "fractals": "#a855f7"
+    },
+    "text": {
+      "primary": "#ffffff",
+      "secondary": "#a3a3a3",
+      "muted": "#737373"
+    }
+  },
+  "visual_enhancers": {
+    "borders": "1px solid #262626 on all cards and tables. Grid borders for technical look.",
+    "shadows": "Minimal ambient shadows. Rely on 1px borders for separation.",
+    "surfaces": "Solid flat colors. NEVER use glassmorphism on data components."
+  },
+  "layouts": {
+    "dashboard": "High Density Grid (Mode B). grid-cols-1 md:grid-cols-3 lg:grid-cols-4 with gap-4.",
+    "padding": "Internal card padding p-4 to p-6. Container padding p-6.",
+    "sidebar_or_nav": "Sticky header with solid background (#0a0a0a) and 1px bottom border. DO NOT use transparent headers."
+  },
+  "components": {
+    "table": "Dense table (Shadcn JS). Sticky headers, mono-spaced data cells, hover row highlights (#1a1a1a).",
+    "drawer": "Dark backdrop (#000000/80), solid dark surface. Width 80vw on desktop.",
+    "heatmap": "CSS Grid matrix. Dynamic cell backgrounds from deep red to dark green depending on Win Rate.",
+    "tabs": "Technical tabs. Border-bottom highlight for active state. No pill backgrounds.",
+    "buttons": "Sharp corners or rounded-sm. Explicit hover states.",
+    "toast": "Use Sonner for all notifications. Dark theme configured."
+  },
+  "data_visualization": {
+    "lightweight_charts": "Strict dark theme. Background #0a0a0a. Grid lines hidden. Rectangles for FVGs with specific opacities.",
+    "recharts": "Equity curves: stroke #3b82f6, fill #3b82f6/20. Tooltip must have background #111111 and border #262626."
+  },
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
+    "Create depth through layered design elements with z-index hierarchy.",
+    "You MUST NOT apply universal transition. Eg: transition: all.",
+    "You MUST NOT center align the app container, ie do not add .App { text-align: center; } in the css file.",
+    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style.",
+    "NEVER: use AI assistant Emoji characters like 🤖🧠💭💡🔮🎯 etc for icons.",
+    "Every interaction needs micro-animations - hover states, transitions.",
+    "Subtle grain textures, custom cursors, selection states, and loading animations: separates good from extraordinary.",
+    "Use sonner for toasts. Sonner component are located in /app/src/components/ui/sonner.jsx.",
+    "All interactive and key informational elements MUST include a data-testid attribute to facilitate robust automated testing."
+  ],
+  "instructions_to_main_agent": [
+    "Use React + CRA + Tailwind + Shadcn UI (JS). Do not use TypeScript (.tsx), stick to .js/.jsx.",
+    "Implement exact UI language: Russian.",
+    "Ensure Dashboard layout displays status, pause toggle, and recent signals.",
+    "Create Journal table. Clicking a row opens a Drawer with Lightweight Charts + Telegram images + Checklist (Bot vs Me).",
+    "Render the specific Pine-strategy setups chart: Dark background, W FVG (yellow), D FVG (orange), H4 FVG (blue), Fractals (purple).",
+    "Build Statistics views: Heatmap matrix (pair x strategy), slice filters, equity curves (Recharts), and target comparison.",
+    "Create CSV import functionality from Strategy Tester.",
+    "Create Settings page: Pairs list, risk limit/currency, webhook secret, IP allowlist, Telegram chat ID, OANDA creds.",
+    "Create Pine script page: Code viewer + copy button, webhook URL display, JSON template display.",
+    "NEVER use transparent backgrounds for dropdowns or floating elements.",
+    "Apply data-testid to all core interactive elements (e.g., data-testid='settings-save-button', data-testid='journal-row-1')."
+  ]
+}

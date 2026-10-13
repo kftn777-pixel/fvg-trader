@@ -1,0 +1,63 @@
+import { NavLink, Outlet } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, OctagonPause, Play } from "lucide-react";
+import { toast } from "sonner";
+import { api, errMsg } from "@/lib/api";
+
+const NAV = [
+  { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
+  { to: "/journal", label: "Журнал", icon: BookOpen, id: "nav-journal" },
+  { to: "/stats", label: "Статистика", icon: BarChart3, id: "nav-stats" },
+  { to: "/import", label: "Импорт CSV", icon: Upload, id: "nav-import" },
+  { to: "/pine", label: "Pine Script", icon: Code2, id: "nav-pine" },
+  { to: "/settings", label: "Настройки", icon: Cog, id: "nav-settings" },
+];
+
+const PauseButton = () => {
+  const [paused, setPaused] = useState(null);
+  useEffect(() => { api.get("/settings").then((r) => setPaused(r.data.paused)); }, []);
+  const toggle = async () => {
+    try {
+      const r = await api.post("/settings/pause", null, { params: { paused: !paused } });
+      setPaused(r.data.paused);
+      window.dispatchEvent(new Event("fvg:refresh"));
+      toast(r.data.paused ? "Аварийная пауза включена" : "Торговля возобновлена");
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+  if (paused === null) return null;
+  return (
+    <button data-testid="emergency-pause-toggle" onClick={toggle}
+      className={`flex items-center gap-2 px-3 py-1.5 text-xs font-mono uppercase tracking-wider border rounded-sm transition-colors duration-200 ${paused ? "bg-red-600 border-red-500 text-white hover:bg-red-500" : "border-neutral-700 text-neutral-300 hover:border-red-500 hover:text-red-400"}`}>
+      {paused ? <Play className="w-3.5 h-3.5" /> : <OctagonPause className="w-3.5 h-3.5" />}
+      {paused ? "Пауза · снять" : "Аварийная пауза"}
+    </button>
+  );
+};
+
+export const Layout = () => (
+  <div className="relative z-10 min-h-screen">
+    <header className="sticky top-0 z-40 bg-[#0a0a0a] border-b border-[#262626]">
+      <div className="flex items-center gap-6 px-6 h-14">
+        <div className="flex items-center gap-2 shrink-0" data-testid="app-logo">
+          <div className="w-6 h-6 grid grid-cols-2 gap-[2px]">
+            <span className="bg-[#eab308]" /><span className="bg-[#f97316]" /><span className="bg-[#3b82f6]" /><span className="bg-[#a855f7]" />
+          </div>
+          <span className="font-display font-black tracking-tight text-lg">FVG<span className="text-neutral-500">/</span>TRADER</span>
+          <span className="font-mono text-[10px] text-neutral-500 border border-neutral-800 px-1">v1.1</span>
+        </div>
+        <nav className="flex items-center gap-1 overflow-x-auto scroll-thin">
+          {NAV.map(({ to, label, icon: Icon, id }) => (
+            <NavLink key={to} to={to} end data-testid={id}
+              className={({ isActive }) => `flex items-center gap-2 px-3 h-14 text-sm border-b-2 whitespace-nowrap transition-colors duration-200 ${isActive ? "border-[#3b82f6] text-white" : "border-transparent text-neutral-400 hover:text-white"}`}>
+              <Icon className="w-4 h-4" />{label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="ml-auto"><PauseButton /></div>
+      </div>
+    </header>
+    <main className="px-6 py-6 max-w-[1600px]">
+      <Outlet />
+    </main>
+  </div>
+);

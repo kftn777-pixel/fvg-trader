@@ -1,0 +1,387 @@
+import asyncio
+import logging
+import os
+import random
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Literal, Optional
+
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import PlainTextResponse, Response
+from pydantic import BaseModel, Field
+from starlette.middleware.cors import CORSMiddleware
+
+from core import ROOT, PAIRS, STRATEGIES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso
+from candles import market_context, CandlesUnavailable
+from charts import render_h4, render_w1
+from trades import process_event, exposure, housekeeping_loop, deliver_charts
+from stats import compute, parse_strategy_csv
+import telegram_client as tg
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+log = logging.getLogger("server")
+
+app = FastAPI(title="FVG Trader")
+api = APIRouter(prefix="/api")
+
+EventType = Literal["setup", "fill", "breakeven", "tp", "sl", "cancel", "gap_skip"]
+
+
+class WebhookEvent(BaseModel):
+    secret: Optional[str] = None
+    symbol: str
+    strategy: Literal["S1", "S2", "S3", "R-C", "R-A"]
+    event: EventType
+    bar_time: int
+    setup_bar: Optional[int] = None
+    direction: Optional[Literal["long", "short"]] = None
+    order_type: Optional[Literal["market", "limit"]] = "limit"
+    entry: Optional[float] = None
+    sl: Optional[float] = None
+    tp: Optional[float] = None
+    rr: Optional[float] = None
+    risk_pct: Optional[float] = None
+    phase: Optional[str] = "undefined"
+    phase_bias: Optional[str] = None
+    spread: float = 0.0
+    target_type: Literal["fractal", "fixed"] = "fixed"
+    tight: bool = False
+    price: Optional[float] = None
+    reason: Optional[str] = None
+    checklist: Dict[str, bool] = Field(default_factory=dict)
+
+
+class Decision(BaseModel):
+    user_decision: Optional[Literal["took", "skipped"]] = None
+    user_result_r: Optional[float] = None
+    user_note: Optional[str] = None
+
+
+class SettingsPatch(BaseModel):
+    pairs: Optional[List[str]] = None
+    risk_limit_pct: Optional[float] = None
+    default_risk_pct: Optional[float] = None
+    paused: Optional[bool] = None
+    ip_allowlist: Optional[bool] = None
+    telegram_chat_id: Optional[str] = None
+    telegram_enabled: Optional[bool] = None
+    oanda_token: Optional[str] = None
+    oanda_account: Optional[str] = None
+    oanda_env: Optional[Literal["practice", "live"]] = None
+    limit_cancel_bars: Optional[int] = None
+
+
+def _client_ip(req: Request):
+    fwd = req.headers.get("x-forwarded-for")
+    return fwd.split(",")[0].strip() if fwd else (req.client.host if req.client else "")
+
+
+def _public_settings(s):
+    token, acct, env = oanda_creds(s)
+    out = {k: v for k, v in s.items() if k != "oanda_token"}
+    out["oanda_configured"] = bool(token)
+    out["oanda_token_masked"] = (token[:4] + "…" + token[-4:]) if token else ""
+    out["telegram_bot_configured"] = bool(os.environ.get("TELEGRAM_BOT_TOKEN"))
+    out["webhook_secret"] = os.environ["WEBHOOK_SECRET"]
+    out["tv_ips"] = TV_IPS
+    return out
+
+
+async def _ingest(ev: dict):
+    ev["symbol"] = norm_symbol(ev["symbol"])
+    if ev["event"] == "setup" and None in (ev.get("direction"), ev.get("entry"), ev.get("sl"), ev.get("tp")):
+        raise HTTPException(422, "setup требует direction, entry, sl, tp")
+    return await process_event({k: v for k, v in ev.items() if k != "secret"})
+
+
+@api.get("/")
+async def root():
+    return {"app": "FVG Trader", "status": "ok"}
+
+
+@api.post("/webhook/tradingview")
+async def webhook(ev: WebhookEvent, request: Request):
+    s = await get_settings()
+    if ev.secret != os.environ["WEBHOOK_SECRET"]:
+        raise HTTPException(401, "invalid secret")
+    ip = _client_ip(request)
+    if s["ip_allowlist"] and ip not in TV_IPS:
+        await db.rejected.insert_one({"ip": ip, "at": now_iso(), "symbol": ev.symbol})
+        raise HTTPException(403, f"ip {ip} not allowed")
+    if norm_symbol(ev.symbol) not in s["pairs"]:
+        raise HTTPException(422, "символ не в списке пар")
+    return await _ingest(ev.model_dump())
+
+
+@api.get("/overview")
+async def overview():
+    s = await get_settings()
+    counts = {}
+    async for r in db.trades.aggregate([{"$match": {"source": {"$ne": "backtest"}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
+        counts[r["_id"]] = r["n"]
+    token, _, _ = oanda_creds(s)
+    return {
+        "paused": s["paused"], "counts": counts, "exposure": await exposure(), "risk_limit_pct": s["risk_limit_pct"],
+        "pairs": len(s["pairs"]), "oanda": bool(token), "telegram_chat": bool(s["telegram_chat_id"]),
+        "events_total": await db.events.count_documents({}),
+        "pending_charts": await db.trades.count_documents({"charts_status": "pending"}),
+    }
+
+
+@api.get("/trades")
+async def list_trades(symbol: Optional[str] = None, strategy: Optional[str] = None, status: Optional[str] = None,
+                      source: Optional[str] = None, limit: int = Query(300, le=5000)):
+    q = {}
+    if symbol:
+        q["symbol"] = symbol
+    if strategy:
+        q["strategy"] = strategy
+    if status:
+        q["status"] = status
+    if source:
+        q["source"] = source
+    return await db.trades.find(q, {"_id": 0}).sort("setup_time", -1).to_list(limit)
+
+
+@api.get("/trades/{tid}")
+async def get_trade(tid: str):
+    t = await db.trades.find_one({"id": tid}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "not found")
+    return t
+
+
+@api.patch("/trades/{tid}/decision")
+async def set_decision(tid: str, d: Decision):
+    r = await db.trades.update_one({"id": tid}, {"$set": d.model_dump()})
+    if not r.matched_count:
+        raise HTTPException(404, "not found")
+    return await get_trade(tid)
+
+
+@api.post("/trades/{tid}/resend")
+async def resend(tid: str):
+    await get_trade(tid)
+    await deliver_charts(tid)
+    return await get_trade(tid)
+
+
+@api.delete("/trades")
+async def purge(source: Literal["demo", "backtest", "live"]):
+    r = await db.trades.delete_many({"source": source})
+    if source in ("demo", "live"):
+        await db.events.delete_many({"payload.source": source} if source == "demo" else {"payload.source": {"$exists": False}})
+    return {"deleted": r.deleted_count}
+
+
+@api.get("/trades/{tid}/chart/{tf}")
+async def trade_chart(tid: str, tf: Literal["h4", "w1"]):
+    t = await get_trade(tid)
+    try:
+        ctx = await market_context(t["symbol"])
+    except CandlesUnavailable as e:
+        raise HTTPException(503, f"OANDA недоступна: {e}")
+    png = await asyncio.to_thread(render_h4 if tf == "h4" else render_w1, *((ctx, t) if tf == "h4" else (ctx,)))
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=600"})
+
+
+def _zone(z):
+    return {"t": z["t"], "top": z["top"], "bottom": z["bottom"], "dir": z["dir"], "partial": z.get("partial", False)}
+
+
+@api.get("/chart-data/{symbol}")
+async def chart_data(symbol: str, tf: Literal["H4", "W"] = "H4"):
+    try:
+        ctx = await market_context(norm_symbol(symbol))
+    except CandlesUnavailable as e:
+        raise HTTPException(503, f"OANDA недоступна: {e}")
+    candles = ctx["h4"][-300:] if tf == "H4" else ctx["w"][-80:]
+    t0 = candles[0]["t"]
+    frac = [{"t": f["t"], "price": f["price"], "kind": k, "swept": f["swept"]}
+            for k, arr in (("high", ctx["w_highs"]), ("low", ctx["w_lows"])) for f in arr if f["t"] >= t0] if tf == "W" else []
+    return {
+        "symbol": ctx["symbol"], "source": ctx["source"], "tf": tf,
+        "candles": [{"time": c["t"], "open": c["o"], "high": c["h"], "low": c["l"], "close": c["c"]} for c in candles],
+        "fvg": {"w": [_zone(z) for z in ctx["fvg_w"]],
+                "d": [_zone(z) for z in ctx["fvg_d"]] if tf == "H4" else [],
+                "h4": [_zone(z) for z in ctx["fvg_h4"] if z["t"] >= t0] if tf == "H4" else []},
+        "fractals": frac,
+        "frac_up": ctx["frac_up"]["price"] if ctx["frac_up"] else None,
+        "frac_down": ctx["frac_down"]["price"] if ctx["frac_down"] else None,
+        "phase": ctx["phase"],
+    }
+
+
+@api.get("/stats")
+async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", strategy: Optional[str] = None, symbol: Optional[str] = None):
+    q = {} if source == "all" else {"source": source}
+    if strategy:
+        q["strategy"] = strategy
+    if symbol:
+        q["symbol"] = symbol
+    trades = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
+    res = compute(trades)
+    res["pairs"] = (await get_settings())["pairs"]
+    res["strategies"] = STRATEGIES
+    return res
+
+
+@api.post("/import/csv")
+async def import_csv(file: UploadFile = File(...), symbol: str = Form(...), strategy: Optional[str] = Form(None),
+                     risk_amount: Optional[float] = Form(None)):
+    text = (await file.read()).decode("utf-8", errors="ignore")
+    try:
+        trades, risk = parse_strategy_csv(text, norm_symbol(symbol), strategy or None, risk_amount)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    inserted = 0
+    for t in trades:
+        r = await db.trades.update_one({"key": t["key"]}, {"$setOnInsert": t}, upsert=True)
+        inserted += 1 if r.upserted_id else 0
+    return {"parsed": len(trades), "inserted": inserted, "duplicates": len(trades) - inserted, "risk_amount": risk}
+
+
+@api.get("/settings")
+async def read_settings():
+    return _public_settings(await get_settings())
+
+
+@api.put("/settings")
+async def update_settings(p: SettingsPatch):
+    patch = {k: v for k, v in p.model_dump().items() if v is not None}
+    if "pairs" in patch:
+        patch["pairs"] = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x)]
+    if "oanda_token" in patch or "oanda_env" in patch:
+        await db.candle_cache.delete_many({})
+    return _public_settings(await save_settings(patch))
+
+
+@api.post("/settings/pause")
+async def toggle_pause(paused: bool = Query(...)):
+    s = await save_settings({"paused": paused})
+    await db.audit.insert_one({"action": "pause" if paused else "resume", "at": now_iso()})
+    return {"paused": s["paused"]}
+
+
+@api.get("/telegram/detect-chat")
+async def detect_chat():
+    try:
+        return {"chats": await tg.get_updates()}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, str(e))
+
+
+@api.post("/telegram/test")
+async def telegram_test():
+    s = await get_settings()
+    if not s["telegram_chat_id"]:
+        raise HTTPException(400, "Не задан chat_id")
+    try:
+        mid = await tg.send_text(s["telegram_chat_id"], "<b>FVG Trader</b>\nТестовое сообщение ✓")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, str(e))
+    return {"ok": True, "message_id": mid}
+
+
+@api.get("/oanda/test")
+async def oanda_test(symbol: str = "EURUSD"):
+    from candles import get_candles
+    try:
+        c, src = await get_candles(norm_symbol(symbol), "H4", 10)
+    except CandlesUnavailable as e:
+        raise HTTPException(502, str(e))
+    return {"source": src, "last": c[-1] if c else None}
+
+
+class DemoSignal(BaseModel):
+    symbol: str = "EURUSD"
+    strategy: Literal["S1", "S2", "S3", "R-C", "R-A"] = "S1"
+
+
+CHECKS = {
+    "S1": ["Снят W фрактал", "H4 FVG сформирован", "Стоп за H4 фракталом", "Фаза = коррекция"],
+    "S2": ["D закрылась телом за D FVG", "H4 FVG в сторону тренда", "Тейк до W FVG ≥ 2R", "Спред в норме"],
+    "S3": ["Тренд W", "H4 FVG", "Нет D FVG в 0.8–1.2R", "Цель W фрактал ≥ 2R"],
+    "R-C": ["Боковик подтверждён", "Девиация границы H4", "Возврат телом в диапазон", "Перезаход не использован"],
+    "R-A": ["Боковик подтверждён", "Девиация границы H4", "Вход на девиации", "Перезаход не использован"],
+}
+
+
+@api.post("/demo/signal")
+async def demo_signal(d: DemoSignal):
+    sym = norm_symbol(d.symbol)
+    try:
+        ctx = await market_context(sym)
+    except CandlesUnavailable as e:
+        raise HTTPException(503, str(e))
+    ph = ctx["phase"]
+    direction = "short" if ph["bias"] == "down" else ("long" if ph["bias"] == "up" else random.choice(["long", "short"]))
+    sign = 1 if direction == "long" else -1
+    entry = ctx["price"]
+    risk = ctx["atr_h4"] * 1.2
+    sl = entry - sign * risk
+    frac = ctx["frac_up"] if direction == "long" else ctx["frac_down"]
+    frac_r = abs(frac["price"] - entry) / risk if frac else None
+    tight = bool(frac_r and frac_r < 2)
+    rr = 2.0 if d.strategy in ("S1", "S2") else (2.0 if tight else 3.0)
+    tp = entry + sign * risk * rr
+    bar = int(datetime.now(timezone.utc).timestamp() // 14400 * 14400 * 1000) + random.randint(1, 9999)
+    checks = {k: random.random() > 0.15 for k in CHECKS[d.strategy]}
+    return await process_event({
+        "symbol": sym, "strategy": d.strategy, "event": "setup", "bar_time": bar, "direction": direction,
+        "order_type": "market" if d.strategy in ("S1", "R-A") else "limit", "entry": entry, "sl": sl, "tp": tp, "rr": rr,
+        "phase": ph["phase"] if ph["phase"] != "undefined" else "range", "phase_bias": ph["bias"],
+        "spread": 1.2 * (0.01 if sym.endswith("JPY") else 0.0001), "target_type": "fractal" if d.strategy == "S3" and frac else "fixed",
+        "tight": tight, "checklist": checks, "source": "demo",
+    })
+
+
+@api.post("/demo/history")
+async def demo_history(n: int = Query(400, le=3000)):
+    rnd = random.Random()
+    now = datetime.now(timezone.utc)
+    docs = []
+    wr = {"S1": 0.42, "S2": 0.38, "S3": 0.33, "R-C": 0.5, "R-A": 0.44}
+    for _ in range(n):
+        st = rnd.choice(STRATEGIES)
+        sym = rnd.choice(PAIRS)
+        tgt = "fractal" if st == "S3" and rnd.random() < 0.7 else "fixed"
+        rr = 3.0 if st == "S3" and rnd.random() < 0.6 else 2.0
+        win = rnd.random() < wr[st]
+        res = rr if win else (0.0 if rnd.random() < 0.12 else -1.0)
+        t = now - timedelta(hours=rnd.randint(4, 24 * 365))
+        docs.append({
+            "id": new_id(), "key": f"{sym}|{st}|demo-{new_id()}", "symbol": sym, "strategy": st,
+            "direction": rnd.choice(["long", "short"]), "order_type": "limit", "entry": 1.0, "sl": 0.99, "tp": 1.0 + 0.01 * rr,
+            "rr": rr, "risk_pct": 1.0, "phase": "range" if st.startswith("R") else rnd.choice(["trend", "correction"]),
+            "phase_bias": None, "spread": 0, "target_type": tgt, "tight": rr == 2.0 and st == "S3", "checklist": {},
+            "source": "demo", "setup_bar": 0, "setup_time": t.isoformat(), "closed_time": (t + timedelta(hours=rnd.randint(8, 96))).isoformat(),
+            "status": "closed", "be": res == 0.0, "result_r": res, "outcome": "tp" if win else "sl", "events": [],
+            "user_decision": rnd.choice([None, None, "took", "skipped"]), "user_result_r": None,
+            "charts_status": "none", "tg_message_id": None, "created_at": now_iso(),
+        })
+    await db.trades.insert_many(docs)
+    return {"inserted": len(docs)}
+
+
+@api.get("/events")
+async def events(limit: int = Query(50, le=500)):
+    return await db.events.find({}, {"_id": 0}).sort("received_at", -1).to_list(limit)
+
+
+@api.get("/pine", response_class=PlainTextResponse)
+async def pine():
+    return (ROOT / "pine" / "fvg_trader.pine").read_text(encoding="utf-8")
+
+
+app.include_router(api)
+app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+@app.on_event("startup")
+async def startup():
+    await db.events.create_index("key", unique=True)
+    await db.trades.create_index("key", unique=True)
+    await db.trades.create_index("id", unique=True)
+    await db.trades.create_index([("setup_time", -1)])
+    asyncio.create_task(housekeeping_loop())

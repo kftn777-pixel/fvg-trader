@@ -1,0 +1,363 @@
+//@version=5
+// FVG Trader v1.1 — фракталы, FVG (W/D/H4), фаза рынка, ближайшие W фракталы,
+// стратегии S1/S2/S3/R-C/R-A. Только закрытие бара, без lookahead.
+// Запускать на H4. Один alert() на пару: Условие → "Any alert() function call".
+strategy("FVG Trader v1.1", overlay=true, pyramiding=5, process_orders_on_close=true,
+     default_qty_type=strategy.percent_of_equity, default_qty_value=10, calc_on_every_tick=false)
+
+// ───────── Inputs (все пороги — от mintick или ATR)
+secret     = input.string("CHANGE_ME", "Секрет вебхука")
+riskPct    = input.float(1.0, "Риск на сделку, %", step=0.1)
+fracP      = input.int(2, "Фрактал Williams, period", minval=1)
+lookbackW  = input.int(52, "Глубина поиска W фракталов, недель")
+minFvgAtr  = input.float(0.1, "Мин. размер FVG, ×ATR своего ТФ", step=0.05)
+devAtr     = input.float(0.15, "Мин. фитиль девиации, ×ATR H4", step=0.05)
+slBufAtr   = input.float(0.1, "Буфер стопа, ×ATR H4", step=0.05)
+spreadPts  = input.float(12, "Спред, в mintick")
+cancelBars = input.int(6, "Отмена лимита через N свечей H4")
+armBars    = input.int(30, "Окно ожидания H4 FVG после триггера, свечей")
+rangeLen   = input.int(30, "Длина боковика H4, свечей")
+useS1 = input.bool(true, "S1 Коррекция W→H4")
+useS2 = input.bool(true, "S2 Тренд (этап 2)")
+useS3 = input.bool(true, "S3 Тренд (этап 3)")
+useRC = input.bool(true, "R-C Боковик консервативный")
+useRA = input.bool(true, "R-A Боковик агрессивный")
+
+if barstate.isfirst and timeframe.period != "240"
+    runtime.error("FVG Trader: запускайте стратегию на H4")
+
+atrH4  = ta.atr(14)
+spread = spreadPts * syminfo.mintick
+slBuf  = slBufAtr * atrH4 + spread
+WEEK   = 7 * 86400000
+
+// ───────── HTF данные: только закрытые бары ([1] + lookahead_on = без перерисовки)
+[wH1, wL1, wH3, wL3, wAtr, wPH, wPL, wPT] = request.security(syminfo.tickerid, "W",
+     [high[1], low[1], high[3], low[3], ta.atr(14)[1], ta.pivothigh(high, fracP, fracP)[1], ta.pivotlow(low, fracP, fracP)[1], time[1 + fracP]],
+     lookahead=barmerge.lookahead_on)
+[dO1, dH1, dL1, dC1, dH3, dL3, dAtr] = request.security(syminfo.tickerid, "D",
+     [open[1], high[1], low[1], close[1], high[3], low[3], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+newW = ta.change(time("W")) != 0
+newD = ta.change(time("D")) != 0
+
+// ───────── Хранилища
+var wFH = array.new_float()
+var wFHt = array.new_int()
+var wFL = array.new_float()
+var wFLt = array.new_int()
+var wTop = array.new_float()
+var wBot = array.new_float()
+var wDir = array.new_int()
+var wT = array.new_int()
+var dTop = array.new_float()
+var dBot = array.new_float()
+var dDir = array.new_int()
+var dT = array.new_int()
+
+f_sweep(arrP, arrT, isHigh) =>
+    n = array.size(arrP)
+    if n > 0
+        for i = n - 1 to 0
+            p = array.get(arrP, i)
+            old = time - array.get(arrT, i) > lookbackW * WEEK
+            if (isHigh ? high > p : low < p) or old
+                array.remove(arrP, i)
+                array.remove(arrT, i)
+    0
+
+f_nearest(arrP, isUp) =>
+    float best = na
+    n = array.size(arrP)
+    if n > 0
+        for i = 0 to n - 1
+            p = array.get(arrP, i)
+            if isUp and p > close and (na(best) or p < best)
+                best := p
+            if not isUp and p < close and (na(best) or p > best)
+                best := p
+    best
+
+f_mitigate(tops, bots, dirs, ts, hi, lo) =>
+    n = array.size(tops)
+    if n > 0
+        for i = n - 1 to 0
+            d  = array.get(dirs, i)
+            tp_ = array.get(tops, i)
+            bt = array.get(bots, i)
+            full = d == 1 ? lo <= bt : hi >= tp_
+            if full
+                array.remove(tops, i), array.remove(bots, i), array.remove(dirs, i), array.remove(ts, i)
+            else if d == 1
+                array.set(tops, i, math.min(tp_, lo))
+            else
+                array.set(bots, i, math.max(bt, hi))
+    0
+
+f_anyDir(dirs, d) =>
+    found = false
+    n = array.size(dirs)
+    if n > 0
+        for i = 0 to n - 1
+            if array.get(dirs, i) == d
+                found := true
+    found
+
+// ближайшая W FVG против сделки (цель S2): long → нижняя граница медвежьей зоны выше entry
+f_wfvgTarget(dir, e) =>
+    float best = na
+    n = array.size(wTop)
+    if n > 0
+        for i = 0 to n - 1
+            if dir == 1 and array.get(wDir, i) == -1 and array.get(wBot, i) > e and (na(best) or array.get(wBot, i) < best)
+                best := array.get(wBot, i)
+            if dir == -1 and array.get(wDir, i) == 1 and array.get(wTop, i) < e and (na(best) or array.get(wTop, i) > best)
+                best := array.get(wTop, i)
+    best
+
+// есть ли встречная D FVG на расстоянии 0.8–1.2R от входа
+f_dfvgNear(dir, e, risk) =>
+    near = false
+    n = array.size(dTop)
+    if n > 0
+        for i = 0 to n - 1
+            edge = dir == 1 ? array.get(dBot, i) : array.get(dTop, i)
+            dist = (edge - e) * dir / risk
+            if array.get(dDir, i) == -dir and dist >= 0.8 and dist <= 1.2
+                near := true
+    near
+
+// ───────── W: фракталы (подтверждены через fracP недель) и FVG
+var float lh1 = na
+var float lh2 = na
+var int lht = na
+var float ll1 = na
+var float ll2 = na
+var int llt = na
+var bool lowSwept = false
+var bool highSwept = false
+if newW
+    if not na(wPH)
+        array.push(wFH, wPH), array.push(wFHt, wPT)
+        lh2 := lh1, lh1 := wPH, lht := wPT, highSwept := false
+    if not na(wPL)
+        array.push(wFL, wPL), array.push(wFLt, wPT)
+        ll2 := ll1, ll1 := wPL, llt := wPT, lowSwept := false
+    if wL1 > wH3 and wL1 - wH3 >= minFvgAtr * wAtr
+        array.push(wTop, wL1), array.push(wBot, wH3), array.push(wDir, 1), array.push(wT, time)
+    if wH1 < wL3 and wL3 - wH1 >= minFvgAtr * wAtr
+        array.push(wTop, wL3), array.push(wBot, wH1), array.push(wDir, -1), array.push(wT, time)
+    f_mitigate(wTop, wBot, wDir, wT, wH1, wL1)
+
+// ───────── D: закрытие телом за D FVG (триггер S2), затем FVG и митигация по закрытым D
+var int s2Dir = 0
+var int s2Bar = na
+if newD
+    n = array.size(dTop)
+    if n > 0
+        for i = 0 to n - 1
+            if array.get(dDir, i) == -1 and dC1 > array.get(dTop, i) and dO1 <= array.get(dTop, i)
+                s2Dir := 1, s2Bar := bar_index
+            if array.get(dDir, i) == 1 and dC1 < array.get(dBot, i) and dO1 >= array.get(dBot, i)
+                s2Dir := -1, s2Bar := bar_index
+    f_mitigate(dTop, dBot, dDir, dT, dH1, dL1)
+    if dL1 > dH3 and dL1 - dH3 >= minFvgAtr * dAtr
+        array.push(dTop, dL1), array.push(dBot, dH3), array.push(dDir, 1), array.push(dT, time)
+    if dH1 < dL3 and dL3 - dH1 >= minFvgAtr * dAtr
+        array.push(dTop, dL3), array.push(dBot, dH1), array.push(dDir, -1), array.push(dT, time)
+
+// ───────── H4: снятие фракталов фитилём, H4 фракталы, H4 FVG
+prevLowSwept = lowSwept
+prevHighSwept = highSwept
+if not na(ll1) and low < ll1
+    lowSwept := true
+if not na(lh1) and high > lh1
+    highSwept := true
+f_sweep(wFH, wFHt, true)
+f_sweep(wFL, wFLt, false)
+nearUp = f_nearest(wFH, true)
+nearDn = f_nearest(wFL, false)
+
+var float h4PH = na
+var float h4PL = na
+ph4 = ta.pivothigh(high, fracP, fracP)
+pl4 = ta.pivotlow(low, fracP, fracP)
+if not na(ph4)
+    h4PH := ph4
+if not na(pl4)
+    h4PL := pl4
+bullH4 = low > high[2] and low - high[2] >= minFvgAtr * atrH4
+bearH4 = high < low[2] and low[2] - high >= minFvgAtr * atrH4
+
+// ───────── Фаза рынка: 1 тренд, 2 коррекция, 3 боковик, 0 не определена
+recent = not na(lht) and not na(llt) and time - math.max(lht, llt) <= 13 * WEEK
+upS = recent and not na(lh2) and not na(ll2) and lh1 > lh2 and ll1 > ll2
+dnS = recent and not na(lh2) and not na(ll2) and lh1 < lh2 and ll1 < ll2
+liveBullW = f_anyDir(wDir, 1)
+liveBearW = f_anyDir(wDir, -1)
+phase = upS and liveBullW ? (lowSwept ? 2 : 1) : dnS and liveBearW ? (highSwept ? 2 : 1) : (not na(nearUp) and not na(nearDn) ? 3 : 0)
+bias = phase == 1 or phase == 2 ? (upS ? 1 : -1) : 0
+phaseStr = phase == 1 ? "trend" : phase == 2 ? "correction" : phase == 3 ? "range" : "undefined"
+phaseTok = phase == 1 ? "trend" : phase == 2 ? "corr" : "range"
+biasStr = bias == 1 ? "up" : bias == -1 ? "down" : "none"
+
+// S1 триггер: снятие W фрактала против тренда
+var int s1Dir = 0
+var int s1Bar = na
+if upS and lowSwept and not prevLowSwept
+    s1Dir := 1, s1Bar := bar_index
+if dnS and highSwept and not prevHighSwept
+    s1Dir := -1, s1Bar := bar_index
+
+// ───────── Слоты сделок: 0 S1, 1 S2, 2 S3, 3 R-C, 4 R-A
+NAMES = array.from("S1", "S2", "S3", "R-C", "R-A")
+var stState = array.new_int(5, 0)      // 0 нет, 1 лимит, 2 позиция
+var stDir   = array.new_int(5, 0)
+var stE     = array.new_float(5, na)
+var stSl    = array.new_float(5, na)
+var stSl0   = array.new_float(5, na)
+var stTp    = array.new_float(5, na)
+var stBar   = array.new_int(5, 0)
+var stSetup = array.new_int(5, 0)
+var stBe    = array.new_bool(5, false)
+var stId    = array.new_string(5, "")
+
+f_num(x) => str.tostring(x, format.mintick)
+f_b(b) => b ? "true" : "false"
+f_base(k, ev) =>
+    '{"secret":"' + secret + '","symbol":"' + syminfo.ticker + '","strategy":"' + array.get(NAMES, k) + '","event":"' + ev +
+     '","bar_time":' + str.tostring(time) + ',"setup_bar":' + str.tostring(array.get(stSetup, k))
+
+f_event(k, ev, price, reason) =>
+    alert(f_base(k, ev) + ',"price":' + f_num(price) + ',"reason":"' + reason + '"}', alert.freq_once_per_bar_close)
+
+f_open(k, dir, e, sl, tp, isMarket, tgtFractal, tight, checks) =>
+    risk = math.abs(e - sl)
+    if array.get(stState, k) == 0 and phase != 0 and risk > 0
+        id = array.get(NAMES, k) + (dir == 1 ? "_L_" : "_S_") + phaseTok + (tgtFractal ? "_frac" : "")
+        array.set(stState, k, isMarket ? 2 : 1), array.set(stDir, k, dir), array.set(stE, k, e)
+        array.set(stSl, k, sl), array.set(stSl0, k, sl), array.set(stTp, k, tp), array.set(stBar, k, bar_index)
+        array.set(stSetup, k, time), array.set(stBe, k, false), array.set(stId, k, id)
+        if isMarket
+            strategy.entry(id, dir == 1 ? strategy.long : strategy.short)
+        else
+            strategy.entry(id, dir == 1 ? strategy.long : strategy.short, limit=e)
+        strategy.exit(id + "_x", from_entry=id, stop=sl, limit=tp)
+        msg = f_base(k, "setup") + ',"direction":"' + (dir == 1 ? "long" : "short") + '","order_type":"' + (isMarket ? "market" : "limit") +
+             '","entry":' + f_num(e) + ',"sl":' + f_num(sl) + ',"tp":' + f_num(tp) + ',"rr":' + str.tostring(math.abs(tp - e) / risk, "#.##") +
+             ',"risk_pct":' + str.tostring(riskPct) + ',"phase":"' + phaseStr + '","phase_bias":"' + biasStr + '","spread":' + str.tostring(spread) +
+             ',"target_type":"' + (tgtFractal ? "fractal" : "fixed") + '","tight":' + f_b(tight) + ',"checklist":{' + checks + '}}'
+        alert(msg, alert.freq_once_per_bar_close)
+    0
+
+f_close(k) =>
+    array.set(stState, k, 0)
+    strategy.cancel(array.get(stId, k))
+
+// ───────── Сопровождение: исполнение, BE, TP/SL, отмены, gap-skip
+for k = 0 to 4
+    st = array.get(stState, k)
+    d  = array.get(stDir, k)
+    e  = array.get(stE, k)
+    sl = array.get(stSl, k)
+    tp = array.get(stTp, k)
+    if st == 1 and array.get(stBar, k) < bar_index
+        gap = d == 1 ? (open <= sl or open >= tp) : (open >= sl or open <= tp)
+        if gap
+            f_event(k, "gap_skip", open, "гэп за стоп или тейк")
+            f_close(k)
+        else if (d == 1 and low <= e) or (d == -1 and high >= e)
+            array.set(stState, k, 2)
+            f_event(k, "fill", e, "")
+        else if (d == 1 and high >= tp) or (d == -1 and low <= tp)
+            f_event(k, "cancel", close, "цена дошла до тейка без исполнения")
+            f_close(k)
+        else if bar_index - array.get(stBar, k) >= cancelBars
+            f_event(k, "cancel", close, "не исполнен за " + str.tostring(cancelBars) + " свечей H4")
+            f_close(k)
+    if array.get(stState, k) == 2 and array.get(stBar, k) < bar_index
+        hitSl = d == 1 ? low <= sl : high >= sl
+        hitTp = d == 1 ? high >= tp : low <= tp
+        oneR  = e + (e - array.get(stSl0, k))
+        if hitSl
+            f_event(k, "sl", sl, "")
+            array.set(stState, k, 0)
+        else if hitTp
+            f_event(k, "tp", tp, "")
+            array.set(stState, k, 0)
+        else if not array.get(stBe, k) and (d == 1 ? high >= oneR : low <= oneR)
+            array.set(stBe, k, true), array.set(stSl, k, e)
+            strategy.exit(array.get(stId, k) + "_x", from_entry=array.get(stId, k), stop=e, limit=tp)
+            f_event(k, "breakeven", e, "")
+
+// ───────── S1: снятие W фрактала → H4 FVG → вход по рынку, стоп за H4 фрактал, 1:2
+if useS1 and s1Dir != 0 and bar_index - s1Bar <= armBars and phase == 2
+    if s1Dir == 1 and bullH4 and not na(h4PL) and h4PL < close
+        sl = h4PL - slBuf
+        f_open(0, 1, close, sl, close + 2 * (close - sl), true, false, false,
+             '"Снят W фрактал":true,"H4 FVG сформирован":true,"Стоп за H4 фракталом":true,"Фаза = коррекция":true')
+        s1Dir := 0
+    if s1Dir == -1 and bearH4 and not na(h4PH) and h4PH > close
+        sl = h4PH + slBuf
+        f_open(0, -1, close, sl, close - 2 * (sl - close), true, false, false,
+             '"Снят W фрактал":true,"H4 FVG сформирован":true,"Стоп за H4 фракталом":true,"Фаза = коррекция":true')
+        s1Dir := 0
+
+// ───────── S2: D телом за D FVG → H4 FVG → лимит, тейк до W FVG (мин. 1:2)
+if useS2 and s2Dir != 0 and bar_index - s2Bar <= armBars and phase != 0
+    if (s2Dir == 1 and bullH4) or (s2Dir == -1 and bearH4)
+        e  = s2Dir == 1 ? low : high
+        sl = s2Dir == 1 ? high[2] - slBuf : low[2] + slBuf
+        risk = math.abs(e - sl)
+        tgt = f_wfvgTarget(s2Dir, e)
+        okT = not na(tgt) and math.abs(tgt - e) / risk >= 2
+        tp = okT ? tgt : e + s2Dir * 2 * risk
+        f_open(1, s2Dir, e, sl, tp, false, false, false,
+             '"D закрылась телом за D FVG":true,"H4 FVG в сторону тренда":true,"Тейк до W FVG ≥ 2R":' + f_b(okT) + ',"Спред в норме":true')
+        s2Dir := 0
+
+// ───────── S3: тренд W, H4 FVG, нет D FVG в 0.8–1.2R → лимит; тейк W фрактал: нет цели 1:3, цель < 2R → 1:2
+if useS3 and phase == 1 and ((bias == 1 and bullH4) or (bias == -1 and bearH4))
+    e  = bias == 1 ? low : high
+    sl = bias == 1 ? high[2] - slBuf : low[2] + slBuf
+    risk = math.abs(e - sl)
+    if risk > 0 and not f_dfvgNear(bias, e, risk)
+        fr = bias == 1 ? nearUp : nearDn
+        fracR = na(fr) ? na : (fr - e) * bias / risk
+        tight = not na(fracR) and fracR < 2
+        tp = na(fr) ? e + bias * 3 * risk : tight ? e + bias * 2 * risk : fr
+        f_open(2, bias, e, sl, tp, false, not na(fr) and not tight, tight,
+             '"Тренд W":true,"H4 FVG":true,"Нет D FVG в 0.8–1.2R":true,"Цель W фрактал ≥ 2R":' + f_b(not na(fracR) and fracR >= 2))
+
+// ───────── Боковик: девиация границы H4. R-A — рынок на девиации, R-C — лимит на ретест границы. Один перезаход.
+rHi = ta.highest(high, rangeLen)[1]
+rLo = ta.lowest(low, rangeLen)[1]
+var float rangeKey = na
+var int rcCount = 0
+var int raCount = 0
+if rangeKey != rHi + rLo
+    rangeKey := rHi + rLo, rcCount := 0, raCount := 0
+devShort = phase == 3 and high > rHi + devAtr * atrH4 and close < rHi
+devLong  = phase == 3 and low < rLo - devAtr * atrH4 and close > rLo
+chk = '"Боковик подтверждён":true,"Девиация границы H4":true,"Перезаход не использован":'
+if devShort or devLong
+    dir = devShort ? -1 : 1
+    sl  = devShort ? high + slBuf : low - slBuf
+    tpR = devShort ? rLo : rHi
+    if useRA and raCount < 2 and array.get(stState, 4) == 0
+        f_open(4, dir, close, sl, tpR, true, false, false, chk + f_b(raCount == 0) + ',"Вход на девиации":true')
+        raCount += 1
+    if useRC and rcCount < 2 and array.get(stState, 3) == 0
+        eC = devShort ? rHi : rLo
+        f_open(3, dir, eC, sl, tpR, false, false, false, chk + f_b(rcCount == 0) + ',"Возврат телом в диапазон":true')
+        rcCount += 1
+
+// ───────── Визуализация
+plot(nearUp, "W фрактал ↑", color=color.new(#a855f7, 0), style=plot.style_linebr, linewidth=2)
+plot(nearDn, "W фрактал ↓", color=color.new(#a855f7, 0), style=plot.style_linebr, linewidth=2)
+plotshape(bullH4, "H4 FVG bull", shape.square, location.belowbar, color.new(#3b82f6, 30), size=size.tiny)
+plotshape(bearH4, "H4 FVG bear", shape.square, location.abovebar, color.new(#3b82f6, 30), size=size.tiny)
+var table tb = table.new(position.top_right, 1, 3, bgcolor=color.new(#111111, 0), border_color=#262626, border_width=1)
+if barstate.islast
+    table.cell(tb, 0, 0, "Фаза: " + phaseStr + (bias == 1 ? " ↑" : bias == -1 ? " ↓" : ""), text_color=color.white)
+    table.cell(tb, 0, 1, "W FVG: " + str.tostring(array.size(wTop)) + " · D FVG: " + str.tostring(array.size(dTop)), text_color=#eab308)
+    table.cell(tb, 0, 2, "W ↑ " + f_num(nearUp) + " · ↓ " + f_num(nearDn), text_color=#a855f7)

@@ -1,0 +1,182 @@
+import asyncio
+import logging
+from datetime import datetime, timezone
+from core import db, get_settings, new_id, now_iso, currencies, pip_size, STRATEGY_NAMES, PHASE_NAMES
+from candles import market_context, CandlesUnavailable
+from charts import render_h4, render_w1
+import telegram_client as tg
+
+log = logging.getLogger("trades")
+ACTIVE = ["pending", "open"]
+EVENT_TITLES = {
+    "fill": "✅ Лимит исполнен", "breakeven": "🛡 Стоп в безубыток", "tp": "🎯 Тейк-профит",
+    "sl": "⛔ Стоп-лосс", "cancel": "✖ Ордер отменён", "gap_skip": "⚠ Gap-skip: отмена",
+}
+STATUS_RU = {"skipped_risk": "пропущено по риску", "paused": "аварийная пауза", "rejected_phase": "фаза не определена"}
+
+
+def _t(ms):
+    return datetime.fromtimestamp(int(ms) / 1000, timezone.utc).isoformat() if ms else now_iso()
+
+
+def fmt(p, sym):
+    return f"{p:.{3 if sym.endswith('JPY') else (2 if sym.startswith('XAU') else 5)}f}"
+
+
+def result_r(tr, exit_price):
+    risk = abs(tr["entry"] - tr["sl"]) or 1e-9
+    sign = 1 if tr["direction"] == "long" else -1
+    return round((exit_price - tr["entry"]) / risk * sign, 3)
+
+
+async def exposure(exclude_backtest=True):
+    q = {"status": {"$in": ACTIVE}}
+    if exclude_backtest:
+        q["source"] = {"$ne": "backtest"}
+    exp = {}
+    async for t in db.trades.find(q, {"_id": 0, "symbol": 1, "risk_pct": 1}):
+        for cur in currencies(t["symbol"]):
+            exp[cur] = round(exp.get(cur, 0) + t.get("risk_pct", 0), 3)
+    return exp
+
+
+def setup_text(tr):
+    s = tr["symbol"]
+    arrow = "🟢 LONG" if tr["direction"] == "long" else "🔴 SHORT"
+    bias = {"up": " ↑", "down": " ↓"}.get(tr.get("phase_bias"), "")
+    lines = [
+        f"<b>{s} · {STRATEGY_NAMES.get(tr['strategy'], tr['strategy'])}</b>",
+        f"{arrow} · {'по рынку' if tr['order_type'] == 'market' else 'лимит'}",
+        f"Фаза: {PHASE_NAMES.get(tr['phase'], tr['phase'])}{bias}",
+        "",
+        f"Вход: <code>{fmt(tr['entry'], s)}</code>",
+        f"Стоп: <code>{fmt(tr['sl'], s)}</code>",
+        f"Тейк: <code>{fmt(tr['tp'], s)}</code>",
+        f"R:R 1:{tr['rr']:.2f} · риск {tr['risk_pct']}% · спред {tr['spread'] / pip_size(s):.1f} п.",
+        f"Цель: {'W фрактал' if tr['target_type'] == 'fractal' else 'фикс. R'}" + (" · <b>цель близко</b>" if tr.get("tight") else ""),
+    ]
+    if tr.get("checklist"):
+        lines += ["", "<b>Почему вход:</b>"] + [f"{'✓' if v else '✗'} {k}" for k, v in tr["checklist"].items()]
+    if tr.get("source") == "demo":
+        lines += ["", "<i>DEMO-сигнал</i>"]
+    return "\n".join(lines)
+
+
+async def _chat():
+    s = await get_settings()
+    return s["telegram_chat_id"] if s.get("telegram_enabled") else None
+
+
+async def deliver_charts(trade_id):
+    tr = await db.trades.find_one({"id": trade_id}, {"_id": 0})
+    chat = await _chat()
+    try:
+        ctx = await market_context(tr["symbol"])
+    except CandlesUnavailable:
+        await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "pending"}})
+        return
+    h4 = await asyncio.to_thread(render_h4, ctx, tr)
+    w1 = await asyncio.to_thread(render_w1, ctx)
+    if not chat:
+        await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "no_chat"}})
+        return
+    try:
+        await tg.send_album(chat, [("h4", h4), ("w1", w1)], f"{tr['symbol']} · H4 + W1", tr.get("tg_message_id"))
+        await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "sent"}})
+    except Exception as e:  # noqa: BLE001
+        log.warning("album failed: %s", e)
+        await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "failed", "tg_error": str(e)}})
+
+
+async def notify(text, reply_to=None):
+    chat = await _chat()
+    if not chat:
+        return None
+    try:
+        return await tg.send_text(chat, text, reply_to)
+    except Exception as e:  # noqa: BLE001
+        log.warning("telegram send failed: %s", e)
+        return None
+
+
+async def process_event(p: dict):
+    s = await get_settings()
+    sym, strat, ev = p["symbol"], p["strategy"], p["event"]
+    setup_bar = p.get("setup_bar") or p["bar_time"]
+    tkey = f"{sym}|{strat}|{setup_bar}"
+    ekey = f"{sym}|{strat}|{p['bar_time']}|{ev}"
+    try:
+        await db.events.insert_one({"key": ekey, "trade_key": tkey, "payload": p, "received_at": now_iso()})
+    except Exception:  # noqa: BLE001  duplicate key
+        return {"status": "duplicate", "key": ekey}
+
+    if ev == "setup":
+        tr = {
+            "id": new_id(), "key": tkey, "symbol": sym, "strategy": strat, "direction": p["direction"],
+            "order_type": p.get("order_type", "limit"), "entry": p["entry"], "sl": p["sl"], "tp": p["tp"],
+            "rr": p.get("rr") or abs(p["tp"] - p["entry"]) / (abs(p["entry"] - p["sl"]) or 1e-9),
+            "risk_pct": p.get("risk_pct") or s["default_risk_pct"], "phase": p.get("phase", "undefined"),
+            "phase_bias": p.get("phase_bias"), "spread": p.get("spread", 0.0),
+            "target_type": p.get("target_type", "fixed"), "tight": bool(p.get("tight")),
+            "checklist": p.get("checklist") or {}, "source": p.get("source", "live"),
+            "setup_bar": setup_bar, "setup_time": _t(setup_bar), "created_at": now_iso(),
+            "status": "open" if p.get("order_type") == "market" else "pending",
+            "be": False, "result_r": None, "events": [{"event": "setup", "time": _t(p["bar_time"])}],
+            "user_decision": None, "user_result_r": None, "charts_status": "none", "tg_message_id": None,
+        }
+        exp = await exposure()
+        over = [c for c in currencies(sym) if exp.get(c, 0) + tr["risk_pct"] > s["risk_limit_pct"]]
+        if s["paused"]:
+            tr["status"] = "paused"
+        elif tr["phase"] == "undefined":
+            tr["status"] = "rejected_phase"
+        elif over:
+            tr["status"] = "skipped_risk"
+            tr["skip_reason"] = f"лимит риска {s['risk_limit_pct']}% по {', '.join(over)}"
+        await db.trades.insert_one(dict(tr))
+        if tr["status"] in ACTIVE:
+            mid = await notify(setup_text(tr))
+            if mid:
+                await db.trades.update_one({"id": tr["id"]}, {"$set": {"tg_message_id": mid}})
+            asyncio.create_task(deliver_charts(tr["id"]))
+        return {"status": tr["status"], "trade_id": tr["id"]}
+
+    tr = await db.trades.find_one({"key": tkey}, {"_id": 0})
+    if not tr:
+        return {"status": "orphan", "key": tkey}
+    upd = {}
+    price = p.get("price")
+    if ev == "fill" and tr["status"] == "pending":
+        upd["status"] = "open"
+    elif ev == "breakeven":
+        upd["be"] = True
+    elif ev in ("tp", "sl"):
+        exit_price = price or (tr["tp"] if ev == "tp" else (tr["entry"] if tr["be"] else tr["sl"]))
+        upd.update({"status": "closed", "exit_price": exit_price, "result_r": result_r(tr, exit_price),
+                    "outcome": ev, "closed_time": _t(p["bar_time"])})
+    elif ev in ("cancel", "gap_skip"):
+        upd.update({"status": "cancelled", "cancel_reason": p.get("reason") or ev, "closed_time": _t(p["bar_time"])})
+    await db.trades.update_one({"id": tr["id"]}, {"$set": upd, "$push": {"events": {"event": ev, "time": _t(p["bar_time"]), "price": price}}})
+    if tr["status"] in ACTIVE and not s["paused"]:
+        extra = f"\nРезультат: <b>{upd['result_r']:+.2f}R</b>" if "result_r" in upd else ""
+        if ev in ("cancel", "gap_skip"):
+            extra = f"\nПричина: {upd['cancel_reason']}"
+        await notify(f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}", tr.get("tg_message_id"))
+    return {"status": "ok", "trade_id": tr["id"], "event": ev}
+
+
+async def housekeeping_loop():
+    while True:
+        try:
+            async for t in db.trades.find({"charts_status": "pending"}, {"_id": 0, "id": 1}):
+                await deliver_charts(t["id"])
+            s = await get_settings()
+            cutoff = datetime.now(timezone.utc).timestamp() - s["limit_cancel_bars"] * 14400
+            async for t in db.trades.find({"status": "pending", "source": "live"}, {"_id": 0}):
+                if int(t["setup_bar"]) / 1000 < cutoff:
+                    await process_event({"symbol": t["symbol"], "strategy": t["strategy"], "event": "cancel",
+                                         "bar_time": int(datetime.now(timezone.utc).timestamp() * 1000),
+                                         "setup_bar": t["setup_bar"], "reason": f"не исполнен за {s['limit_cancel_bars']} свечей H4"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("housekeeping: %s", e)
+        await asyncio.sleep(300)

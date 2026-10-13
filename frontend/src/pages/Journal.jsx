@@ -1,0 +1,78 @@
+import { useEffect, useState } from "react";
+import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate } from "@/lib/api";
+import { Panel, StatusBadge, RValue } from "@/components/Primitives";
+import { TradeDrawer } from "@/components/TradeDrawer";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const ALL = "__all";
+const Filter = ({ value, onChange, options, placeholder, testId }) => (
+  <Select value={value || ALL} onValueChange={(v) => onChange(v === ALL ? "" : v)}>
+    <SelectTrigger data-testid={testId} className="w-44 h-9 text-xs font-mono"><SelectValue placeholder={placeholder} /></SelectTrigger>
+    <SelectContent className="bg-[#111111]">
+      <SelectItem value={ALL} className="text-xs">{placeholder}: все</SelectItem>
+      {options.map(([v, l]) => <SelectItem key={v} value={v} className="text-xs font-mono">{l}</SelectItem>)}
+    </SelectContent>
+  </Select>
+);
+
+export default function Journal() {
+  const [rows, setRows] = useState([]);
+  const [pairs, setPairs] = useState([]);
+  const [f, setF] = useState({ symbol: "", strategy: "", status: "", source: "" });
+  const [openId, setOpenId] = useState(null);
+  const load = () => {
+    const params = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
+    api.get("/trades", { params: { ...params, limit: 500 } }).then((r) => setRows(r.data));
+  };
+  useEffect(() => { api.get("/settings").then((r) => setPairs(r.data.pairs)); }, []);
+  useEffect(load, [f]);
+  const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Журнал</h1>
+        <p className="text-neutral-500 text-sm mt-2">Каждое событие идемпотентно: символ + стратегия + бар + событие.</p>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <Filter testId="filter-symbol" value={f.symbol} onChange={set("symbol")} placeholder="Пара" options={pairs.map((p) => [p, p])} />
+        <Filter testId="filter-strategy" value={f.strategy} onChange={set("strategy")} placeholder="Стратегия" options={STRATEGIES.map((s) => [s, STRATEGY_NAMES[s]])} />
+        <Filter testId="filter-status" value={f.status} onChange={set("status")} placeholder="Статус" options={Object.entries(STATUS_RU)} />
+        <Filter testId="filter-source" value={f.source} onChange={set("source")} placeholder="Источник" options={[["live", "live"], ["backtest", "backtest"], ["demo", "demo"]]} />
+        <span className="ml-auto self-center font-mono text-xs text-neutral-500" data-testid="journal-count">{rows.length} записей</span>
+      </div>
+      <Panel testId="journal-table-panel" className="!p-0">
+        <div className="overflow-x-auto scroll-thin -m-4">
+          <table className="w-full text-sm" data-testid="journal-table">
+            <thead className="sticky top-0 bg-[#111111]">
+              <tr className="text-left text-[11px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">
+                {["Время", "Пара", "Стратегия", "Напр.", "Фаза", "Вход", "Стоп", "Тейк", "R:R", "Цель", "Статус", "Итог", "Я"].map((h) => <th key={h} className="px-3 py-3 font-medium">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t, i) => (
+                <tr key={t.id} data-testid={`journal-row-${i}`} onClick={() => setOpenId(t.id)} className="border-b border-[#1a1a1a] hover:bg-[#1a1a1a] cursor-pointer transition-colors duration-100">
+                  <td className="px-3 py-2 font-mono text-xs text-neutral-400 whitespace-nowrap">{fmtDate(t.setup_time)}</td>
+                  <td className="px-3 py-2 font-mono font-bold">{t.symbol}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{t.strategy}</td>
+                  <td className={`px-3 py-2 font-mono text-xs ${t.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{t.direction === "long" ? "L" : "S"}</td>
+                  <td className="px-3 py-2 text-xs">{PHASE_RU[t.phase] || t.phase}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{fmtPrice(t.entry, t.symbol)}</td>
+                  <td className="px-3 py-2 font-mono text-xs text-red-300">{t.source === "backtest" ? "—" : fmtPrice(t.sl, t.symbol)}</td>
+                  <td className="px-3 py-2 font-mono text-xs text-emerald-300">{t.source === "backtest" ? "—" : fmtPrice(t.tp, t.symbol)}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{t.rr ? `1:${Number(t.rr).toFixed(1)}` : "—"}</td>
+                  <td className="px-3 py-2 text-xs">{t.target_type === "fractal" ? "фрактал" : "фикс."}{t.tight ? " ·близко" : ""}</td>
+                  <td className="px-3 py-2"><StatusBadge status={t.status} label={STATUS_RU[t.status]} /></td>
+                  <td className="px-3 py-2"><RValue r={t.result_r} /></td>
+                  <td className="px-3 py-2 font-mono text-xs text-neutral-400">{t.user_decision === "took" ? "взял" : t.user_decision === "skipped" ? "пропуск" : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!rows.length && <div className="p-8 text-center text-sm text-neutral-500" data-testid="journal-empty">Записей нет</div>}
+        </div>
+      </Panel>
+      <TradeDrawer tradeId={openId} onClose={() => setOpenId(null)} onChange={load} />
+    </div>
+  );
+}
