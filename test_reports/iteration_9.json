@@ -1,0 +1,22 @@
+{
+  "summary": "Verified end-to-end 'mark ALL trades on chart' feature for FVG Trader. Backend 8/8 pass (test_chart_trades.py): /api/chart-trades/USDJPY returns seed-1 (S1 long closed +2R), seed-2 (S3 short closed -1R), seed-3 (R-A long open); ?strategy=S1 → only seed-1; demo-history trades (setup_bar 0, source=demo) excluded by pair_trades $nor filter. PNG /api/trades/seed-3/chart/{h4,w1} → 200 image/png with light theme. Frontend (Playwright, preview URL): selecting USDJPY via Radix dashboard-symbol-select → dashboard-chart renders with light bg rgb(240,243,250), toolbar shows 'Сделки вкл · 3', exactly 3 [data-testid=trade-position-box] and 2 [data-testid=trade-link-line] overlays. Strategy filter S1 → count becomes 'вкл · 1' with 1 box (seed-1 only). Toggle to выкл removes all overlays and persists localStorage fvg.showTrades='0'; toggling back restores all 3 and ls='1'. TF switch W/D/H4 keeps 3 boxes rendering (trades mapped by setup_time/closed_time across all TFs). H4 FVG toggle still flips вкл↔выкл. Zero console/page errors throughout. Toggles left ON at end as instructed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_chart_trades.py",
+    "/app/test_reports/pytest/pytest_chart_trades.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "trades.py:75 pair_trades uses $nor:[{source:'demo', setup_bar:0}] to exclude demo-history — correct and tested. Note: seeded trades carry explicit setup_bar>0 so they pass.",
+    "MarketChart.jsx:140 geo recomputes inside the chart effect dependency (trades, showTrades) → chart is torn down/rebuilt on every toggle. Acceptable UX but inefficient; could be moved to a markers-only setMarkers update.",
+    "MarketChart.jsx:33 filter drops trades whose setup is before candle window if closed_time also exists but was mapped to ix=-1 — handled by `ix >= 0` guard; open trades with setup<candle[0] still show from bar 0 to last bar (ie clamped to 0), which is reasonable.",
+    "server.py:249 /api/chart-trades has no explicit limit; pair_trades caps to 3000, fine for current scale."
+  ],
+  "updated_files": ["/app/backend/tests/test_chart_trades.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% (all 7 checks + 0 console errors)"},
+  "seed_data_creation": "Used pre-existing seed-1/2/3 USDJPY trades in Mongo (per handoff).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Chart-trades overlay: dashboard-chart renders [data-testid=trade-position-box] (one per trade with entry/sl/tp box in TV light colors), [data-testid=trade-link-line] SVG dotted line from entry→exit for closed trades. Toolbar: dashboard-chart-toggle-trades (persists localStorage fvg.showTrades), dashboard-chart-strategy-filter. Backend pair_trades excludes demo-history (source=demo, setup_bar=0). USDJPY seeds should remain in Mongo for future runs. Live TradingView — DO NOT post /api/demo/signal."
+}
