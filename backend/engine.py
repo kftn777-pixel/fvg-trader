@@ -11,8 +11,14 @@ H4, D1, W1 = 14400, 86400, 604800
 DEFAULT_ENGINE = {
     "frac_period": 2, "lookback_w": 52, "min_fvg_atr": 0.1, "dev_atr": 0.15, "sl_buf_atr": 0.1,
     "spread_pips": 1.2, "arm_bars": 30, "range_len": 30, "be_at_r": 1.0,
-    "enabled": {"S1": True, "S2": True, "S3": True, "R-C": True, "R-A": True},
+    "enabled": {"S1": True, "S2": True, "S3": True, "R-C": True, "R-A": True}, "blocked": [],
 }
+
+
+def engine_params(s):
+    P = {**DEFAULT_ENGINE, **s.get("engine", {})}
+    P["enabled"] = {**DEFAULT_ENGINE["enabled"], **P.get("enabled", {})}
+    return P
 _lock = asyncio.Lock()
 
 
@@ -66,7 +72,7 @@ def evaluate(sym, h4, d, w, P, history, cache=None):
     out = []
 
     def setup(st, direction, e, sl, tp, market, checks, tgt="fixed", tight=False, **extra):
-        if not P["enabled"].get(st) or _active(history, st) or abs(e - sl) <= 0:
+        if not P["enabled"].get(st) or f"{sym}|{st}" in P["blocked"] or _active(history, st) or abs(e - sl) <= 0:
             return
         out.append({"symbol": sym, "strategy": st, "event": "setup", "bar_time": bar["t"] * 1000,
                     "direction": "long" if direction == 1 else "short", "order_type": "market" if market else "limit",
@@ -226,8 +232,7 @@ async def scan(run_id=None):
         return {"status": "busy"}
     async with _lock:
         s = await get_settings()
-        P = {**DEFAULT_ENGINE, **s.get("engine", {})}
-        P["enabled"] = {**DEFAULT_ENGINE["enabled"], **P.get("enabled", {})}
+        P = engine_params(s)
         sem = asyncio.Semaphore(4)
 
         async def one(sym):

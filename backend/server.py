@@ -25,6 +25,8 @@ from tvfeed import live_bar
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
 from stats import compute, parse_strategy_csv
 import telegram_client as tg
+import selfanalysis as sa
+import selfimprove as si
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 log = logging.getLogger("server")
@@ -448,6 +450,103 @@ async def cron_engine_scan(request: Request, bg: BackgroundTasks, authorization:
     if (await get_settings())["signal_source"] == "backend":
         bg.add_task(engine_scan, rid)
     return {"status": "accepted"}
+
+
+def _cron_auth(authorization):
+    token = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    if not hmac.compare_digest(token, os.environ["WEBHOOK_CRON_SECRET"]):
+        raise HTTPException(401, "unauthorized")
+
+
+async def _cron_accept(request: Request, job: str):
+    try:
+        await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "invalid body")
+    rid = request.headers.get("x-webhook-id")
+    if rid and await db.cron_runs.find_one({"run_id": rid}):
+        return None
+    rid = rid or new_id()
+    await db.cron_runs.insert_one({"run_id": rid, "job": job, "at": now_iso()})
+    return rid
+
+
+async def _weekly_self(rid):
+    pkg = await si.propose("cron")
+    doc = await sa.analyze("all", rid)
+    if doc:
+        await notify(sa.report_text(doc, pkg))
+
+
+@api.post("/cron/self-analysis")
+async def cron_self_analysis(request: Request, bg: BackgroundTasks, authorization: Optional[str] = Header(None)):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    _cron_auth(authorization)
+    rid = await _cron_accept(request, "self-analysis")
+    if not rid:
+        return {"status": "duplicate"}
+    bg.add_task(sa.analyze, "all", rid)
+    return {"status": "accepted"}
+
+
+@api.post("/cron/self-improve")
+async def cron_self_improve(request: Request, bg: BackgroundTasks, authorization: Optional[str] = Header(None)):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    _cron_auth(authorization)
+    rid = await _cron_accept(request, "self-improve")
+    if not rid:
+        return {"status": "duplicate"}
+    bg.add_task(_weekly_self, rid)
+    return {"status": "accepted"}
+
+
+@api.get("/self/status")
+async def self_status():
+    last = await db.self_analysis.find_one({}, {"_id": 0}, sort=[("at", -1)])
+    return {"analysis_running": sa.running(), "optimizer": si.status(), "last": last}
+
+
+@api.get("/self/history")
+async def self_history(limit: int = Query(30, le=200)):
+    return await db.self_analysis.find({}, {"_id": 0, "id": 1, "at": 1, "source": 1, "total": 1, "avg_mae": 1, "avg_mfe": 1}) \
+        .sort("at", -1).to_list(limit)
+
+
+@api.post("/self/analyze")
+async def self_analyze(bg: BackgroundTasks, source: Literal["all", "live", "backtest"] = "all"):
+    if sa.running():
+        raise HTTPException(409, "анализ уже идёт")
+    bg.add_task(sa.analyze, source, "manual")
+    return {"status": "started"}
+
+
+@api.post("/self/optimize")
+async def self_optimize(bg: BackgroundTasks):
+    if si.status()["running"] or bt.running():
+        raise HTTPException(409, "оптимизатор или бэктест уже идёт")
+    bg.add_task(si.propose, "manual")
+    return {"status": "started"}
+
+
+@api.post("/self/weekly-now")
+async def self_weekly_now(bg: BackgroundTasks):
+    if si.status()["running"]:
+        raise HTTPException(409, "оптимизатор уже идёт")
+    bg.add_task(_weekly_self, "manual")
+    return {"status": "started"}
+
+
+@api.get("/self/packages")
+async def self_packages():
+    return await db.improvements.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+
+
+@api.post("/self/packages/{pid}/{action}")
+async def self_package_action(pid: str, action: Literal["apply", "rollback", "reject"]):
+    res = await (si.apply(pid) if action == "apply" else si.rollback(pid) if action == "rollback" else si.reject(pid))
+    if not res:
+        raise HTTPException(409, "действие недоступно для пакета в текущем статусе")
+    return {"status": "ok", "package": res if isinstance(res, dict) else None}
 
 
 @api.post("/engine/scan")

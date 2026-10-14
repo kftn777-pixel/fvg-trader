@@ -13,6 +13,25 @@ const Row = ({ k, v, testId }) => (
   </div>
 );
 
+const TAG_RU = {
+  stop_hunt: "Стоп сняли — затем цена дошла до тейка", be_cut: "Выбило в БУ — без БУ был бы плюс",
+  near_miss: "Почти дошла до тейка, потом стоп", early_tp: "После тейка цена прошла ещё ≥1R",
+  instant_loss: "Сразу против", plain_loss: "Обычный стоп", be_saved: "БУ спас от убытка", clean_win: "Чистая прибыль", other: "Прочее",
+};
+const CF_RU = { actual: "Факт", fixed2: "Фикс 2R", fixed3: "Фикс 3R", fractal: "W фрактал", no_be: "Без БУ" };
+
+const TradeAnalysis = ({ a }) => (
+  <div className="bg-[#111111] border border-[#262626] p-4" data-testid="trade-self-analysis">
+    <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-3">Самоанализ</div>
+    <div data-testid="trade-analysis-tag" className="text-sm text-[#c084fc] mb-2">{TAG_RU[a.tag] || a.tag}</div>
+    <Row k="MAE (макс. против)" v={`${a.mae}R`} testId="trade-analysis-mae" />
+    <Row k="MFE (макс. в пользу)" v={`${a.mfe}R`} testId="trade-analysis-mfe" />
+    {a.post_mfe != null && <Row k="Ход после выхода" v={`${a.post_mfe}R`} />}
+    <div className="text-[11px] text-neutral-500 mt-3 mb-1">Если бы цель была:</div>
+    {Object.entries(CF_RU).map(([k, l]) => <Row key={k} k={l} v={<RValue r={a.cf?.[k]} />} testId={`trade-analysis-cf-${k}`} />)}
+  </div>
+);
+
 const BotVsMe = ({ t, onSaved }) => {
   const [r, setR] = useState(t.user_result_r ?? "");
   const save = async (decision) => {
@@ -124,6 +143,7 @@ export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
                     ))}
                   </div>
                 )}
+                {t.analysis && <TradeAnalysis a={t.analysis} />}
                 <BotVsMe t={t} onSaved={saved} />
               </div>
             </div>

@@ -1,10 +1,11 @@
 """Walk-forward backtest of the backend engine over TradingView history (no lookahead, no Telegram)."""
 import asyncio
 import logging
+from bisect import bisect_right
 from datetime import datetime, timezone
 from core import db, get_settings, new_id, now_iso
 from candles import get_candles
-from engine import DEFAULT_ENGINE, evaluate, walk, H4
+from engine import engine_params, evaluate, walk, H4
 
 log = logging.getLogger("backtest")
 WARMUP = 300
@@ -13,6 +14,26 @@ _task = {"running": False}
 
 def _iso(t):
     return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def resolve(tr, h4, P, cancel_bars):
+    """Runs a trade forward to its outcome; returns final status, close time, exit, R, outcome, BE flag, fill time."""
+    start = bisect_right(h4, tr.get("last_bar") or int(tr["setup_bar"]) // 1000, key=lambda c: c["t"])
+    res = {"final": "pending", "end": None, "exit_price": None, "result_r": None, "outcome": None, "be": False,
+           "fill_t": int(tr["setup_bar"]) // 1000 if tr["status"] == "open" else None}
+    for bt, ev, price, reason in walk(tr, h4[start:], P, cancel_bars):
+        if ev == "fill":
+            res["final"], res["fill_t"] = "open", bt
+        elif ev == "breakeven":
+            res["be"] = True
+        elif ev in ("tp", "sl"):
+            risk = abs(tr["entry"] - tr["sl"])
+            exit_p = price if not (ev == "sl" and res["be"]) else tr["entry"]
+            r = round((exit_p - tr["entry"]) / risk * (1 if tr["direction"] == "long" else -1), 3)
+            res.update(final="closed", end=bt, exit_price=exit_p, result_r=r, outcome=ev)
+        elif ev in ("cancel", "gap_skip"):
+            res.update(final="cancelled", end=bt, outcome=reason)
+    return res
 
 
 def simulate(sym, h4, d, w, P, cancel_bars):
@@ -24,21 +45,9 @@ def simulate(sym, h4, d, w, P, cancel_bars):
                 tr["status"] = tr["_final"]
         for p in evaluate(sym, h4[: i + 1], d, w, P, trades, cache):
             tr = {**p, "setup_bar": p["bar_time"], "status": "open" if p["order_type"] == "market" else "pending", "be": False}
-            final, end, exit_p, r, outcome, be = "pending", None, None, None, None, False
-            for bt, ev, price, reason in walk(tr, h4, P, cancel_bars):
-                if ev == "fill":
-                    final = "open"
-                elif ev == "breakeven":
-                    be = True
-                elif ev in ("tp", "sl"):
-                    risk = abs(tr["entry"] - tr["sl"])
-                    exit_p = price if not (ev == "sl" and be) else tr["entry"]
-                    r = round((exit_p - tr["entry"]) / risk * (1 if tr["direction"] == "long" else -1), 3)
-                    final, end, outcome = "closed", bt, ev
-                elif ev in ("cancel", "gap_skip"):
-                    final, end, outcome = "cancelled", bt, reason
-            tr.update({"_final": final if end else tr["status"], "_end": end, "exit_price": exit_p, "result_r": r,
-                       "outcome": outcome, "be": be})
+            r = resolve(tr, h4, P, cancel_bars)
+            tr.update({"_final": r["final"] if r["end"] else tr["status"], "_end": r["end"], "exit_price": r["exit_price"],
+                       "result_r": r["result_r"], "outcome": r["outcome"], "be": r["be"]})
             trades.append(tr)
     docs = []
     for tr in trades:
@@ -64,8 +73,7 @@ async def run(bars=3000):
     rid = new_id()
     try:
         s = await get_settings()
-        P = {**DEFAULT_ENGINE, **s.get("engine", {})}
-        P["enabled"] = {**DEFAULT_ENGINE["enabled"], **P.get("enabled", {})}
+        P = engine_params(s)
         pairs = s["pairs"]
         await db.backtest_runs.insert_one({"run_id": rid, "status": "running", "started": now_iso(), "total": len(pairs),
                                            "done": 0, "bars": bars, "per_pair": {}, "errors": {}})

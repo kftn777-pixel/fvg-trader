@@ -21,3 +21,18 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: self-analysis
+    description: "Самоанализ закрытых сделок каждые 6 часов: MAE/MFE, теги ошибок, утечки, сравнение целей"
+    cron: "0 */6 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/self-analysis"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
+  - name: self-improve
+    description: "Еженедельный подбор пакета улучшений движка (walk-forward) + отчёт самоанализа в Telegram"
+    cron: "0 12 * * 0"
+    timezone: "Europe/Moscow"
+    endpoint: "{{BASE_URL}}/api/cron/self-improve"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
