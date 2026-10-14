@@ -50,3 +50,14 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing
 - P1: forward-test 2–3 months; backtest import per pair
 - P2: re-entry tracking for range on backend, alerts quota helper
+
+## Iteration 14 (2026-06) — Self-analysis & self-improvement
+- selfanalysis.py: per closed trade MAE/MFE, post-exit move, counterfactual R (fact / fixed 2R / fixed 3R / nearest W fractal / no-BE), diagnostic tag (stop_hunt, be_cut, be_saved, near_miss, early_tp, instant_loss, plain_loss, clean_win); stored in trade.analysis; leaks/edges by strategy/pair/pair×strategy/phase/direction/H4 hour/weekday/target type/failed checklist item (n≥15); rule-based recommendations; process pool (no event-loop blocking)
+- selfimprove.py: walk-forward optimizer (70% train / 30% OOS) over min_fvg_atr, sl_buf_atr, be_at_r, dev_atr, arm_bars + pair×strategy blocking (engine param `blocked`); package proposed only if OOS total R & expectancy improve (≥30 trades); apply manually; rollback any applied/superseded package to its params_before (later packages marked rolled_back); re-apply; older proposals → expired
+- Endpoints: /api/self/status|history|analyze|optimize|weekly-now|packages|packages/{id}/{apply|rollback|reject}; crons self-analysis (every 6h) + self-improve (Sun 12:00 MSK, Telegram report) — 5/5 cron slots used
+- UI: page «Самоанализ» (/self), self-analysis block in trade drawer; EnginePanel save preserves `blocked`
+- Tested: iteration_14 100%
+
+## Backlog
+- P2: forward-test 2–3 months, monitor packages
+- P2: Telegram inline button «Применить пакет»
