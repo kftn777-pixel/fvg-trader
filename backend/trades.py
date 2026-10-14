@@ -67,6 +67,17 @@ async def _chat():
     return s["telegram_chat_id"] if s.get("telegram_enabled") else None
 
 
+CHART_FIELDS = {"_id": 0, "id": 1, "strategy": 1, "direction": 1, "entry": 1, "sl": 1, "tp": 1, "exit_price": 1, "result_r": 1,
+                "status": 1, "source": 1, "setup_time": 1, "closed_time": 1, "outcome": 1, "rr": 1}
+
+
+async def pair_trades(symbol, strategy=None):
+    q = {"symbol": symbol, "status": {"$in": ["pending", "open", "closed"]}, "$nor": [{"source": "demo", "setup_bar": 0}]}
+    if strategy:
+        q["strategy"] = strategy
+    return await db.trades.find(q, CHART_FIELDS).sort("setup_time", 1).to_list(3000)
+
+
 async def deliver_charts(trade_id):
     tr = await db.trades.find_one({"id": trade_id}, {"_id": 0})
     chat = await _chat()
@@ -75,8 +86,9 @@ async def deliver_charts(trade_id):
     except CandlesUnavailable:
         await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "pending"}})
         return
-    h4 = await asyncio.to_thread(render_h4, ctx, tr)
-    w1 = await asyncio.to_thread(render_w1, ctx)
+    hist = await pair_trades(tr["symbol"])
+    h4 = await asyncio.to_thread(render_h4, ctx, tr, hist)
+    w1 = await asyncio.to_thread(render_w1, ctx, hist)
     if not chat:
         await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "no_chat"}})
         return

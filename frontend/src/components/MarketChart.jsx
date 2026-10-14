@@ -8,6 +8,41 @@ const firstIdx = (candles, t) => {
   return lo;
 };
 
+const TV = { bg: "#F0F3FA", text: "#131722", border: "#D1D4DC", up: "#089981", down: "#F23645", flat: "#787B86" };
+const STRATS = ["S1", "S2", "S3", "R-C", "R-A"];
+const CHIP = "font-mono bg-white/90 border px-2 py-1 text-[#131722]";
+
+const tradeExit = (tr) => tr.exit_price ?? (tr.source === "backtest" ? tr.tp : null);
+const rColor = (r) => (r > 0 ? TV.up : r < 0 ? TV.down : TV.flat);
+
+const useTrades = (symbol, strategy) => {
+  const [trades, setTrades] = useState([]);
+  useEffect(() => {
+    api.get(`/chart-trades/${symbol}`, { params: strategy ? { strategy } : {} }).then((r) => setTrades(r.data)).catch(() => setTrades([]));
+  }, [symbol, strategy]);
+  return trades;
+};
+
+const tradeGeometry = (trades, candles) => {
+  const n = candles.length;
+  const idx = (iso) => {
+    const t = Date.parse(iso) / 1000;
+    return t < candles[0].time ? -1 : Math.max(firstIdx(candles, t + 1) - 1, 0);
+  };
+  return trades.map((tr) => ({ tr, ie: idx(tr.setup_time), ix: tr.closed_time ? idx(tr.closed_time) : n - 1 }))
+    .filter((g) => g.ix >= 0 && !(g.ie === -1 && !g.tr.closed_time && g.tr.status === "closed"));
+};
+
+const tradeMarkers = (geo, candles) => geo.flatMap(({ tr, ie, ix }) => {
+  const long = tr.direction === "long";
+  const out = [];
+  if (ie >= 0) out.push({ time: candles[ie].time, position: long ? "belowBar" : "aboveBar", color: long ? TV.up : TV.down, shape: long ? "arrowUp" : "arrowDown", text: `${tr.strategy} ${long ? "Long" : "Short"}` });
+  if (tr.status === "closed" && tr.closed_time && tr.result_r != null) {
+    out.push({ time: candles[ix].time, position: long ? "aboveBar" : "belowBar", color: rColor(tr.result_r), shape: "circle", text: `${tr.result_r > 0 ? "+" : ""}${Number(tr.result_r).toFixed(1)}R` });
+  }
+  return out;
+});
+
 const prec = (sym) => (sym.endsWith("JPY") ? 3 : sym.startsWith("XAU") ? 2 : 5);
 
 const useChartData = (symbol, tf) => {
@@ -20,7 +55,7 @@ const useChartData = (symbol, tf) => {
   return { data, err };
 };
 
-const drawLevels = (series, data, trade) => {
+const drawLevels = (series, data, trade, extraMarkers = []) => {
   const line = (price, color, title, style = LineStyle.Solid) =>
     price != null && series.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: style, axisLabelVisible: true });
   line(data.frac_up, COLORS.frac, "W фрактал ↑", LineStyle.Dotted);
@@ -31,31 +66,39 @@ const drawLevels = (series, data, trade) => {
   const lh = data.last_high;
   if (lh && lh.price !== data.frac_up) line(lh.price, COLORS.frac, `Посл. W фрактал ↑${lh.swept ? " (снят)" : ""}`, LineStyle.Dashed);
   if (trade) {
-    line(trade.entry, "#ffffff", "Вход");
-    line(trade.sl, "#ef4444", "Стоп");
-    line(trade.tp, "#22c55e", "Тейк");
+    line(trade.entry, TV.text, "Вход");
+    line(trade.sl, TV.down, "Стоп");
+    line(trade.tp, TV.up, "Тейк");
   }
-  if (data.fractals?.length) {
-    series.setMarkers(data.fractals.map((f) => ({
-      time: f.t, position: f.kind === "high" ? "aboveBar" : "belowBar",
-      color: f.swept ? "#a855f766" : COLORS.frac, shape: f.kind === "high" ? "arrowDown" : "arrowUp",
-    })).sort((a, b) => a.time - b.time));
-  }
+  const fr = (data.fractals || []).map((f) => ({
+    time: f.t, position: f.kind === "high" ? "aboveBar" : "belowBar",
+    color: f.swept ? "#a855f766" : COLORS.frac, shape: f.kind === "high" ? "arrowDown" : "arrowUp",
+  }));
+  series.setMarkers([...fr, ...extraMarkers].sort((a, b) => a.time - b.time));
 };
 
 const TFS = [["W", "W1"], ["D", "D1"], ["H4", "H4"]];
 
-const Toolbar = ({ tf, setTf, showH4, setShowH4, testId, right }) => (
+const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, strategy, setStrategy, nTrades, testId, right }) => (
   <div className="absolute top-3 z-10 flex items-center gap-2" style={{ right: right + 8 }}>
-    <div className="flex border border-[#262626] bg-[#111111]" data-testid={`${testId}-tf-switch`}>
+    <button data-testid={`${testId}-toggle-trades`} onClick={() => setShowTrades(!showTrades)}
+      className={`px-2.5 h-7 font-mono text-[11px] border transition-colors duration-150 ${showTrades ? "border-[#089981] bg-[#089981]/15 text-[#131722]" : "border-[#D1D4DC] bg-white text-[#787B86] hover:text-[#131722]"}`}>
+      Сделки {showTrades ? "вкл" : "выкл"} · {nTrades}
+    </button>
+    <select data-testid={`${testId}-strategy-filter`} value={strategy} onChange={(e) => setStrategy(e.target.value)}
+      className="h-7 px-1 font-mono text-[11px] border border-[#D1D4DC] bg-white text-[#131722] outline-none">
+      <option value="">Все стратегии</option>
+      {STRATS.map((s) => <option key={s} value={s}>{s}</option>)}
+    </select>
+    <div className="flex border border-[#D1D4DC] bg-white" data-testid={`${testId}-tf-switch`}>
       {TFS.map(([v, l]) => (
         <button key={v} data-testid={`${testId}-tf-${v}`} onClick={() => setTf(v)}
-          className={`px-2.5 h-7 font-mono text-[11px] transition-colors duration-150 ${tf === v ? "bg-[#3b82f6] text-white" : "text-neutral-400 hover:text-white"}`}>{l}</button>
+          className={`px-2.5 h-7 font-mono text-[11px] transition-colors duration-150 ${tf === v ? "bg-[#2962FF] text-white" : "text-[#787B86] hover:text-[#131722]"}`}>{l}</button>
       ))}
     </div>
     <button data-testid={`${testId}-toggle-h4fvg`} onClick={() => setShowH4(!showH4)} disabled={tf !== "H4"}
       title={tf !== "H4" ? "H4 FVG доступны на таймфрейме H4" : ""}
-      className={`flex items-center gap-1.5 px-2.5 h-7 font-mono text-[11px] border transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${showH4 && tf === "H4" ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] bg-[#111111] text-neutral-500 hover:text-white"}`}>
+      className={`flex items-center gap-1.5 px-2.5 h-7 font-mono text-[11px] border transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${showH4 && tf === "H4" ? "border-[#3b82f6] bg-[#3b82f6]/15 text-[#131722]" : "border-[#D1D4DC] bg-white text-[#787B86] hover:text-[#131722]"}`}>
       <span className="w-2.5 h-2.5" style={{ background: showH4 && tf === "H4" ? COLORS.h4 : "transparent", border: `1px solid ${COLORS.h4}` }} />
       H4 FVG {showH4 ? "вкл" : "выкл"}
     </button>
@@ -68,6 +111,11 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   const [showH4, setShowH4State] = useState(() => localStorage.getItem("fvg.showH4") !== "0");
   const setShowH4 = (v) => { localStorage.setItem("fvg.showH4", v ? "1" : "0"); setShowH4State(v); };
   const { data, err } = useChartData(symbol, tf);
+  const [strategy, setStrategy] = useState("");
+  const [showTrades, setShowTradesState] = useState(() => localStorage.getItem("fvg.showTrades") !== "0");
+  const setShowTrades = (v) => { localStorage.setItem("fvg.showTrades", v ? "1" : "0"); setShowTradesState(v); };
+  const trades = useTrades(symbol, strategy);
+  const [tradeBoxes, setTradeBoxes] = useState([]);
   const [boxes, setBoxes] = useState([]);
   const [inset, setInset] = useState({ r: 60, b: 28 });
 
@@ -77,19 +125,20 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     const chart = createChart(ref.current, {
       autoSize: true,
       localization: { locale: "ru-RU" },
-      layout: { background: { type: "solid", color: "#0a0a0a" }, textColor: "#a3a3a3", fontFamily: "JetBrains Mono" },
+      layout: { background: { type: "solid", color: TV.bg }, textColor: TV.text, fontFamily: "JetBrains Mono" },
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
-      rightPriceScale: { borderColor: "#262626" },
-      timeScale: { borderColor: "#262626", timeVisible: tf !== "W" },
+      rightPriceScale: { borderColor: TV.border },
+      timeScale: { borderColor: TV.border, timeVisible: tf !== "W" },
       crosshair: { mode: CrosshairMode.Normal },
     });
     const series = chart.addCandlestickSeries({
-      upColor: "#22c55e", downColor: "#ef4444", wickUpColor: "#22c55e", wickDownColor: "#ef4444", borderVisible: false,
+      upColor: TV.up, downColor: TV.down, wickUpColor: TV.up, wickDownColor: TV.down, borderVisible: false,
       priceFormat: { type: "price", precision: prec(data.symbol), minMove: 1 / 10 ** prec(data.symbol) },
     });
     series.setData(data.candles);
     if (data.candles.length < 150) chart.timeScale().fitContent();
-    drawLevels(series, data, trade);
+    const geo = showTrades ? tradeGeometry(trades, data.candles) : [];
+    drawLevels(series, data, trade, tradeMarkers(geo, data.candles));
     const line = (pts, opts) => {
       const l = chart.addLineSeries({ priceLineVisible: false, crosshairMarkerVisible: false, lastValueVisible: true, ...opts });
       l.setData(pts);
@@ -111,6 +160,17 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       const ps = chart.priceScale("right").width();
       const plotW = ref.current.clientWidth - ps;
       setInset({ r: ps, b: ts.height() });
+      const X = (i) => ts.logicalToCoordinate(Math.max(i, 0));
+      const Y = (p) => (p == null ? null : series.priceToCoordinate(p));
+      setTradeBoxes(geo.map(({ tr, ie, ix }, k) => {
+        const x1 = ie < 0 ? 0 : X(ie);
+        const x2 = X(Math.max(ix, ie + 1));
+        const ye = Y(tr.entry);
+        if (x1 == null || x2 == null || ye == null) return null;
+        const hasBox = tr.source !== "backtest" && tr.sl !== tr.entry;
+        const ex = tr.status === "closed" ? tradeExit(tr) : null;
+        return { key: k, x1, x2, ye, ytp: hasBox ? Y(tr.tp) : null, ysl: hasBox ? Y(tr.sl) : null, yx: ex == null ? null : Y(ex), xe: ie < 0 ? null : X(ie), r: tr.result_r };
+      }).filter(Boolean));
       setBoxes(zones.map((z, i) => {
         const y1 = series.priceToCoordinate(z.top);
         const y2 = series.priceToCoordinate(z.bottom);
@@ -131,12 +191,23 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(recompute);
       chart.remove();
     };
-  }, [data, trade, tf]);
+  }, [data, trade, tf, trades, showTrades]);
 
   return (
-    <div data-testid={testId} className="relative bg-[#0a0a0a] border border-[#262626]" style={{ height }}>
+    <div data-testid={testId} className="relative border border-[#D1D4DC]" style={{ height, background: TV.bg }}>
       <div ref={ref} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-0 top-0 overflow-hidden z-[5]" style={{ right: inset.r, bottom: inset.b }}>
+        {tradeBoxes.map((b) => (
+          <div key={`tb${b.key}`} data-testid="trade-position-box">
+            {b.ytp != null && <div className="absolute" style={{ left: b.x1, width: Math.max(b.x2 - b.x1, 2), top: Math.min(b.ye, b.ytp), height: Math.abs(b.ytp - b.ye), background: `${TV.up}26` }} />}
+            {b.ysl != null && <div className="absolute" style={{ left: b.x1, width: Math.max(b.x2 - b.x1, 2), top: Math.min(b.ye, b.ysl), height: Math.abs(b.ysl - b.ye), background: `${TV.down}26` }} />}
+          </div>
+        ))}
+        <svg className="absolute inset-0 w-full h-full">
+          {tradeBoxes.filter((b) => b.yx != null && b.xe != null).map((b) => (
+            <line key={`tl${b.key}`} data-testid="trade-link-line" x1={b.xe} y1={b.ye} x2={b.x2} y2={b.yx} stroke={rColor(b.r)} strokeWidth="1.2" strokeDasharray="3 3" />
+          ))}
+        </svg>
         {boxes.filter((b) => showH4 || b.label !== "H4").map((b) => (
           <div key={b.key} style={{ left: b.left, top: b.top, width: b.width, height: b.height, background: `${b.color}26`, borderTop: `1px solid ${b.color}99`, borderBottom: `1px solid ${b.color}99` }} className="absolute">
             <span className="absolute right-1 top-0 font-mono text-[9px]" style={{ color: b.color }}>{b.label} FVG{b.partial ? " · ост." : ""}</span>
@@ -144,25 +215,26 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
         ))}
       </div>
       {data && (
-        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 290 }}>
-          <span className="font-mono text-xs bg-[#111111] border border-[#262626] px-2 py-1">{data.symbol} · {TFS.find(([v]) => v === tf)[1]}</span>
-          <span data-testid={`${testId}-phase`} className="font-mono text-xs bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.frac }}>
+        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 470 }}>
+          <span className="font-mono text-xs bg-white/90 border border-[#D1D4DC] px-2 py-1 text-[#131722]">{data.symbol} · {TFS.find(([v]) => v === tf)[1]}</span>
+          <span data-testid={`${testId}-phase`} className="font-mono text-xs bg-white/90 border px-2 py-1 text-[#131722]" style={{ borderColor: COLORS.frac }}>
             Фаза: {PHASE_RU[data.phase.phase]}{data.phase.bias === "up" ? " ↑" : data.phase.bias === "down" ? " ↓" : ""}
           </span>
-          <span data-testid={`${testId}-cb-legend`} className="font-mono text-[10px] bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.cb, color: data.cb ? "#93c5fd" : "#737373" }}>
+          <span data-testid={`${testId}-cb-legend`} className="font-mono text-[10px] bg-white/90 border px-2 py-1" style={{ borderColor: COLORS.cb, color: data.cb ? COLORS.cb : TV.flat }}>
             {data.cb ? `━ Курс ЦБ · ${data.cb.label}` : "Курс ЦБ: нет данных"}
           </span>
-          <span data-testid={`${testId}-bank-legend`} className="font-mono text-[10px] bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.bank, color: data.bank ? COLORS.bank : "#737373" }}>
+          <span data-testid={`${testId}-bank-legend`} className="font-mono text-[10px] bg-white/90 border px-2 py-1" style={{ borderColor: COLORS.bank, color: data.bank ? COLORS.bank : TV.flat }}>
             {data.bank ? `┅ Банки пок./прод. · ─ ср. · ${data.bank.banks.join(", ")}` : "Банки: нет открытых источников"}
           </span>
-          {data.frac_up == null && <span data-testid={`${testId}-no-frac-up`} className="font-mono text-[10px] bg-[#111111] border border-[#a855f7]/50 text-purple-300 px-2 py-1">W фрактал ↑: нет неснятых за 52 нед. — показан последний</span>}
-          {data.frac_down == null && <span data-testid={`${testId}-no-frac-down`} className="font-mono text-[10px] bg-[#111111] border border-[#a855f7]/50 text-purple-300 px-2 py-1">W фрактал ↓: нет неснятых за 52 нед.{data.frac_down_ext ? ` — ближайший неснятый ${data.frac_down_ext.price} (старше 52 нед.)` : " — показан последний"}</span>}
+          {data.frac_up == null && <span data-testid={`${testId}-no-frac-up`} className="font-mono text-[10px] bg-white/90 border border-[#a855f7]/50 text-purple-700 px-2 py-1">W фрактал ↑: нет неснятых за 52 нед. — показан последний</span>}
+          {data.frac_down == null && <span data-testid={`${testId}-no-frac-down`} className="font-mono text-[10px] bg-white/90 border border-[#a855f7]/50 text-purple-700 px-2 py-1">W фрактал ↓: нет неснятых за 52 нед.{data.frac_down_ext ? ` — ближайший неснятый ${data.frac_down_ext.price} (старше 52 нед.)` : " — показан последний"}</span>}
           {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA</span>}
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · источник свечей недоступен</span>}
         </div>
       )}
-      <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} testId={testId} right={inset.r} />
-      {!data && !err && <div className="absolute inset-0 grid place-items-center font-mono text-xs text-neutral-500 animate-pulse">загрузка свечей…</div>}
+      <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} showTrades={showTrades} setShowTrades={setShowTrades}
+        strategy={strategy} setStrategy={setStrategy} nTrades={trades.length} testId={testId} right={inset.r} />
+      {!data && !err && <div className="absolute inset-0 grid place-items-center font-mono text-xs text-[#787B86] animate-pulse">загрузка свечей…</div>}
       {err && <div data-testid={`${testId}-error`} className="absolute inset-0 grid place-items-center font-mono text-xs text-red-400">{err}</div>}
     </div>
   );

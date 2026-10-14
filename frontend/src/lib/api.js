@@ -17,7 +17,7 @@ export const STATUS_RU = {
   pending: "Лимит", open: "В позиции", closed: "Закрыта", cancelled: "Отменена",
   skipped_risk: "Пропущено по риску", paused: "Пауза", rejected_phase: "Фаза не определена",
 };
-export const COLORS = { w: "#eab308", d: "#f97316", h4: "#3b82f6", frac: "#a855f7", cb: "#2563eb", bank: "#22d3ee" };
+export const COLORS = { w: "#eab308", d: "#f97316", h4: "#3b82f6", frac: "#a855f7", cb: "#2563eb", bank: "#0891b2" };
 
 export const fmtPrice = (p, sym = "") => p == null ? "—"
   : Number(p).toFixed(sym.endsWith("JPY") ? 3 : sym.startsWith("XAU") ? 2 : 5);

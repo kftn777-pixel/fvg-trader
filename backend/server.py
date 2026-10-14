@@ -15,7 +15,7 @@ from candles import market_context, CandlesUnavailable
 from charts import render_h4, render_w1
 import hmac
 from fastapi import BackgroundTasks, Header
-from trades import process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
+from trades import pair_trades, process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
 from report import send_daily_report, build_daily_report
 from cbrates import align
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
@@ -188,7 +188,8 @@ async def trade_chart(tid: str, tf: Literal["h4", "w1"]):
         ctx = await market_context(t["symbol"])
     except CandlesUnavailable as e:
         raise HTTPException(503, f"источник свечей недоступен: {e}")
-    png = await asyncio.to_thread(render_h4 if tf == "h4" else render_w1, *((ctx, t) if tf == "h4" else (ctx,)))
+    hist = await pair_trades(t["symbol"])
+    png = await asyncio.to_thread(render_h4 if tf == "h4" else render_w1, *((ctx, t, hist) if tf == "h4" else (ctx, hist)))
     return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=600"})
 
 
@@ -243,6 +244,11 @@ async def chart_data(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
         "cb": _cb_payload(ctx, candles),
         "bank": _bank_payload(ctx, candles),
     }
+
+
+@api.get("/chart-trades/{symbol}")
+async def chart_trades(symbol: str, strategy: Optional[str] = None):
+    return await pair_trades(norm_symbol(symbol), strategy or None)
 
 
 @api.get("/stats")
