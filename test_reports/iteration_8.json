@@ -1,0 +1,21 @@
+{
+  "summary": "Verified frac_down_ext (nearest unswept W low fractal, Williams p=2, beyond 52w window) end-to-end. Backend tests: 9/9 pass (/app/backend/tests/test_frac_down_ext.py). EURUSD on H4/D/W: frac_down=null, frac_down_ext={price:1.10654, t older than 52 weeks, below current close ~1.129}. USDJPY: frac_down present → frac_down_ext=null (correct short-circuit in candles.market_context). W candles still 80, fvg/phase shapes unchanged. PNG /api/trades/{id}/chart/{h4,w1} returns image/png 200 for existing EURUSD trade (no demo signals created — Telegram live). Frontend (preview URL) verified via Playwright: on W1/D1/H4 the dashboard-chart-no-frac-down badge reads 'W фрактал ↓: нет неснятых за 52 нед. — ближайший неснятый 1.10654 (старше 52 нед.)' AND the purple dotted price line titled 'Ближ. неснятый W фрактал ↓ (p2, >52 нед.) 1.10654' is drawn on the right axis across all three TFs. Earlier last_high 'W фрактал ↑ 1.17116' and 'Посл. W фрактал ↓ (снят) 1.13532' lines remain. Zero console errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_frac_down_ext.py",
+    "/app/test_reports/pytest/pytest_frac_down_ext.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "candles.py:142 computes frac_down_ext only when primary frac_down is null — correct per spec. The ext search uses the full 600-week history (lookback=len(w_long)) and only the low side is extended; no symmetric frac_up_ext is implemented. If an unswept W high beyond 52w is ever desired, mirror this field.",
+    "server.py chart_data emits frac_down_ext only in the top-level payload (not per-TF filtered); line is drawn on all TFs including H4/D where its timestamp (t) is far outside the visible candle window — this is intentional since it is a price-only line, but note the frontend never uses frac_down_ext.t.",
+    "MarketChart.jsx:30 draws the ext line unconditionally when present; no de-dup with last_low needed since by construction frac_down_ext is distinct from last_low (last_low here is swept). OK."
+  ],
+  "updated_files": ["/app/backend/tests/test_frac_down_ext.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% (W/D/H4 badge+line, 0 console errors)"},
+  "seed_data_creation": "None (used existing EURUSD trade for PNG tests as instructed).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "frac_down_ext feature: when W frac_down (p=2, 52w window) is null, backend extends search to full 600-week history. API /api/chart-data returns frac_down_ext={price,t} on all TFs; UI draws dotted purple price line and augments no-frac-down badge with 'ближайший неснятый <price> (старше 52 нед.)'. For USDJPY (frac_down present) ext stays null. Current EURUSD ext price=1.10654. Live TradingView; do not POST /api/demo/signal."
+}
