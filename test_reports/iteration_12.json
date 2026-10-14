@@ -1,0 +1,24 @@
+{
+  "summary": "Iteration 12 — Backend trading engine (S1/S2/S3/R-C/R-A on closed H4 TV candles) and new endpoints verified. Backend pytest 7/7 PASSED (test_engine_backend.py): (1) GET /api/engine/status returns signal_source='backend', params with all DEFAULT_ENGINE keys and enabled map covering S1/S2/S3/R-C/R-A, last_run populated (pairs=29); (2) POST /api/webhook/tradingview with correct secret → 409 while signal_source=backend; PUT /api/settings signal_source=pine → webhook accepts CHFJPY S3 setup (unique bar_time), trade DELETE'd, signal_source restored to backend; (3) PUT engine.arm_bars=25 persists and reflected in /engine/status, restored to 30; (4) POST /api/cron/engine-scan → 401 without Bearer; valid Bearer+X-Webhook-Id → {status:accepted}; same id → {status:duplicate}; (5) GET /api/live-bar/EURUSD?tf=H4 returns forming bar with time>=last closed chart-data bar; (6) chart-data/trades/stats regression OK; (7) engine.evaluate imported and run over real TradingView candles for EURUSD/GBPUSD/USDJPY without exceptions. Frontend (Playwright on preview URL): Settings → settings-engine-panel visible with signal-source-backend/pine, engine-scan-button, engine-save-button, engine-last-run ('Последний скан: 14.10.26, 19:42 · пар 29 · сетапов 0 · ошибок 0'), engine-arm_bars editable (28 then restored to 30), engine-enable-S1 / engine-enable-R-A rendered; scan button triggers toast 'Сканирование запущено — результат через ~1 мин'. Dashboard: dashboard-chart-live badge appears within ~25s showing 'LIVE 1.11525'. /pine page: pine-legacy-banner visible with correct Russian copy. Did NOT trigger an extra POST /api/engine/scan since status already shows a recent run (0 setups, 0 errors) — avoids extra Telegram signals as instructed. Final state preserved: signal_source=backend, engine.arm_bars=30, no new trades created or deleted besides the ephemeral CHFJPY pine-mode trade used solely to verify the 409↔200 toggle. XAUUSD R-A trade untouched.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_engine_backend.py",
+    "/app/test_reports/pytest/pytest_engine_backend.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "engine.scan_symbol does a fresh TradingView fetch for H4/D/W per symbol per scan (29 pairs × 3 TFs = 87 ws sessions, throttled by Semaphore(4)). This matches the user's 'realtime from TV' requirement but is heavy; consider a short in-process cache keyed by (sym,tf,bar_close) so manage() and evaluate() share one fetch, and so repeated cron scans within the same H4 bar don't re-fetch W/D.",
+    "engine.evaluate: `h4_lows = fractals(...)[1]` and `h4_highs = fractals(...)[0]` are called twice on the same slice — fine functionally but redundant work.",
+    "engine.manage iterates all h4 candles each run with `if c['t'] <= last: continue` scan; for long-running trades this is O(N) per scan. Low priority given 500-bar cap.",
+    "tvfeed.live_bar uses an unbounded dict `_live` keyed by (symbol,gran,exchange); fine for ~29 pairs but add a size cap if exchanges/timeframes grow.",
+    "server.cron_engine_scan: dedupe uses raw `rid` passed via header without length validation — a very long header could stress the Mongo index; cap to e.g. 128 chars.",
+    "server.engine_scan_now has no auth and no dedupe — a user clicking the Scan button twice fast can enqueue two overlapping scans. engine.scan() does have an asyncio.Lock guard that returns {status:'busy'}, so it's safe, but the UI toast says 'запущено' both times. Minor UX nit."
+  ],
+  "updated_files": ["/app/backend/tests/test_engine_backend.py"],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "100% (engine panel, inputs, scan toast, LIVE badge, pine banner all pass)"},
+  "seed_data_creation": "None persisted. The CHFJPY pine-mode webhook created a trade that was immediately DELETEd in the same test. Final settings: signal_source=backend, engine.arm_bars=30 (defaults).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Trading engine is active (signal_source=backend). /api/webhook/tradingview returns 409 unless signal_source is flipped to 'pine'. Cron endpoint /api/cron/engine-scan requires Bearer WEBHOOK_CRON_SECRET and uses X-Webhook-Id for idempotency (stored in db.cron_runs). Manual trigger /api/engine/scan has no auth. GET /api/engine/status exposes merged DEFAULT_ENGINE+overrides and the latest engine_runs doc. engine_state collection prevents re-evaluating the same closed H4 bar per symbol. LIVE badge testid pattern: `<chartTestId>-live` (seen as dashboard-chart-live). An XAUUSD R-A live trade from the first real scan must NOT be deleted."
+}

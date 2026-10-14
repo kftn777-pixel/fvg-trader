@@ -36,6 +36,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Candles from TradingView public chart websocket (tvfeed.py), default source; settings candle_source tradingview|oanda|demo, tv_exchange prefix
 - Telegram chat_id configured by user (1339563278)
 
+## Iteration 6-8 (2026-06)
+- Last W high/low fractal lines, nearest unswept W low beyond 52w; TradingView-style trades on chart (bg #dbdbdb), position boxes with labels, right-click menu, drag SL/TP (PATCH /levels)
+## Iteration 9 (2026-06)
+- Trading moved to backend: engine.py (S1/S2/S3/R-C/R-A + lifecycle) on closed TradingView H4 candles; cron engine-scan every 15 min; settings.signal_source backend|pine (webhook 409 in backend mode); engine params in Settings; live forming bar on charts (/api/live-bar)
+
 ## Backlog
 - P0: user to set Telegram chat_id (Settings → «Найти чат») and OANDA demo token/account
 - P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing
