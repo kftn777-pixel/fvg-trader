@@ -1,0 +1,25 @@
+{
+  "summary": "Tested new CB + commercial-bank overlay features. 21 new pytest cases cover CB payload labels (BoC/BoE/RBA/ECB fixing) across H4 and W timeframes, XAUUSD null cb, bank payload presence for USDJPY/GBPJPY (MUFG,SMBC) and EURAUD (Westpac) with buy<mid<sell, bank=null for EURUSD, cron/bank-rates auth (401 no/bad token), invalid JSON (400), accepted+duplicate idempotency, GET /api/bank-rates/coverage, and PNG regression (h4+w1) for USDJPY/EURAUD/XAUUSD trades. All 21 pass. Full regression suite (test_fvg_trader + test_telegram_report) = 40/40 pass. Frontend: Dashboard legends validated for USDJPY (shows MUFG, SMBC), EURUSD ('Банки: нет открытых источников'), XAUUSD ('Курс ЦБ: нет данных'), USDCAD ('Банк Канады'). CB thick blue line visible on chart. No console errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_cb_bank.py",
+    "/app/test_reports/pytest/pytest_cb_bank.xml",
+    "/app/backend/tests/test_fvg_trader.py",
+    "/app/backend/tests/test_telegram_report.py"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:_bank_payload — When len(rows)==1 the single bank quote is replicated across the last 6 candles to force the dashed line to be visible; this is a UI nicety but can mislead a reader into thinking the bank rate changed over those 6 bars. Consider documenting in the Russian legend or using a flat scatter dot instead.",
+    "server.py:cron_bank_rates — Inserts cron_runs row BEFORE enqueuing bg.add_task(collect_bank_rates); if the background task fails, the run id is still recorded, so a retry with the same X-Webhook-Id will be rejected as duplicate without the data having been collected. Consider recording success/failure status.",
+    "server.py:cron_bank_rates — Uses os.environ[\"WEBHOOK_CRON_SECRET\"] (raises KeyError if unset); safe here since .env has it, but a lazy os.environ.get with 401 fallback would be more defensive.",
+    "server.py:_cb_payload/_bank_payload — Both silently return None when alignment produces zero points. Good UX fallback; the frontend covers this with 'нет данных' / 'нет открытых источников' legends."
+  ],
+  "updated_files": ["/app/backend/tests/test_cb_bank.py"],
+  "success_rate": {"backend": "100% (21/21 new + 40/40 regression)", "frontend": "100% of tested flows"},
+  "test_credentials": "WEBHOOK_CRON_SECRET=99DSXOV140jvxhei6NiSKFhXT4QOb5aY1AntPO8_PUE, WEBHOOK_SECRET=br45BLQtO65Pu7MMfnziMd7H",
+  "seed_data_creation": "Demo signals (USDJPY, EURAUD, XAUUSD) via POST /api/demo/signal plus one cron_runs row per cron idempotency test (run_id=test-<uuid>). Negligible footprint.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All 3 iterations green. Candles are synthetic DEMO data (OANDA_TOKEN not set), so CB/bank overlay lines can appear far from candles — expected. External sources (ECB daily XML, BoC Valet, BoE DB, RBA F11, MUFG, SMBC, Westpac) are fetched live and cached in-process; first call per symbol takes a few seconds."
+}

@@ -20,6 +20,15 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - UI pages: Terminal, Journal+drawer, Statistics, Import CSV, Pine Script, Settings
 - Pine v5 script (S1,S2,S3,R-C,R-A, BE, cancels, gap-skip, alert JSON) — not compiled in TV yet
 
+## Iteration 2 (2026-06)
+- Daily Telegram report (cron Mon–Fri 21:00 MSK), Telegram inline buttons Взял/Пропустил (webhook /api/telegram/update)
+- Deploy blocked: insufficient ECU credits
+
+## Iteration 3 (2026-06)
+- CB official rate line (#2563eb 3px): BoC (CAD), BoE (EURGBP), RBA (EURAUD/GBPAUD), else ECB fixing cross; none for XAU
+- Commercial bank avg buy/sell (thick dashed) + mid (thin) #22d3ee: JPY → MUFG+SMBC, AUD → Westpac; hourly cron snapshots
+- No open bank sources found for USD, GBP, CHF, CAD, NZD quotes
+
 ## Backlog
 - P0: user to set Telegram chat_id (Settings → «Найти чат») and OANDA demo token/account
 - P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing
