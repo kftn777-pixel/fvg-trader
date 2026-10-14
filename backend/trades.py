@@ -88,12 +88,12 @@ async def deliver_charts(trade_id):
         await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "failed", "tg_error": str(e)}})
 
 
-async def notify(text, reply_to=None):
+async def notify(text, reply_to=None, markup=None):
     chat = await _chat()
     if not chat:
         return None
     try:
-        return await tg.send_text(chat, text, reply_to)
+        return await tg.send_text(chat, text, reply_to, markup)
     except Exception as e:  # noqa: BLE001
         log.warning("telegram send failed: %s", e)
         return None
@@ -135,9 +135,9 @@ async def process_event(p: dict):
             tr["skip_reason"] = f"лимит риска {s['risk_limit_pct']}% по {', '.join(over)}"
         await db.trades.insert_one(dict(tr))
         if tr["status"] in ACTIVE:
-            mid = await notify(setup_text(tr))
+            mid = await notify(setup_text(tr), markup=tg.decision_keyboard(tr["id"]))
             if mid:
-                await db.trades.update_one({"id": tr["id"]}, {"$set": {"tg_message_id": mid}})
+                await db.trades.update_one({"id": tr["id"]}, {"$set": {"tg_message_id": mid, "tg_chat_id": await _chat()}})
             asyncio.create_task(deliver_charts(tr["id"]))
         return {"status": tr["status"], "trade_id": tr["id"]}
 
@@ -163,6 +163,25 @@ async def process_event(p: dict):
             extra = f"\nПричина: {upd['cancel_reason']}"
         await notify(f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}", tr.get("tg_message_id"))
     return {"status": "ok", "trade_id": tr["id"], "event": ev}
+
+
+async def handle_tg_update(u):
+    ch = tg.chat_of(u)
+    if ch:
+        await db.tg_chats.update_one({"id": ch["id"]}, {"$set": ch}, upsert=True)
+    cb = u.get("callback_query")
+    if not cb or not (cb.get("data") or "").startswith("d:"):
+        return
+    _, decision, tid = cb["data"].split(":", 2)
+    r = await db.trades.update_one({"id": tid}, {"$set": {"user_decision": decision, "decided_via": "telegram", "decided_at": now_iso()}})
+    text = "Записано: " + ("взял" if decision == "took" else "пропустил") if r.matched_count else "Сделка не найдена"
+    try:
+        await tg.answer_callback(cb["id"], text)
+        msg = cb.get("message") or {}
+        if r.matched_count and msg:
+            await tg.edit_markup(msg["chat"]["id"], msg["message_id"], tg.decision_keyboard(tid, decision))
+    except Exception as e:  # noqa: BLE001
+        log.warning("callback reply failed: %s", e)
 
 
 async def housekeeping_loop():

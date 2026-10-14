@@ -13,12 +13,16 @@ from starlette.middleware.cors import CORSMiddleware
 from core import ROOT, PAIRS, STRATEGIES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso
 from candles import market_context, CandlesUnavailable
 from charts import render_h4, render_w1
-from trades import process_event, exposure, housekeeping_loop, deliver_charts
+import hmac
+from fastapi import BackgroundTasks, Header
+from trades import process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
+from report import send_daily_report, build_daily_report
 from stats import compute, parse_strategy_csv
 import telegram_client as tg
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 log = logging.getLogger("server")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 app = FastAPI(title="FVG Trader")
 api = APIRouter(prefix="/api")
@@ -264,10 +268,77 @@ async def toggle_pause(paused: bool = Query(...)):
 
 @api.get("/telegram/detect-chat")
 async def detect_chat():
+    stored = await db.tg_chats.find({}, {"_id": 0}).to_list(50)
     try:
-        return {"chats": await tg.get_updates()}
+        live = await tg.get_updates()
+    except Exception:  # noqa: BLE001  webhook active → getUpdates unavailable
+        live = []
+    merged = {c["id"]: c for c in stored + live}
+    return {"chats": list(merged.values())}
+
+
+class WebhookSetup(BaseModel):
+    base_url: str
+
+
+@api.post("/telegram/set-webhook")
+async def tg_set_webhook(p: WebhookSetup):
+    url = p.base_url.rstrip("/") + "/api/telegram/update"
+    if not url.startswith("https://"):
+        raise HTTPException(422, "нужен https URL")
+    try:
+        await tg.set_webhook(url, os.environ["TELEGRAM_WEBHOOK_SECRET"])
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, str(e))
+    return {"ok": True, "url": url}
+
+
+@api.get("/telegram/webhook-info")
+async def tg_webhook_info():
+    try:
+        info = await tg.webhook_info()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, str(e))
+    return {"url": info.get("url", ""), "pending": info.get("pending_update_count", 0), "last_error": info.get("last_error_message")}
+
+
+@api.post("/telegram/update")
+async def tg_update(request: Request, bg: BackgroundTasks, x_telegram_bot_api_secret_token: Optional[str] = Header(None)):
+    if not hmac.compare_digest(x_telegram_bot_api_secret_token or "", os.environ["TELEGRAM_WEBHOOK_SECRET"]):
+        raise HTTPException(401, "bad secret")
+    bg.add_task(handle_tg_update, await request.json())
+    return {"ok": True}
+
+
+@api.post("/cron/daily-report")
+async def cron_daily_report(request: Request, bg: BackgroundTasks, authorization: Optional[str] = Header(None)):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    token = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    if not hmac.compare_digest(token, os.environ["WEBHOOK_CRON_SECRET"]):
+        raise HTTPException(401, "unauthorized")
+    try:
+        env = await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "invalid body")
+    run_id = request.headers.get("x-webhook-id") or (env or {}).get("run_id")
+    if run_id and await db.reports.find_one({"run_id": run_id}):
+        return {"status": "duplicate"}
+    rid = run_id or new_id()
+    await db.reports.insert_one({"run_id": rid, "queued_at": now_iso()})
+    bg.add_task(send_daily_report, rid)
+    return {"status": "accepted"}
+
+
+@api.get("/report/daily/preview")
+async def report_preview():
+    text, data = await build_daily_report()
+    return {"text": text, **data}
+
+
+@api.post("/report/daily/send")
+async def report_send():
+    text, mid = await send_daily_report()
+    return {"sent": bool(mid), "message_id": mid, "text": text}
 
 
 @api.post("/telegram/test")

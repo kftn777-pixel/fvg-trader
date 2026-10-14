@@ -7,8 +7,43 @@ def _api():
     return f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
 
 
-async def send_text(chat_id, text, reply_to=None):
+async def _call(method, payload):
+    async with httpx.AsyncClient(timeout=20) as cl:
+        r = await cl.post(f"{_api()}/{method}", json=payload)
+    data = r.json()
+    if not data.get("ok"):
+        raise RuntimeError(data.get("description", "telegram error"))
+    return data["result"]
+
+
+def decision_keyboard(trade_id, chosen=None):
+    mark = {"took": "✓ ", "skipped": "✓ "}
+    return {"inline_keyboard": [[
+        {"text": f"{mark['took'] if chosen == 'took' else ''}Взял", "callback_data": f"d:took:{trade_id}"},
+        {"text": f"{mark['skipped'] if chosen == 'skipped' else ''}Пропустил", "callback_data": f"d:skipped:{trade_id}"},
+    ]]}
+
+
+async def answer_callback(cb_id, text):
+    return await _call("answerCallbackQuery", {"callback_query_id": cb_id, "text": text})
+
+
+async def edit_markup(chat_id, message_id, markup):
+    return await _call("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": message_id, "reply_markup": markup})
+
+
+async def set_webhook(url, secret):
+    return await _call("setWebhook", {"url": url, "secret_token": secret, "allowed_updates": ["message", "callback_query", "channel_post", "my_chat_member"]})
+
+
+async def webhook_info():
+    return await _call("getWebhookInfo", {})
+
+
+async def send_text(chat_id, text, reply_to=None, markup=None):
     payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if markup:
+        payload["reply_markup"] = markup
     if reply_to:
         payload["reply_to_message_id"] = reply_to
         payload["allow_sending_without_reply"] = True
@@ -37,16 +72,20 @@ async def send_album(chat_id, images, caption="", reply_to=None):
     return res["result"][0]["message_id"]
 
 
+def chat_of(u):
+    m = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or (u.get("callback_query") or {}).get("message") or {}
+    ch = m.get("chat")
+    if not ch:
+        return None
+    return {"id": ch["id"], "title": ch.get("title") or ch.get("username") or ch.get("first_name"), "type": ch.get("type")}
+
+
 async def get_updates():
-    async with httpx.AsyncClient(timeout=20) as cl:
-        r = await cl.get(f"{_api()}/getUpdates")
-    res = r.json()
-    if not res.get("ok"):
-        raise RuntimeError(res.get("description", "telegram error"))
+    """Fails with 409 when a webhook is set; caller falls back to stored chats."""
+    res = await _call("getUpdates", {})
     chats = {}
-    for u in res["result"]:
-        m = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
-        ch = m.get("chat")
+    for u in res:
+        ch = chat_of(u)
         if ch:
-            chats[ch["id"]] = {"id": ch["id"], "title": ch.get("title") or ch.get("username") or ch.get("first_name"), "type": ch.get("type")}
+            chats[ch["id"]] = ch
     return list(chats.values())

@@ -1,0 +1,9 @@
+crons:
+  - name: daily-report
+    description: "Вечерняя сводка в Telegram: открытые сделки, риск по валютам, итог дня в R (Пн–Пт 21:00 МСК)"
+    cron: "0 21 * * 1-5"
+    timezone: "Europe/Moscow"
+    endpoint: "{{BASE_URL}}/api/cron/daily-report"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

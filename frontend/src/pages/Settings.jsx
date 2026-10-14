@@ -22,8 +22,11 @@ export default function Settings() {
   const [s, setS] = useState(null);
   const [form, setForm] = useState({});
   const [chats, setChats] = useState([]);
+  const [hook, setHook] = useState(null);
+  const [report, setReport] = useState("");
+  const loadHook = () => api.get("/telegram/webhook-info").then((r) => setHook(r.data)).catch(() => setHook(null));
   const load = () => api.get("/settings").then((r) => { setS(r.data); setForm({ risk_limit_pct: r.data.risk_limit_pct, default_risk_pct: r.data.default_risk_pct, limit_cancel_bars: r.data.limit_cancel_bars, telegram_chat_id: r.data.telegram_chat_id, oanda_account: r.data.oanda_account, oanda_token: "", oanda_env: r.data.oanda_env }); });
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); loadHook(); }, []);
   const save = async (patch) => {
     try { const r = await api.put("/settings", patch); setS(r.data); toast.success("Сохранено"); window.dispatchEvent(new Event("fvg:refresh")); } catch (e) { toast.error(errMsg(e)); }
   };
@@ -54,6 +57,14 @@ export default function Settings() {
             <Btn primary data-testid="telegram-save-button" onClick={() => save({ telegram_chat_id: form.telegram_chat_id })}>Сохранить</Btn>
             <Btn data-testid="telegram-detect-button" onClick={() => call(() => api.get("/telegram/detect-chat"), (d) => { setChats(d.chats); if (!d.chats.length) toast("Чатов не найдено — напишите боту сообщение"); })}>Найти чат</Btn>
             <Btn data-testid="telegram-test-button" onClick={() => call(() => api.post("/telegram/test"), () => toast.success("Тест отправлен"))}>Тест</Btn>
+          </div>
+          <div className="mt-4 pt-4 border-t border-[#1a1a1a]" data-testid="telegram-buttons-block">
+            <div className="text-xs text-neutral-400 mb-1.5">Кнопки «Взял / Пропустил» под сигналом</div>
+            <div data-testid="telegram-webhook-status" className="font-mono text-[11px] mb-2 break-all">
+              {hook?.url ? <span className={hook.url.startsWith(window.location.origin) ? "text-emerald-400" : "text-amber-400"}>● {hook.url}{hook.url.startsWith(window.location.origin) ? "" : " (другой адрес)"}</span> : <span className="text-amber-400">● не подключены</span>}
+              {hook?.last_error && <div className="text-red-400">{hook.last_error}</div>}
+            </div>
+            <Btn data-testid="telegram-webhook-button" onClick={() => call(() => api.post("/telegram/set-webhook", { base_url: window.location.origin }), () => { toast.success("Кнопки подключены к этому адресу"); loadHook(); })}>Подключить к этому адресу</Btn>
           </div>
           {chats.map((c) => (
             <button key={c.id} data-testid={`telegram-chat-${c.id}`} onClick={() => { setForm({ ...form, telegram_chat_id: String(c.id) }); save({ telegram_chat_id: String(c.id) }); }}
@@ -99,6 +110,15 @@ export default function Settings() {
           </div>
         </Panel>
       </div>
+
+      <Panel title="Вечерняя сводка · Пн–Пт 21:00 МСК" testId="settings-report-panel">
+        <p className="text-xs text-neutral-500 mb-3">Открытые сделки, риск по валютам и итог дня в R. Отправляется автоматически по расписанию.</p>
+        <div className="flex flex-wrap gap-2 mb-3">
+          <Btn data-testid="report-preview-button" onClick={() => call(() => api.get("/report/daily/preview"), (d) => setReport(d.text))}>Предпросмотр</Btn>
+          <Btn primary data-testid="report-send-button" onClick={() => call(() => api.post("/report/daily/send"), (d) => { setReport(d.text); d.sent ? toast.success("Сводка отправлена") : toast("Не отправлено: нет chat_id или Telegram выключен"); })}>Отправить сейчас</Btn>
+        </div>
+        {report && <pre data-testid="report-preview" className="bg-[#0a0a0a] border border-[#262626] p-3 text-xs whitespace-pre-wrap text-neutral-300" dangerouslySetInnerHTML={{ __html: report }} />}
+      </Panel>
 
       <Panel title="Данные" testId="settings-data-panel">
         <div className="flex flex-wrap gap-2">
