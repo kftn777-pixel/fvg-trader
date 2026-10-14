@@ -41,6 +41,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Iteration 9 (2026-06)
 - Trading moved to backend: engine.py (S1/S2/S3/R-C/R-A + lifecycle) on closed TradingView H4 candles; cron engine-scan every 15 min; settings.signal_source backend|pine (webhook 409 in backend mode); engine params in Settings; live forming bar on charts (/api/live-bar)
 
+## Iteration 10 (2026-06)
+- Engine walk-forward backtest (/api/backtest/run, results source backtest origin engine_bt) + Statistics panel
+- Manual positions drawn on chart (+Long/+Short) → /api/trades/manual (strategy MAN), managed by engine, counted on 'Я' side of bot-vs-me
+
 ## Backlog
 - P0: user to set Telegram chat_id (Settings → «Найти чат») and OANDA demo token/account
 - P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing
