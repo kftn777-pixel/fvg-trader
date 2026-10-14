@@ -3,6 +3,7 @@ import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianG
 import { api, STRATEGY_NAMES, PHASE_RU } from "@/lib/api";
 import { Panel, Metric, LowSample } from "@/components/Primitives";
 import { Heatmap } from "@/components/Heatmap";
+import { BacktestPanel } from "@/components/BacktestPanel";
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
 
@@ -58,7 +59,8 @@ export default function Statistics() {
   const [source, setSource] = useState("all");
   const [s, setS] = useState(null);
   const [pair, setPair] = useState("");
-  useEffect(() => { api.get("/stats", { params: { source } }).then((r) => setS(r.data)); }, [source]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { api.get("/stats", { params: { source } }).then((r) => setS(r.data)); }, [source, tick]);
   const tot = s?.total;
   return (
     <div className="space-y-6">
@@ -74,6 +76,7 @@ export default function Statistics() {
           ))}
         </div>
       </div>
+      <BacktestPanel onDone={() => setTick((x) => x + 1)} onShow={() => { setSource("backtest"); setTick((x) => x + 1); }} />
       {tot && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
           <Metric testId="stat-n" label="Сделок" value={tot.n} sub={tot.low_sample ? "мало данных" : "выборка ок"} />
@@ -98,7 +101,7 @@ export default function Statistics() {
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Compare testId="target-compare" title="Тейк по фракталу vs фиксированный" a={s.target_compare.fractal} b={s.target_compare.fixed} la="W фрактал" lb="Фикс. R" />
-            <Compare testId="bot-vs-me-stats" title={`Бот против меня · ${s.bot_vs_me.n} решений`} a={s.bot_vs_me.bot} b={s.bot_vs_me.me} la="Бот" lb={`Я (взял ${s.bot_vs_me.took})`} />
+            <Compare testId="bot-vs-me-stats" title={`Бот против меня · ${s.bot_vs_me.n} решений`} a={s.bot_vs_me.bot} b={s.bot_vs_me.me} la="Бот" lb={`Я (взял ${s.bot_vs_me.took} · ручных ${s.bot_vs_me.manual_n})`} />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <Slice testId="slice-strategy" title="По стратегии" data={s.by_strategy} label={(k) => STRATEGY_NAMES[k] || k} />

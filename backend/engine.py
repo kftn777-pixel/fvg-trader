@@ -3,7 +3,7 @@ import asyncio
 import logging
 from core import db, get_settings, pip_size, now_iso
 from candles import get_candles
-from analysis import fractals, fvgs, market_phase, atr, nearest_w_fractals
+from analysis import fractals, fvgs, market_phase, atr
 from trades import process_event, ACTIVE
 
 log = logging.getLogger("engine")
@@ -28,15 +28,23 @@ def _active(history, strat):
     return any(h["strategy"] == strat and h["status"] in ACTIVE for h in history)
 
 
-def evaluate(sym, h4, d, w, P, history):
+def _memo(cache, key, fn):
+    if key not in cache:
+        cache[key] = fn()
+    return cache[key]
+
+
+def evaluate(sym, h4, d, w, P, history, cache=None):
     """Setups on the last closed H4 bar. Uses only data closed at that bar (no lookahead)."""
+    cache = {} if cache is None else cache
     i = len(h4) - 1
     if i < P["range_len"] + 5:
         return []
     bar, b2 = h4[i], h4[i - 2]
     t_end = bar["t"] + H4
-    wc, dc = _closed(w, W1, t_end), _closed(d, D1, t_end)
-    ph = market_phase(wc)
+    wc, dc = _closed(w, W1, t_end)[-150:], _closed(d, D1, t_end)[-400:]
+    wk, dk = ("w", wc[-1]["t"] if wc else 0), ("d", dc[-1]["t"] if dc else 0)
+    ph = _memo(cache, ("phase", wk), lambda: market_phase(wc))
     phase, bias = ph["phase"], ph["bias"]
     if phase == "undefined":
         return []
@@ -47,7 +55,14 @@ def evaluate(sym, h4, d, w, P, history):
     bear = bar["h"] < b2["l"] and b2["l"] - bar["h"] >= P["min_fvg_atr"] * a
     _, h4_lows = fractals(h4[max(0, i - 80): i + 1], P["frac_period"])
     h4_highs, _ = fractals(h4[max(0, i - 80): i + 1], P["frac_period"])
-    up, dn, w_highs, w_lows = nearest_w_fractals(wc, bar["c"], P["lookback_w"])
+    w_highs, w_lows = _memo(cache, ("wfr", wk, P["frac_period"]), lambda: fractals(wc, P["frac_period"]))
+    start = len(wc) - P["lookback_w"]
+    ups = [f for f in w_highs if f["i"] >= start and not f["swept"] and f["price"] > bar["c"]]
+    dns = [f for f in w_lows if f["i"] >= start and not f["swept"] and f["price"] < bar["c"]]
+    up = min(ups, key=lambda f: f["price"]) if ups else None
+    dn = max(dns, key=lambda f: f["price"]) if dns else None
+    w_fvg = _memo(cache, ("wfvg", wk), lambda: fvgs(wc))
+    d_fvg = _memo(cache, ("dfvg", dk), lambda: fvgs(dc))
     out = []
 
     def setup(st, direction, e, sl, tp, market, checks, tgt="fixed", tight=False, **extra):
@@ -83,7 +98,7 @@ def evaluate(sym, h4, d, w, P, history):
     for j in range(len(dc) - 1, 0, -1):
         if dc[j]["t"] + D1 < t_end - P["arm_bars"] * H4:
             break
-        for z in fvgs(dc[:j]):
+        for z in _memo(cache, ("dfvg_at", dc[j]["t"]), lambda: fvgs(dc[:j])):
             if z["dir"] == "bear" and dc[j]["c"] > z["top"] >= dc[j]["o"]:
                 s2_dir, s2_t = 1, dc[j]["t"]
             if z["dir"] == "bull" and dc[j]["c"] < z["bottom"] <= dc[j]["o"]:
@@ -94,7 +109,7 @@ def evaluate(sym, h4, d, w, P, history):
         e = bar["l"] if s2_dir == 1 else bar["h"]
         sl = b2["h"] - buf if s2_dir == 1 else b2["l"] + buf
         risk = abs(e - sl)
-        wz = fvgs(wc)
+        wz = w_fvg
         cands = [z["bottom"] for z in wz if z["dir"] == "bear" and z["bottom"] > e] if s2_dir == 1 else \
             [z["top"] for z in wz if z["dir"] == "bull" and z["top"] < e]
         tgt = (min(cands) if s2_dir == 1 else max(cands)) if cands else None
@@ -109,7 +124,7 @@ def evaluate(sym, h4, d, w, P, history):
         sl = b2["h"] - buf if dr == 1 else b2["l"] + buf
         risk = abs(e - sl)
         near = any(z["dir"] == ("bear" if dr == 1 else "bull") and
-                   0.8 <= ((z["bottom"] if dr == 1 else z["top"]) - e) * dr / risk <= 1.2 for z in fvgs(dc))
+                   0.8 <= ((z["bottom"] if dr == 1 else z["top"]) - e) * dr / risk <= 1.2 for z in d_fvg)
         if not near:
             fr = (up if dr == 1 else dn)
             fr_r = (fr["price"] - e) * dr / risk if fr else None
@@ -139,8 +154,8 @@ def evaluate(sym, h4, d, w, P, history):
     return out
 
 
-async def manage(tr, h4, P, cancel_bars):
-    """Walks closed H4 bars after the last processed one: fill / BE / TP / SL / cancel / gap-skip."""
+def walk(tr, h4, P, cancel_bars):
+    """Yields (bar_t, event, price, reason) over closed H4 bars after last processed one; pure."""
     long_ = tr["direction"] == "long"
     sign = 1 if long_ else -1
     setup_t = int(tr["setup_bar"]) // 1000
@@ -169,12 +184,21 @@ async def manage(tr, h4, P, cancel_bars):
                 ev = ("tp", tp, None)
             elif not be and ((c["h"] if long_ else c["l"]) - e) * sign >= P["be_at_r"] * abs(e - sl0):
                 ev, be, sl = ("breakeven", e, None), True, e
-        last = c["t"]
         if ev:
-            await process_event({"symbol": tr["symbol"], "strategy": tr["strategy"], "event": ev[0], "bar_time": c["t"] * 1000,
-                                 "setup_bar": tr["setup_bar"], "price": ev[1], "reason": ev[2]})
+            yield c["t"], ev[0], ev[1], ev[2]
             if ev[0] not in ("fill", "breakeven"):
-                break
+                return
+        else:
+            yield c["t"], None, None, None
+
+
+async def manage(tr, h4, P, cancel_bars):
+    last = tr.get("last_bar") or int(tr["setup_bar"]) // 1000
+    for t, ev, price, reason in walk(tr, h4, P, cancel_bars):
+        last = t
+        if ev:
+            await process_event({"symbol": tr["symbol"], "strategy": tr["strategy"], "event": ev, "bar_time": t * 1000,
+                                 "setup_bar": tr["setup_bar"], "price": price, "reason": reason})
     await db.trades.update_one({"id": tr["id"]}, {"$set": {"last_bar": last}})
 
 
@@ -183,7 +207,8 @@ async def scan_symbol(sym, s, P):
     d, _ = await get_candles(sym, "D", 300, fresh=True)
     w, _ = await get_candles(sym, "W", 120, fresh=True)
     history = await db.trades.find({"symbol": sym, "source": "live"}, {"_id": 0}).to_list(2000)
-    for tr in [h for h in history if h["status"] in ACTIVE]:
+    manual = await db.trades.find({"symbol": sym, "source": "manual", "status": {"$in": ACTIVE}}, {"_id": 0}).to_list(200)
+    for tr in [h for h in history if h["status"] in ACTIVE] + manual:
         await manage(tr, h4, P, s["limit_cancel_bars"])
     state = await db.engine_state.find_one({"_id": sym}) or {}
     res = {"symbol": sym, "bar": h4[-1]["t"], "setups": []}

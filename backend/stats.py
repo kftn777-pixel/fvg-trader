@@ -40,8 +40,10 @@ def _equity(trades):
 
 
 def compute(trades):
-    closed = sorted([t for t in trades if t.get("status") == "closed" and t.get("result_r") is not None],
-                    key=lambda t: t.get("closed_time") or t["setup_time"])
+    all_closed = sorted([t for t in trades if t.get("status") == "closed" and t.get("result_r") is not None],
+                        key=lambda t: t.get("closed_time") or t["setup_time"])
+    manual = [t for t in all_closed if t.get("source") == "manual"]
+    closed = [t for t in all_closed if t.get("source") != "manual"]
     matrix = defaultdict(dict)
     cells = defaultdict(list)
     for t in closed:
@@ -54,7 +56,7 @@ def compute(trades):
     decided = [t for t in closed if t.get("user_decision")]
     bot = [t["result_r"] for t in decided]
     me = [(t["user_result_r"] if t.get("user_result_r") is not None else t["result_r"]) if t["user_decision"] == "took" else 0.0
-          for t in decided]
+          for t in decided] + [t["result_r"] for t in manual]
     return {
         "total": metrics([t["result_r"] for t in closed]),
         "matrix": matrix,
@@ -66,7 +68,8 @@ def compute(trades):
         "target_compare": _group(closed, lambda t: t.get("target_type") or "fixed"),
         "equity_portfolio": _equity(closed),
         "equity_by_pair": {k: _equity(v) for k, v in per_pair.items()},
-        "bot_vs_me": {"n": len(decided), "bot": metrics(bot), "me": metrics(me),
+        "bot_vs_me": {"n": len(decided), "bot": metrics(bot), "me": metrics(me), "manual": metrics([t["result_r"] for t in manual]),
+                      "manual_n": len(manual),
                       "took": sum(1 for t in decided if t["user_decision"] == "took")},
         "skipped_risk": sum(1 for t in trades if t.get("status") == "skipped_risk"),
         "min_sample": MIN_SAMPLE,

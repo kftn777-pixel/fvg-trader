@@ -10,7 +10,7 @@ export const errMsg = (e) => e?.response?.data?.detail
 export const STRATEGIES = ["S1", "S2", "S3", "R-C", "R-A"];
 export const STRATEGY_NAMES = {
   S1: "S1 Коррекция W→H4", S2: "S2 Тренд (этап 2)", S3: "S3 Тренд (этап 3)",
-  "R-C": "R-C Боковик консерв.", "R-A": "R-A Боковик агрес.",
+  "R-C": "R-C Боковик консерв.", "R-A": "R-A Боковик агрес.", MAN: "Ручная позиция",
 };
 export const PHASE_RU = { trend: "Тренд", correction: "Коррекция", range: "Боковик", undefined: "Не определена" };
 export const STATUS_RU = {

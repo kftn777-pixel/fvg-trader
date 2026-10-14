@@ -18,7 +18,9 @@ from fastapi import BackgroundTasks, Header
 from trades import pair_trades, notify, fmt, update_levels, process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
 from report import send_daily_report, build_daily_report
 from cbrates import align
-from engine import scan as engine_scan, DEFAULT_ENGINE
+from engine import scan as engine_scan, DEFAULT_ENGINE, manage as engine_manage
+from candles import get_candles
+import backtest as bt
 from tvfeed import live_bar
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
 from stats import compute, parse_strategy_csv
@@ -452,6 +454,56 @@ async def cron_engine_scan(request: Request, bg: BackgroundTasks, authorization:
 async def engine_scan_now(bg: BackgroundTasks):
     bg.add_task(engine_scan, "manual")
     return {"status": "started"}
+
+
+@api.post("/backtest/run")
+async def backtest_run(bg: BackgroundTasks, bars: int = Query(3000, ge=500, le=5000)):
+    if bt.running():
+        raise HTTPException(409, "бэктест уже идёт")
+    bg.add_task(bt.run, bars)
+    return {"status": "started"}
+
+
+@api.get("/backtest/status")
+async def backtest_status():
+    last = await db.backtest_runs.find_one({}, {"_id": 0}, sort=[("started", -1)])
+    return {"running": bt.running(), "last": last, "trades": await db.trades.count_documents({"origin": "engine_bt"})}
+
+
+class ManualTrade(BaseModel):
+    symbol: str
+    direction: Literal["long", "short"]
+    entry: float
+    sl: float
+    tp: float
+    bar_time: int
+    risk_pct: Optional[float] = None
+    note: Optional[str] = None
+
+
+@api.post("/trades/manual")
+async def manual_trade(m: ManualTrade):
+    sign = 1 if m.direction == "long" else -1
+    if (m.entry - m.sl) * sign <= 0 or (m.tp - m.entry) * sign <= 0:
+        raise HTTPException(422, "стоп и тейк должны быть по разные стороны от входа")
+    s = await get_settings()
+    sym = norm_symbol(m.symbol)
+    ctx = await market_context(sym)
+    t = {
+        "id": new_id(), "key": f"manual|{sym}|{m.bar_time}|{new_id()[:8]}", "symbol": sym, "strategy": "MAN",
+        "direction": m.direction, "order_type": "market", "entry": m.entry, "sl": m.sl, "tp": m.tp,
+        "rr": round(abs(m.tp - m.entry) / abs(m.entry - m.sl), 3), "risk_pct": m.risk_pct or s["default_risk_pct"],
+        "phase": ctx["phase"]["phase"], "phase_bias": ctx["phase"]["bias"], "spread": 0, "target_type": "fixed", "tight": False,
+        "checklist": {}, "source": "manual", "origin": "manual", "setup_bar": m.bar_time * 1000,
+        "setup_time": datetime.fromtimestamp(m.bar_time, timezone.utc).isoformat(), "created_at": now_iso(),
+        "status": "open", "be": False, "result_r": None, "events": [{"event": "manual_open", "time": now_iso()}],
+        "user_decision": "took", "user_result_r": None, "user_note": m.note, "charts_status": "none", "tg_message_id": None,
+    }
+    await db.trades.insert_one(dict(t))
+    h4, _ = await get_candles(sym, "H4", 500)
+    P = {**DEFAULT_ENGINE, **s.get("engine", {})}
+    await engine_manage(t, h4, P, s["limit_cancel_bars"])
+    return await get_trade(t["id"])
 
 
 @api.get("/engine/status")

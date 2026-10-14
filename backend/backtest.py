@@ -1,0 +1,96 @@
+"""Walk-forward backtest of the backend engine over TradingView history (no lookahead, no Telegram)."""
+import asyncio
+import logging
+from datetime import datetime, timezone
+from core import db, get_settings, new_id, now_iso
+from candles import get_candles
+from engine import DEFAULT_ENGINE, evaluate, walk, H4
+
+log = logging.getLogger("backtest")
+WARMUP = 300
+_task = {"running": False}
+
+
+def _iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def simulate(sym, h4, d, w, P, cancel_bars):
+    trades, cache = [], {}
+    for i in range(WARMUP, len(h4)):
+        t = h4[i]["t"]
+        for tr in trades:
+            if tr["status"] in ("pending", "open") and tr["_end"] is not None and tr["_end"] <= t:
+                tr["status"] = tr["_final"]
+        for p in evaluate(sym, h4[: i + 1], d, w, P, trades, cache):
+            tr = {**p, "setup_bar": p["bar_time"], "status": "open" if p["order_type"] == "market" else "pending", "be": False}
+            final, end, exit_p, r, outcome, be = "pending", None, None, None, None, False
+            for bt, ev, price, reason in walk(tr, h4, P, cancel_bars):
+                if ev == "fill":
+                    final = "open"
+                elif ev == "breakeven":
+                    be = True
+                elif ev in ("tp", "sl"):
+                    risk = abs(tr["entry"] - tr["sl"])
+                    exit_p = price if not (ev == "sl" and be) else tr["entry"]
+                    r = round((exit_p - tr["entry"]) / risk * (1 if tr["direction"] == "long" else -1), 3)
+                    final, end, outcome = "closed", bt, ev
+                elif ev in ("cancel", "gap_skip"):
+                    final, end, outcome = "cancelled", bt, reason
+            tr.update({"_final": final if end else tr["status"], "_end": end, "exit_price": exit_p, "result_r": r,
+                       "outcome": outcome, "be": be})
+            trades.append(tr)
+    docs = []
+    for tr in trades:
+        st = tr["_final"] if tr["_end"] else tr["status"]
+        if st != "closed":
+            continue
+        docs.append({
+            "id": new_id(), "key": f"bt|{sym}|{tr['strategy']}|{tr['bar_time']}", "symbol": sym, "strategy": tr["strategy"],
+            "direction": tr["direction"], "order_type": tr["order_type"], "entry": tr["entry"], "sl": tr["sl"], "tp": tr["tp"],
+            "rr": tr["rr"], "risk_pct": 1.0, "phase": tr["phase"], "phase_bias": tr["phase_bias"], "spread": tr["spread"],
+            "target_type": tr["target_type"], "tight": tr["tight"], "checklist": tr["checklist"], "source": "backtest",
+            "origin": "engine_bt", "setup_bar": tr["bar_time"], "setup_time": _iso(tr["bar_time"] // 1000),
+            "closed_time": _iso(tr["_end"]), "status": "closed", "be": tr["be"], "result_r": tr["result_r"],
+            "exit_price": tr["exit_price"], "outcome": tr["outcome"], "events": [], "user_decision": None,
+            "user_result_r": None, "charts_status": "none", "tg_message_id": None, "created_at": now_iso(),
+            "range_key": tr.get("range_key"),
+        })
+    return docs
+
+
+async def run(bars=3000):
+    _task["running"] = True
+    rid = new_id()
+    try:
+        s = await get_settings()
+        P = {**DEFAULT_ENGINE, **s.get("engine", {})}
+        P["enabled"] = {**DEFAULT_ENGINE["enabled"], **P.get("enabled", {})}
+        pairs = s["pairs"]
+        await db.backtest_runs.insert_one({"run_id": rid, "status": "running", "started": now_iso(), "total": len(pairs),
+                                           "done": 0, "bars": bars, "per_pair": {}, "errors": {}})
+        await db.trades.delete_many({"origin": "engine_bt"})
+        for sym in pairs:
+            try:
+                h4, _ = await get_candles(sym, "H4", bars, fresh=True)
+                d, _ = await get_candles(sym, "D", 1000, fresh=True)
+                w, _ = await get_candles(sym, "W", 600, fresh=True)
+                docs = await asyncio.to_thread(simulate, sym, h4, d, w, P, s["limit_cancel_bars"])
+                if docs:
+                    await db.trades.insert_many(docs)
+                upd = {f"per_pair.{sym}": {"trades": len(docs), "from": _iso(h4[WARMUP]["t"]) if len(h4) > WARMUP else None}}
+            except Exception as e:  # noqa: BLE001
+                log.warning("backtest %s: %s", sym, e)
+                upd = {f"errors.{sym}": str(e)}
+            await db.backtest_runs.update_one({"run_id": rid}, {"$set": upd, "$inc": {"done": 1}})
+        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "done", "finished": now_iso()}})
+    except Exception as e:  # noqa: BLE001
+        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "failed", "error": str(e)}})
+    finally:
+        _task["running"] = False
+
+
+def running():
+    return _task["running"]
+
+

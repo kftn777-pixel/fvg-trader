@@ -12,7 +12,7 @@ const firstIdx = (candles, t) => {
 };
 
 const TV = { bg: "#dbdbdb", text: "#131722", border: "#D1D4DC", up: "#089981", down: "#F23645", flat: "#787B86" };
-const STRATS = ["S1", "S2", "S3", "R-C", "R-A"];
+const STRATS = ["S1", "S2", "S3", "R-C", "R-A", "MAN"];
 const CHIP = "font-mono bg-white/90 border px-2 py-1 text-[#131722]";
 
 const tradeExit = (tr) => tr.exit_price ?? (tr.source === "backtest" ? tr.tp : null);
@@ -84,8 +84,17 @@ const drawLevels = (series, data, trade, extraMarkers = []) => {
 
 const TFS = [["W", "W1"], ["D", "D1"], ["H4", "H4"]];
 
-const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, strategy, setStrategy, nTrades, testId, right }) => (
+const DrawBtn = ({ dir, drawMode, setDrawMode, testId }) => (
+  <button data-testid={`${testId}-draw-${dir}`} onClick={() => setDrawMode(drawMode === dir ? null : dir)} title={dir === "long" ? "Длинная позиция" : "Короткая позиция"}
+    className={`px-2 h-7 font-mono text-[11px] border transition-colors duration-150 ${drawMode === dir ? "bg-[#131722] text-white border-[#131722]" : "border-[#D1D4DC] bg-white text-[#131722] hover:bg-[#F0F3FA]"}`}>
+    {dir === "long" ? "+ Long" : "+ Short"}
+  </button>
+);
+
+const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, strategy, setStrategy, nTrades, testId, right, drawMode, setDrawMode }) => (
   <div className="absolute top-3 z-10 flex items-center gap-2" style={{ right: right + 8 }}>
+    <DrawBtn dir="long" drawMode={drawMode} setDrawMode={setDrawMode} testId={testId} />
+    <DrawBtn dir="short" drawMode={drawMode} setDrawMode={setDrawMode} testId={testId} />
     <button data-testid={`${testId}-toggle-trades`} onClick={() => setShowTrades(!showTrades)}
       className={`px-2.5 h-7 font-mono text-[11px] border transition-colors duration-150 ${showTrades ? "border-[#089981] bg-[#089981]/15 text-[#131722]" : "border-[#D1D4DC] bg-white text-[#787B86] hover:text-[#131722]"}`}>
       Сделки {showTrades ? "вкл" : "выкл"} · {nTrades}
@@ -127,6 +136,8 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   const setPos = (v) => { localStorage.setItem("fvg.pos", JSON.stringify(v)); setPosState(v); };
   const allTrades = useTrades(symbol, strategy, reload);
   const seriesRef = useRef(null);
+  const chartRef = useRef(null);
+  const [drawMode, setDrawMode] = useState(null);
   const [drag, setDrag] = useState(null);
   const dragRef = useRef(null);
   dragRef.current = drag;
@@ -154,6 +165,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     });
     series.setData(data.candles);
     seriesRef.current = series;
+    chartRef.current = chart;
     if (data.candles.length < 150) chart.timeScale().fitContent();
     const geo = showTrades ? tradeGeometry(trades, data.candles) : [];
     drawLevels(series, data, trade, tradeMarkers(geo, data.candles));
@@ -213,6 +225,12 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   }, [data, trade, tf, allTrades, hidden, showTrades]);
 
   const [hover, setHover] = useState(null);
+  useEffect(() => {
+    if (!drawMode) return undefined;
+    const k = (e) => e.key === "Escape" && setDrawMode(null);
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [drawMode]);
   const onDragStart = (e, b, kind) => {
     e.preventDefault();
     e.stopPropagation();
@@ -264,6 +282,26 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     const id = b ? b.tr.id : null;
     if (id !== hover) setHover(id);
   };
+  const onDrawClick = async (e) => {
+    if (!drawMode || !data || e.target.closest("button,select,[data-testid=trade-context-menu]")) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const price = seriesRef.current?.coordinateToPrice(e.clientY - rect.top);
+    const logical = chartRef.current?.timeScale().coordinateToLogical(e.clientX - rect.left);
+    if (price == null || logical == null) return;
+    const c = data.candles;
+    const idx = Math.max(0, Math.min(c.length - 1, Math.round(logical)));
+    const win = c.slice(Math.max(0, idx - 13), idx + 1);
+    const risk = (win.reduce((a, x) => a + x.high - x.low, 0) / win.length) * 1.5;
+    const sign = drawMode === "long" ? 1 : -1;
+    const p = prec(data.symbol);
+    const r = (v) => Number(v.toFixed(p));
+    try {
+      await api.post("/trades/manual", { symbol: data.symbol, direction: drawMode, entry: r(price), sl: r(price - sign * risk), tp: r(price + sign * 2 * risk), bar_time: c[idx].time });
+      toast.success("Ручная позиция сохранена в журнал — тяните стоп и тейк");
+      setReload((x) => x + 1);
+    } catch (err) { toast.error(errMsg(err)); }
+    setDrawMode(null);
+  };
   const onContextMenu = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
@@ -274,8 +312,9 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   };
 
   return (
-    <div data-testid={testId} className="relative border border-[#D1D4DC]" style={{ height, background: TV.bg }} onContextMenu={onContextMenu} onMouseMove={onMouseMove}>
-      <div ref={ref} className="absolute inset-0" />
+    <div data-testid={testId} className="relative border border-[#D1D4DC]" style={{ height, background: TV.bg }} onContextMenu={onContextMenu} onMouseMove={onMouseMove} onClick={onDrawClick}>
+      {drawMode && <div data-testid={`${testId}-draw-hint`} className="absolute z-20 left-1/2 -translate-x-1/2 bottom-10 bg-[#131722] text-white text-xs px-3 py-1.5 rounded pointer-events-none">Кликните по графику, чтобы поставить вход ({drawMode === "long" ? "Long" : "Short"}). Esc — отмена</div>}
+      <div ref={ref} className={`absolute inset-0 ${drawMode ? "cursor-crosshair" : ""}`} />
       <div className="pointer-events-none absolute left-0 top-0 overflow-hidden z-[5]" style={{ right: inset.r, bottom: inset.b }}>
         {data && <PositionBoxes boxes={shownBoxes} onDragStart={onDragStart} symbol={data.symbol} account={pos.account} lastClose={data.candles[data.candles.length - 1].close} showLabels={pos.labels} focusId={drag?.tr.id || hover || trade?.id} />}
         <svg className="absolute inset-0 w-full h-full">
@@ -309,7 +348,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
         </div>
       )}
       <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} showTrades={showTrades} setShowTrades={setShowTrades}
-        strategy={strategy} setStrategy={setStrategy} nTrades={trades.length} testId={testId} right={inset.r} />
+        strategy={strategy} setStrategy={setStrategy} nTrades={trades.length} testId={testId} right={inset.r} drawMode={drawMode} setDrawMode={setDrawMode} />
       {menu && (
         <TradeMenu menu={menu} onClose={() => setMenu(null)} onOpenTrade={onOpenTrade} hiddenCount={hidden.length}
           onHide={(id) => setHidden((h) => [...h, id])} onShowAll={() => setHidden([])}
