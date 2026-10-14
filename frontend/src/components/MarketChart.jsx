@@ -25,6 +25,8 @@ const drawLevels = (series, data, trade) => {
     price != null && series.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: style, axisLabelVisible: true });
   line(data.frac_up, COLORS.frac, "W фрактал ↑", LineStyle.Dotted);
   line(data.frac_down, COLORS.frac, "W фрактал ↓", LineStyle.Dotted);
+  const ll = data.last_low;
+  if (ll && ll.price !== data.frac_down) line(ll.price, COLORS.frac, `Посл. W фрактал ↓${ll.swept ? " (снят)" : ""}`, LineStyle.Dashed);
   if (trade) {
     line(trade.entry, "#ffffff", "Вход");
     line(trade.sl, "#ef4444", "Стоп");
@@ -149,6 +151,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
           <span data-testid={`${testId}-bank-legend`} className="font-mono text-[10px] bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.bank, color: data.bank ? COLORS.bank : "#737373" }}>
             {data.bank ? `┅ Банки пок./прод. · ─ ср. · ${data.bank.banks.join(", ")}` : "Банки: нет открытых источников"}
           </span>
+          {data.frac_down == null && <span data-testid={`${testId}-no-frac-down`} className="font-mono text-[10px] bg-[#111111] border border-[#a855f7]/50 text-purple-300 px-2 py-1">W фрактал ↓: нет неснятых за 52 нед. — показан последний</span>}
           {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA</span>}
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · источник свечей недоступен</span>}
         </div>
