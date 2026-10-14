@@ -237,6 +237,7 @@ async def chart_data(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
         "frac_up": ctx["frac_up"]["price"] if ctx["frac_up"] else None,
         "frac_down": ctx["frac_down"]["price"] if ctx["frac_down"] else None,
         "last_low": {"price": ctx["w_lows"][-1]["price"], "swept": ctx["w_lows"][-1]["swept"], "t": ctx["w_lows"][-1]["t"]} if ctx["w_lows"] else None,
+        "last_high": {"price": ctx["w_highs"][-1]["price"], "swept": ctx["w_highs"][-1]["swept"], "t": ctx["w_highs"][-1]["t"]} if ctx["w_highs"] else None,
         "phase": ctx["phase"],
         "cb": _cb_payload(ctx, candles),
         "bank": _bank_payload(ctx, candles),

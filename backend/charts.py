@@ -81,15 +81,20 @@ def _bank_levels(vals):
     return [x for v in vals if v for x in (v[1], v[2])]
 
 
-def _last_low(ctx):
-    f = ctx["w_lows"][-1] if ctx.get("w_lows") else None
-    if not f or (ctx["frac_down"] and f["price"] == ctx["frac_down"]["price"]):
+def _last_frac(ctx, kind):
+    arr, near = (ctx.get("w_lows"), ctx["frac_down"]) if kind == "low" else (ctx.get("w_highs"), ctx["frac_up"])
+    f = arr[-1] if arr else None
+    if not f or (near and f["price"] == near["price"]):
         return None
-    return f
+    return {**f, "kind": kind}
+
+
+def _last_low(ctx):
+    return [f for f in (_last_frac(ctx, "low"), _last_frac(ctx, "high")) if f]
 
 
 def _last_low_label(f):
-    return "Посл. W фрактал ↓" + (" (снят)" if f["swept"] else "")
+    return f"Посл. W фрактал {'↓' if f['kind'] == 'low' else '↑'}" + (" (снят)" if f["swept"] else "")
 
 
 def _png(fig):
@@ -120,10 +125,10 @@ def render_h4(ctx, trade=None):
         if f and lo - rng * 1.5 < f["price"] < hi + rng * 1.5:
             _hline(ax, len(view), f["price"], COL["frac"], name, ":")
             levels.append(f["price"])
-    ll = _last_low(ctx)
-    if ll and lo - rng * 1.5 < ll["price"] < hi + rng * 1.5:
-        _hline(ax, len(view), ll["price"], COL["frac"], _last_low_label(ll), "--")
-        levels.append(ll["price"])
+    for ll in _last_low(ctx):
+        if lo - rng * 1.5 < ll["price"] < hi + rng * 1.5:
+            _hline(ax, len(view), ll["price"], COL["frac"], _last_low_label(ll), "--")
+            levels.append(ll["price"])
     if trade:
         _hline(ax, len(view), trade["entry"], "#ffffff", "Вход", "-")
         _hline(ax, len(view), trade["sl"], "#ef4444", "Стоп", "-")
@@ -157,7 +162,7 @@ def render_w1(ctx):
     cbv = _cb_values(ctx, times)
     bkv = _bank_values(ctx, times)
     ll = _last_low(ctx)
-    levels = [lo, hi] + [f["price"] for f in (ctx["frac_up"], ctx["frac_down"], ll) if f] + [v for v in cbv if v is not None] + _bank_levels(bkv)
+    levels = [lo, hi] + [f["price"] for f in (ctx["frac_up"], ctx["frac_down"], *ll) if f] + [v for v in cbv if v is not None] + _bank_levels(bkv)
     pad = (max(levels) - min(levels)) * 0.04
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
     _cb_plot(ax, ctx, cbv)
@@ -173,8 +178,8 @@ def render_w1(ctx):
     for f, name in ((ctx["frac_up"], "Ближ. W фрактал ↑"), (ctx["frac_down"], "Ближ. W фрактал ↓")):
         if f:
             _hline(ax, len(view), f["price"], COL["frac"], name, ":")
-    if ll:
-        _hline(ax, len(view), ll["price"], COL["frac"], _last_low_label(ll), "--")
+    for f in ll:
+        _hline(ax, len(view), f["price"], COL["frac"], _last_low_label(f), "--")
     ph = ctx["phase"]
     arrow = {"up": " ↑", "down": " ↓"}.get(ph["bias"], "")
     ax.text(0.01, 0.97, f"Фаза: {PHASE_NAMES[ph['phase']]}{arrow}", transform=ax.transAxes, va="top", color="#fff",
