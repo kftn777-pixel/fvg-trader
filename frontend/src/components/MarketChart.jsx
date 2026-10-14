@@ -85,6 +85,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       priceFormat: { type: "price", precision: prec(data.symbol), minMove: 1 / 10 ** prec(data.symbol) },
     });
     series.setData(data.candles);
+    if (data.candles.length < 150) chart.timeScale().fitContent();
     drawLevels(series, data, trade);
     const line = (pts, opts) => {
       const l = chart.addLineSeries({ priceLineVisible: false, crosshairMarkerVisible: false, lastValueVisible: true, ...opts });

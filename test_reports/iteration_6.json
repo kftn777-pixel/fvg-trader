@@ -1,0 +1,22 @@
+{
+  "summary": "Verified last_low weekly fractal feature (API + UI + PNG). Added /app/backend/tests/test_last_low.py (12 cases, all pass): /api/chart-data/{EURUSD,GBPUSD,USDJPY}?tf={H4,D,W} all include last_low={price, swept, t}; EURUSD confirms frac_down=null while last_low present (1.13532, swept=True); USDJPY has frac_down=152.888 and last_low with same price (152.888, swept=False) — matches request; GBPUSD has distinct frac_down=1.31402 and last_low=1.32735. PNG endpoints /api/trades/{id}/chart/h4 and /chart/w1 return 200 image/png (~>5KB) for a demo EURUSD S1 signal (1 signal created as requested). Frontend tested on preview URL: EURUSD H4/D/W all show purple dashed 'Посл. W фрактал ↓ (снят) 1.13532' price line on the right axis AND badge data-testid='dashboard-chart-no-frac-down' with Russian text 'W фрактал ↓: нет неснятых за 52 нед. — показан последний' visible top-left. Switching symbol to USDJPY: badge absent, nearest 'W фрактал ↓ 152.888' dotted purple line visible on H4 and W1 (both frac_down and last_low at same price so single line as per frontend condition ll.price !== data.frac_down). W1 and D1 charts render candles filling full chart width — no large empty area on the left. TF switching W/D/H4 works for both symbols. Zero console errors/warnings during the full flow.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_last_low.py",
+    "/app/test_reports/pytest/pytest_last_low.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "MarketChart.jsx:29 compares `ll.price !== data.frac_down` but data.frac_down from API is a number (e.g. 152.888), while ll.price is a number from last_low.price — strict !== works for equal numeric values and correctly suppresses the duplicate line for USDJPY (verified visually). Fine.",
+    "charts.py:_last_low gracefully returns None when ctx.w_lows is empty or when last low equals frac_down — matches server's distinct-line semantics. Good symmetry between PNG and interactive chart.",
+    "server.py:239 unconditionally emits last_low whenever w_lows is non-empty; API shape is consistent across H4/D/W timeframes (verified via parametrized test).",
+    "Dashboard W1/D1 full-width rendering was verified visually; lightweight-charts `autoSize: true` plus the 50/300/1000ms recompute timers achieves the fitContent intent. If the main agent explicitly wants `chart.timeScale().fitContent()` for even tighter fit, consider adding it after `series.setData` — currently acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_last_low.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% (badge, dashed line, both symbols, 3 timeframes, no console errors)"},
+  "seed_data_creation": "1 demo signal (EURUSD S1) created via /api/demo/signal for PNG rendering test (as allowed by context_note cap of 1).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "candle_source remains tradingview. telegram_chat_id is configured (1339563278), so demo-signal POSTs push to user Telegram — limit to 1 if possible. last_low feature values at test time: EURUSD last_low=1.13532 swept=True frac_down=null; USDJPY last_low=152.888 swept=False frac_down=152.888 (same, so UI shows single line); GBPUSD last_low=1.32735 frac_down=1.31402 (distinct lines)."
+}
