@@ -1,0 +1,28 @@
+{
+  "summary": "Verified TradingView candle feed integration. Added /app/backend/tests/test_tradingview_feed.py with 12 cases: chart-data via TradingView for EURUSD/USDJPY/XAUUSD (H4/D/W) with realistic price-range assertions and closed-bars-only invariant (last_bar.time + tf_sec <= now), cache hit on repeat call ('cache'), /api/candles/test returns 'tradingview', candle_source switch tradingview->demo->tradingview, tv_exchange uppercasing ('fx_idc' -> 'FX_IDC' persisted and data loads), invalid tv_exchange 'NOPE' returns 503 with Russian error, trade PNG h4+w1 render for USDJPY demo signal using TV data, and final restore to tradingview+OANDA. All 12 pass. Full regression (test_fvg_trader + test_cb_bank + test_telegram_report + test_tradingview_feed) = 75 passed / 2 failed; the 2 failures are pre-existing telegram tests that assume no telegram_chat_id (one is now configured 1339563278) — unrelated to TradingView feature. Frontend UI verified: Settings page shows 3 candle-source buttons (tradingview/oanda/demo) with active-state switching; tv-exchange-input + tv-exchange-save appear only in tradingview mode; oanda-test-button triggers /candles/test (no visible toast captured but no error). Dashboard integration-oanda shows 'Свечи: TradingView · OK', no 'DEMO DATA' badge, chart renders real EURUSD TradingView data (1.11-1.17 range visible on H4), TF W/D/H4 switching works, FVG overlays visible. Final backend state restored to candle_source=tradingview, tv_exchange=OANDA.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "/api/telegram/test", "issue": "test_telegram_test_no_chat expects 400 but telegram_chat_id=1339563278 is persistently configured — test is now stale (not a TradingView-feature regression)"},
+    {"endpoint": "/api/report/daily/send", "issue": "test_send_without_chat expects sent=False but chat_id is configured; same stale precondition"}
+  ]},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_tradingview_feed.py",
+    "/app/test_reports/pytest/tv_results.xml",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Update test_fvg_trader.test_telegram_test_no_chat and test_telegram_report.test_send_without_chat to be independent of persisted telegram_chat_id (e.g., temporarily clear chat_id or assert both acceptable outcomes). Not blocking the TradingView release."
+  ],
+  "critical_code_review_comments": [
+    "tvfeed.fetch_tv: no retry/backoff on websocket drops. If TradingView drops the socket mid-handshake the request fails with a generic ValueError; current try/except in get_candles falls back to stale cache, which is acceptable, but short-term unavailability of a fresh symbol/exchange combo will surface as 503 (observed in invalid-exchange test). Fine for v1.",
+    "tvfeed TTL via candles._TTL is 10m (H4) / 30m (D) / 60m (W) — matches 'closed bars only' semantics well; no stale-data concerns on dashboard.",
+    "server.update_settings uppercases tv_exchange and purges candle_cache on candle_source/tv_exchange change — good; prevents cross-source leakage.",
+    "candles.get_candles cache key is 'source:sym:gran' so switching between tradingview/oanda keeps independent caches — correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_tradingview_feed.py"],
+  "success_rate": {"backend": "100% (12/12 TradingView, 73/75 overall; 2 pre-existing telegram-env fails)", "frontend": "100% (settings switch, tv-exchange visibility, dashboard badge, chart render, TF switch)"},
+  "seed_data_creation": "One demo trade (USDJPY S1) created via /api/demo/signal for trade PNG rendering test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "candle_source=tradingview, tv_exchange=OANDA at end of run (verified via /api/settings). TradingView ws reachable from container. Price ranges used for assertions: EURUSD (0.9-1.4), USDJPY (100-180), XAUUSD (1000-5000). Pre-existing telegram tests assume empty telegram_chat_id — currently 1339563278 is set; main agent may want to fix these tests independently."
+}

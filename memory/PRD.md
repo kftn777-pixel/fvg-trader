@@ -32,6 +32,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Iteration 4 (2026-06)
 - Interactive charts: timeframe switch W1/D1/H4 (/api/chart-data tf=D added) + H4 FVG on/off toggle (persisted)
 
+## Iteration 5 (2026-06)
+- Candles from TradingView public chart websocket (tvfeed.py), default source; settings candle_source tradingview|oanda|demo, tv_exchange prefix
+- Telegram chat_id configured by user (1339563278)
+
 ## Backlog
 - P0: user to set Telegram chat_id (Settings → «Найти чат») and OANDA demo token/account
 - P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing
