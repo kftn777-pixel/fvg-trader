@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, CrosshairMode, LineStyle } from "lightweight-charts";
+import { toast } from "sonner";
 import { api, errMsg, COLORS, PHASE_RU } from "@/lib/api";
 import { PositionBoxes, hitBox } from "@/components/PositionBoxes";
 import { TradeMenu, PositionSettings } from "@/components/TradeMenu";
@@ -125,6 +126,10 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   const [pos, setPosState] = useState(loadPos);
   const setPos = (v) => { localStorage.setItem("fvg.pos", JSON.stringify(v)); setPosState(v); };
   const allTrades = useTrades(symbol, strategy, reload);
+  const seriesRef = useRef(null);
+  const [drag, setDrag] = useState(null);
+  const dragRef = useRef(null);
+  dragRef.current = drag;
   const trades = allTrades.filter((t) => !hidden.includes(t.id));
   const [tradeBoxes, setTradeBoxes] = useState([]);
   const [boxes, setBoxes] = useState([]);
@@ -148,6 +153,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       priceFormat: { type: "price", precision: prec(data.symbol), minMove: 1 / 10 ** prec(data.symbol) },
     });
     series.setData(data.candles);
+    seriesRef.current = series;
     if (data.candles.length < 150) chart.timeScale().fitContent();
     const geo = showTrades ? tradeGeometry(trades, data.candles) : [];
     drawLevels(series, data, trade, tradeMarkers(geo, data.candles));
@@ -207,6 +213,38 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   }, [data, trade, tf, allTrades, hidden, showTrades]);
 
   const [hover, setHover] = useState(null);
+  const onDragStart = (e, b, kind) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu(null);
+    setDrag({ tr: b.tr, kind, top: ref.current.getBoundingClientRect().top, y: kind === "sl" ? b.ysl : b.ytp, price: b.tr[kind] });
+  };
+  const dragging = !!drag;
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const move = (e) => {
+      const d = dragRef.current;
+      const y = e.clientY - d.top;
+      const p = seriesRef.current?.coordinateToPrice(y);
+      if (p != null) setDrag({ ...d, y, price: p });
+    };
+    const up = async () => {
+      const d = dragRef.current;
+      setDrag(null);
+      if (!d || d.price === d.tr[d.kind]) return;
+      const price = Number(d.price.toFixed(prec(symbol)));
+      try {
+        await api.patch(`/trades/${d.tr.id}/levels`, { [d.kind]: price });
+        toast.success(`${d.kind === "sl" ? "Стоп" : "Тейк"} перенесён на ${price}`);
+      } catch (err) { toast.error(errMsg(err)); }
+      setReload((r) => r + 1);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up, { once: true });
+    return () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+  }, [dragging, symbol]);
+  const shownBoxes = drag ? tradeBoxes.map((b) => (b.tr.id === drag.tr.id
+    ? { ...b, [drag.kind === "sl" ? "ysl" : "ytp"]: drag.y, tr: { ...b.tr, [drag.kind]: drag.price } } : b)) : tradeBoxes;
   const onMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const b = hitBox(tradeBoxes, e.clientX - rect.left, e.clientY - rect.top);
@@ -226,7 +264,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     <div data-testid={testId} className="relative border border-[#D1D4DC]" style={{ height, background: TV.bg }} onContextMenu={onContextMenu} onMouseMove={onMouseMove}>
       <div ref={ref} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-0 top-0 overflow-hidden z-[5]" style={{ right: inset.r, bottom: inset.b }}>
-        {data && <PositionBoxes boxes={tradeBoxes} symbol={data.symbol} account={pos.account} lastClose={data.candles[data.candles.length - 1].close} showLabels={pos.labels} focusId={hover || trade?.id} />}
+        {data && <PositionBoxes boxes={shownBoxes} onDragStart={onDragStart} symbol={data.symbol} account={pos.account} lastClose={data.candles[data.candles.length - 1].close} showLabels={pos.labels} focusId={drag?.tr.id || hover || trade?.id} />}
         <svg className="absolute inset-0 w-full h-full">
           {tradeBoxes.filter((b) => b.yx != null && b.xe != null).map((b) => (
             <line key={`tl${b.key}`} data-testid="trade-link-line" x1={b.xe} y1={b.ye} x2={b.x2} y2={b.yx} stroke={rColor(b.r)} strokeWidth="1.2" strokeDasharray="3 3" />

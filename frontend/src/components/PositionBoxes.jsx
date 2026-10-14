@@ -30,7 +30,13 @@ const Label = ({ x, y, w, color, text, up, testId }) => (
   </div>
 );
 
-export const PositionBoxes = ({ boxes, symbol, account, lastClose, showLabels, focusId }) => boxes.map((b) => {
+const Handle = ({ x, y, kind, onDragStart, b }) => (
+  <div data-testid={`drag-handle-${kind}`} onMouseDown={(e) => onDragStart(e, b, kind)} title={kind === "sl" ? "Тяните, чтобы сдвинуть стоп" : "Тяните, чтобы сдвинуть тейк"}
+    className="absolute pointer-events-auto cursor-ns-resize w-2.5 h-2.5 bg-white border-2 rounded-[2px] hover:scale-125 transition-transform"
+    style={{ left: x - 5, top: y - 5, borderColor: kind === "sl" ? POS.stop : "#434651" }} />
+);
+
+export const PositionBoxes = ({ boxes, symbol, account, lastClose, showLabels, focusId, onDragStart }) => boxes.map((b) => {
   const has = b.ytp != null && b.ysl != null;
   const w = Math.max(b.x2 - b.x1, 2);
   const focus = b.tr.id === focusId || b.tr.status === "open" || b.tr.status === "pending";
@@ -42,6 +48,12 @@ export const PositionBoxes = ({ boxes, symbol, account, lastClose, showLabels, f
           <div className="absolute" style={{ left: b.x1, width: w, top: Math.min(b.ye, b.ytp), height: Math.abs(b.ytp - b.ye), background: `${POS.target}99` }} />
           <div className="absolute" style={{ left: b.x1, width: w, top: Math.min(b.ye, b.ysl), height: Math.abs(b.ysl - b.ye), background: `${POS.stop}6e` }} />
           <div className="absolute" style={{ left: b.x1, width: w, top: b.ye, height: 1, background: "#787B86" }} />
+        </>
+      )}
+      {has && onDragStart && (b.tr.status === "open" || b.tr.status === "pending") && (
+        <>
+          <Handle b={b} kind="sl" x={b.x1 + w / 2} y={b.ysl} onDragStart={onDragStart} />
+          <Handle b={b} kind="tp" x={b.x1 + w / 2} y={b.ytp} onDragStart={onDragStart} />
         </>
       )}
       {t && (

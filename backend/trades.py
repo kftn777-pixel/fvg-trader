@@ -24,7 +24,7 @@ def fmt(p, sym):
 
 
 def result_r(tr, exit_price):
-    risk = abs(tr["entry"] - tr["sl"]) or 1e-9
+    risk = abs(tr["entry"] - tr.get("sl_initial", tr["sl"])) or 1e-9
     sign = 1 if tr["direction"] == "long" else -1
     return round((exit_price - tr["entry"]) / risk * sign, 3)
 
@@ -175,6 +175,31 @@ async def process_event(p: dict):
             extra = f"\nПричина: {upd['cancel_reason']}"
         await notify(f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}", tr.get("tg_message_id"))
     return {"status": "ok", "trade_id": tr["id"], "event": ev}
+
+
+async def update_levels(tr, sl=None, tp=None):
+    if tr["status"] not in ACTIVE:
+        raise ValueError("уровни можно менять только у открытой позиции или лимита")
+    sign = 1 if tr["direction"] == "long" else -1
+    new_sl, new_tp = sl if sl is not None else tr["sl"], tp if tp is not None else tr["tp"]
+    if (tr["entry"] - new_sl) * sign <= 0:
+        raise ValueError("стоп должен быть по другую сторону от входа")
+    if (new_tp - tr["entry"]) * sign <= 0:
+        raise ValueError("тейк должен быть по направлению сделки")
+    upd = {"sl": new_sl, "tp": new_tp, "rr": round(abs(new_tp - tr["entry"]) / abs(tr["entry"] - new_sl), 3)}
+    if "sl_initial" not in tr:
+        upd["sl_initial"] = tr["sl"]
+    ev = {"event": "levels_changed", "time": now_iso(), "price": None, "sl": new_sl, "tp": new_tp}
+    await db.trades.update_one({"id": tr["id"]}, {"$set": upd, "$push": {"events": ev}})
+    s = tr["symbol"]
+    parts = []
+    if new_sl != tr["sl"]:
+        parts.append(f"Стоп {fmt(tr['sl'], s)} → <b>{fmt(new_sl, s)}</b>")
+    if new_tp != tr["tp"]:
+        parts.append(f"Тейк {fmt(tr['tp'], s)} → <b>{fmt(new_tp, s)}</b>")
+    if parts:
+        await notify(f"✏️ Уровни изменены · <b>{s}</b> {tr['strategy']}\n" + "\n".join(parts) + f"\nR:R 1:{upd['rr']:.2f}", tr.get("tg_message_id"))
+    return await db.trades.find_one({"id": tr["id"]}, {"_id": 0})
 
 
 async def handle_tg_update(u):
