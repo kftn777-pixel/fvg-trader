@@ -1,0 +1,21 @@
+{
+  "summary": "Iteration 11 — Verified TradingView-style mouse-drag of SL/TP handles for open positions. Backend (test_drag_levels.py 6/6 PASSED): seed-3 state (USDJPY short open, entry=158.4) is open+short with sl_initial preserved; PATCH /api/trades/seed-3/levels {sl:158.0} → 422 ('стоп должен быть по другую сторону от входа'); {tp:158.9} → 422 ('тейк должен быть по направлению сделки'); {sl:159.3} → 200, rr recalculated to round(|tp-entry|/|entry-sl|,3), sl_initial preserved (still 158.9), last event = levels_changed, GET verifies persistence; seed-1 (closed long) → 422 ('уровни можно менять только у открытой позиции или лимита'); unknown id → 404. Frontend (Playwright on preview URL): Dashboard → USDJPY picked via shadcn Select; exactly 1 drag-handle-sl and 1 drag-handle-tp are rendered (only for open seed-3; closed seed-1 has none). Dragging drag-handle-tp downward ~40px: toast 'Тейк перенесён на 155.345', GET /api/trades/seed-3 shows tp=155.345 < entry=158.4 (short invariant). Dragging drag-handle-sl across entry downward (invalid for short) → red toast 'стоп должен быть по другую сторону от входа', GET shows sl unchanged (still 159.3). Chart does not pan during drag (onDragStart stops propagation). position-label-stop still visible on open position. The one captured console-error is the deliberate 422 from the invalid-SL test (browser auto-logs 4xx responses) — not an app bug.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_drag_levels.py",
+    "/app/test_reports/pytest/pytest_drag_levels.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "MarketChart.jsx onDragStart handler: setDrag captures ref.current.getBoundingClientRect().top only once at drag start — if the window scrolls during drag, coordinateToPrice will drift. For MVP OK, but consider recomputing rect inside the move handler if the terminal page becomes scrollable.",
+    "MarketChart.jsx line 237: PATCH payload sends only {kind: price} — correct. On error the catch sets reload+1 which re-fetches trades; good.",
+    "trades.py update_levels raises ValueError before any DB write, but the push of levels_changed event happens even if both sl and tp are unchanged (parts empty). Minor: an event is pushed but no toast — not a bug, just noise in events[]."
+  ],
+  "updated_files": ["/app/backend/tests/test_drag_levels.py"],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "100% (all 7 checks: handle count, TP drag toast+persist+valid, invalid SL toast+rollback, labels, no chart pan)"},
+  "seed_data_creation": "No new seed data. seed-3 state at end: entry=158.4, sl=159.3, tp=155.345, sl_initial=158.9. If next iteration needs original tp=156.328, main agent may re-seed; otherwise the current state remains a valid open short.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Drag handles have data-testid drag-handle-sl / drag-handle-tp and only render for status in ('open','pending'). onDragStart calls e.stopPropagation so chart doesn't pan. Backend validator order: status check first → 422; then direction/entry invariants → 422; otherwise 200 with rr recalc + sl_initial captured on first mutation. seed-3 was mutated this iteration (tp 156.328→155.345, sl stayed 159.3) — sl_initial still 158.9."
+}
