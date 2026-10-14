@@ -17,6 +17,8 @@ import hmac
 from fastapi import BackgroundTasks, Header
 from trades import process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
 from report import send_daily_report, build_daily_report
+from cbrates import align
+from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
 from stats import compute, parse_strategy_csv
 import telegram_client as tg
 
@@ -192,6 +194,27 @@ def _zone(z):
     return {"t": z["t"], "top": z["top"], "bottom": z["bottom"], "dir": z["dir"], "partial": z.get("partial", False)}
 
 
+def _cb_payload(ctx, candles):
+    if not ctx.get("cb"):
+        return None
+    vals = align(ctx["cb"], [c["t"] for c in candles])
+    pts = [{"time": c["t"], "value": v} for c, v in zip(candles, vals) if v is not None]
+    return {"source": ctx["cb"]["source"], "label": ctx["cb"]["label"], "points": pts} if pts else None
+
+
+def _bank_payload(ctx, candles):
+    if not ctx.get("bank"):
+        return None
+    vals = align_bank(ctx["bank"], [c["t"] for c in candles])
+    rows = [(c["t"], v) for c, v in zip(candles, vals) if v]
+    if not rows:
+        return None
+    if len(rows) == 1:
+        rows = [(c["t"], rows[0][1]) for c in candles[-6:]]
+    return {"banks": ctx["bank"]["banks"],
+            **{k: [{"time": t, "value": v[i]} for t, v in rows] for k, i in (("buy", 1), ("sell", 2), ("mid", 3))}}
+
+
 @api.get("/chart-data/{symbol}")
 async def chart_data(symbol: str, tf: Literal["H4", "W"] = "H4"):
     try:
@@ -212,6 +235,8 @@ async def chart_data(symbol: str, tf: Literal["H4", "W"] = "H4"):
         "frac_up": ctx["frac_up"]["price"] if ctx["frac_up"] else None,
         "frac_down": ctx["frac_down"]["price"] if ctx["frac_down"] else None,
         "phase": ctx["phase"],
+        "cb": _cb_payload(ctx, candles),
+        "bank": _bank_payload(ctx, candles),
     }
 
 
@@ -327,6 +352,29 @@ async def cron_daily_report(request: Request, bg: BackgroundTasks, authorization
     await db.reports.insert_one({"run_id": rid, "queued_at": now_iso()})
     bg.add_task(send_daily_report, rid)
     return {"status": "accepted"}
+
+
+@api.post("/cron/bank-rates")
+async def cron_bank_rates(request: Request, bg: BackgroundTasks, authorization: Optional[str] = Header(None)):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    token = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    if not hmac.compare_digest(token, os.environ["WEBHOOK_CRON_SECRET"]):
+        raise HTTPException(401, "unauthorized")
+    try:
+        await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "invalid body")
+    rid = request.headers.get("x-webhook-id")
+    if rid and await db.cron_runs.find_one({"run_id": rid}):
+        return {"status": "duplicate"}
+    await db.cron_runs.insert_one({"run_id": rid or new_id(), "job": "bank-rates", "at": now_iso()})
+    bg.add_task(collect_bank_rates)
+    return {"status": "accepted"}
+
+
+@api.get("/bank-rates/coverage")
+async def bank_rates_coverage():
+    return bank_coverage()
 
 
 @api.get("/report/daily/preview")

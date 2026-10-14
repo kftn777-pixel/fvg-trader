@@ -62,6 +62,16 @@ export const MarketChart = ({ symbol, tf = "H4", trade, height = 420, testId = "
     });
     series.setData(data.candles);
     drawLevels(series, data, trade);
+    const line = (pts, opts) => {
+      const l = chart.addLineSeries({ priceLineVisible: false, crosshairMarkerVisible: false, lastValueVisible: true, ...opts });
+      l.setData(pts);
+    };
+    if (data.cb) line(data.cb.points, { color: COLORS.cb, lineWidth: 3, title: "ЦБ" });
+    if (data.bank) {
+      line(data.bank.buy, { color: COLORS.bank, lineWidth: 3, lineStyle: LineStyle.Dashed, title: "Банки пок." });
+      line(data.bank.sell, { color: COLORS.bank, lineWidth: 3, lineStyle: LineStyle.Dashed, title: "Банки прод." });
+      line(data.bank.mid, { color: COLORS.bank, lineWidth: 1, title: "Банки ср." });
+    }
     const zones = [
       ...data.fvg.w.map((z) => ({ ...z, color: COLORS.w, label: "W" })),
       ...data.fvg.d.map((z) => ({ ...z, color: COLORS.d, label: "D" })),
@@ -110,6 +120,12 @@ export const MarketChart = ({ symbol, tf = "H4", trade, height = 420, testId = "
           <span className="font-mono text-xs bg-[#111111] border border-[#262626] px-2 py-1">{data.symbol} · {tf}</span>
           <span data-testid={`${testId}-phase`} className="font-mono text-xs bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.frac }}>
             Фаза: {PHASE_RU[data.phase.phase]}{data.phase.bias === "up" ? " ↑" : data.phase.bias === "down" ? " ↓" : ""}
+          </span>
+          <span data-testid={`${testId}-cb-legend`} className="font-mono text-[10px] bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.cb, color: data.cb ? "#93c5fd" : "#737373" }}>
+            {data.cb ? `━ Курс ЦБ · ${data.cb.label}` : "Курс ЦБ: нет данных"}
+          </span>
+          <span data-testid={`${testId}-bank-legend`} className="font-mono text-[10px] bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.bank, color: data.bank ? COLORS.bank : "#737373" }}>
+            {data.bank ? `┅ Банки пок./прод. · ─ ср. · ${data.bank.banks.join(", ")}` : "Банки: нет открытых источников"}
           </span>
           {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA · OANDA не подключена</span>}
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · OANDA недоступна</span>}

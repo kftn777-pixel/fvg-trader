@@ -7,6 +7,8 @@ import mplfinance as mpf  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 from core import PHASE_NAMES, STRATEGY_NAMES  # noqa: E402
+from cbrates import align  # noqa: E402
+from bankrates import align_bank  # noqa: E402
 
 BG = "#0a0a0a"
 COL = {"w": "#eab308", "d": "#f97316", "h4": "#3b82f6", "frac": "#a855f7"}
@@ -36,6 +38,49 @@ def _zones(ax, zones, times, color, label, alpha=0.2):
         ax.text(n - 0.5, (z["top"] + z["bottom"]) / 2, f" {label}", color=color, fontsize=7, va="center", clip_on=True)
 
 
+CB_COLOR = "#2563eb"
+
+
+def _cb_values(ctx, times):
+    vals = align(ctx.get("cb"), times)
+    return vals if any(v is not None for v in vals) else []
+
+
+def _cb_plot(ax, ctx, vals):
+    if not vals:
+        return
+    xs = [i for i, v in enumerate(vals) if v is not None]
+    ax.plot(xs, [vals[i] for i in xs], color=CB_COLOR, linewidth=3, solid_capstyle="round", zorder=4)
+    ax.text(0.99, 0.03, f"Курс ЦБ ({ctx['cb']['label']}): {vals[xs[-1]]:.5g}", transform=ax.transAxes, ha="right",
+            color=CB_COLOR, fontsize=9, fontweight="bold", bbox={"facecolor": BG, "edgecolor": CB_COLOR, "pad": 2})
+
+
+BANK_COLOR = "#22d3ee"
+
+
+def _bank_values(ctx, times):
+    vals = align_bank(ctx.get("bank"), times)
+    return vals if any(v is not None for v in vals) else []
+
+
+def _bank_plot(ax, ctx, vals):
+    if not vals:
+        return
+    xs = [i for i, v in enumerate(vals) if v is not None]
+    if len(xs) == 1:
+        xs = [max(xs[0] - 3, 0)] + xs
+    for idx, lw, ls in ((1, 3, (0, (4, 3))), (2, 3, (0, (4, 3))), (3, 1.2, "-")):
+        ys = [vals[i][idx] if vals[i] else vals[xs[-1]][idx] for i in xs]
+        ax.plot(xs, ys, color=BANK_COLOR, linewidth=lw, linestyle=ls, zorder=4)
+    b, s_, m = vals[xs[-1]][1:4]
+    ax.text(0.99, 0.10, f"Банки ({', '.join(ctx['bank']['banks'])}): пок. {b:.5g} · ср. {m:.5g} · прод. {s_:.5g}",
+            transform=ax.transAxes, ha="right", color=BANK_COLOR, fontsize=9, bbox={"facecolor": BG, "edgecolor": BANK_COLOR, "pad": 2})
+
+
+def _bank_levels(vals):
+    return [x for v in vals if v for x in (v[1], v[2])]
+
+
 def _png(fig):
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=110, facecolor=BG, bbox_inches="tight")
@@ -56,7 +101,9 @@ def render_h4(ctx, trade=None):
     fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
                          datetime_format="%d.%m", xrotation=0, ylabel="")
     ax = axes[0]
-    levels = [lo, hi]
+    cbv = _cb_values(ctx, times)
+    bkv = _bank_values(ctx, times)
+    levels = [lo, hi] + [v for v in cbv + _bank_levels(bkv) if v is not None and lo - (hi - lo) < v < hi + (hi - lo)]
     rng = hi - lo
     for f, name in ((ctx["frac_up"], "W фрактал ↑"), (ctx["frac_down"], "W фрактал ↓")):
         if f and lo - rng * 1.5 < f["price"] < hi + rng * 1.5:
@@ -71,6 +118,8 @@ def render_h4(ctx, trade=None):
                 color="#fff", fontsize=11, bbox={"facecolor": "#1a1a1a", "edgecolor": "#262626"})
     pad = (max(levels) - min(levels)) * 0.05
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
+    _cb_plot(ax, ctx, cbv)
+    _bank_plot(ax, ctx, bkv)
     _zones(ax, ctx["fvg_w"], times, COL["w"], "W FVG", 0.16)
     _zones(ax, ctx["fvg_d"], times, COL["d"], "D FVG", 0.2)
     _zones(ax, [z for z in ctx["fvg_h4"] if z["t"] >= times[0]], times, COL["h4"], "H4 FVG", 0.25)
@@ -90,9 +139,12 @@ def render_w1(ctx):
                          datetime_format="%m.%y", xrotation=0, ylabel="")
     ax = axes[0]
     lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
-    levels = [lo, hi] + [f["price"] for f in (ctx["frac_up"], ctx["frac_down"]) if f]
+    cbv = _cb_values(ctx, times)
+    bkv = _bank_values(ctx, times)
+    levels = [lo, hi] + [f["price"] for f in (ctx["frac_up"], ctx["frac_down"]) if f] + [v for v in cbv if v is not None] + _bank_levels(bkv)
     pad = (max(levels) - min(levels)) * 0.04
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
+    _cb_plot(ax, ctx, cbv)
     _zones(ax, ctx["fvg_w"], times, COL["w"], "W FVG", 0.2)
     off = len(ctx["w"]) - len(view)
     for f in ctx["w_highs"]:

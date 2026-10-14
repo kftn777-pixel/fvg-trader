@@ -4,6 +4,8 @@ import time
 import httpx
 from core import db, get_settings, oanda_creds
 from analysis import fvgs, nearest_w_fractals, market_phase, atr
+from cbrates import cb_series
+from bankrates import bank_series
 
 log = logging.getLogger("candles")
 GRAN_SEC = {"H4": 14400, "D": 86400, "W": 604800}
@@ -111,6 +113,14 @@ async def get_candles(sym, gran, count=500):
         raise CandlesUnavailable(str(e))
 
 
+async def _safe_bank(sym):
+    try:
+        return await bank_series(sym)
+    except Exception as e:  # noqa: BLE001
+        log.warning("bank series %s: %s", sym, e)
+        return None
+
+
 async def market_context(sym):
     h4, src = await get_candles(sym, "H4", 500)
     d, _ = await get_candles(sym, "D", 300)
@@ -124,4 +134,6 @@ async def market_context(sym):
         "w_highs": w_highs, "w_lows": w_lows,
         "frac_up": up, "frac_down": down,
         "phase": market_phase(w), "atr_h4": atr(h4),
+        "cb": await cb_series(sym),
+        "bank": await _safe_bank(sym),
     }

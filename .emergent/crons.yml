@@ -7,3 +7,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: bank-rates
+    description: "Ежечасный снимок курсов покупки/продажи коммерческих банков (MUFG, SMBC, Westpac)"
+    cron: "15 * * * *"
+    endpoint: "{{BASE_URL}}/api/cron/bank-rates"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
