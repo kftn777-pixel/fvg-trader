@@ -68,7 +68,7 @@ async def _chat():
 
 
 CHART_FIELDS = {"_id": 0, "id": 1, "strategy": 1, "direction": 1, "entry": 1, "sl": 1, "tp": 1, "exit_price": 1, "result_r": 1,
-                "status": 1, "source": 1, "setup_time": 1, "closed_time": 1, "outcome": 1, "rr": 1}
+                "status": 1, "source": 1, "setup_time": 1, "closed_time": 1, "outcome": 1, "rr": 1, "risk_pct": 1}
 
 
 async def pair_trades(symbol, strategy=None):

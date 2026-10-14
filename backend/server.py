@@ -15,7 +15,7 @@ from candles import market_context, CandlesUnavailable
 from charts import render_h4, render_w1
 import hmac
 from fastapi import BackgroundTasks, Header
-from trades import pair_trades, process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
+from trades import pair_trades, notify, fmt, process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
 from report import send_daily_report, build_daily_report
 from cbrates import align
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
@@ -164,6 +164,25 @@ async def set_decision(tid: str, d: Decision):
     if not r.matched_count:
         raise HTTPException(404, "not found")
     return await get_trade(tid)
+
+
+@api.delete("/trades/{tid}")
+async def delete_trade(tid: str):
+    t = await get_trade(tid)
+    await db.trades.delete_one({"id": tid})
+    await db.events.delete_many({"trade_key": t["key"]})
+    return {"deleted": tid}
+
+
+@api.post("/trades/{tid}/notify-levels")
+async def notify_levels(tid: str):
+    t = await get_trade(tid)
+    s = t["symbol"]
+    mid = await notify(f"🔔 <b>{s} · {t['strategy']} {t['direction'].upper()}</b>\nВход <code>{fmt(t['entry'], s)}</code> · Стоп <code>{fmt(t['sl'], s)}</code> · Тейк <code>{fmt(t['tp'], s)}</code>",
+                       t.get("tg_message_id"))
+    if not mid:
+        raise HTTPException(400, "Telegram не настроен или выключен")
+    return {"ok": True}
 
 
 @api.post("/trades/{tid}/resend")

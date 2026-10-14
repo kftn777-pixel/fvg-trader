@@ -94,7 +94,7 @@ export default function Dashboard() {
             <SelectTrigger data-testid="dashboard-symbol-select" className="w-32 h-8 font-mono text-xs"><SelectValue /></SelectTrigger>
             <SelectContent className="bg-[#111111]">{pairs.map((p) => <SelectItem key={p} value={p} className="font-mono text-xs">{p}</SelectItem>)}</SelectContent>
           </Select>}>
-          <MarketChart symbol={sym} tf="H4" height={440} testId="dashboard-chart" />
+          <MarketChart symbol={sym} tf="H4" height={440} testId="dashboard-chart" onOpenTrade={setOpenId} />
         </Panel>
         <div className="space-y-4">
           <Panel title="Тестовый сигнал" testId="demo-signal-panel">

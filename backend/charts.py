@@ -10,13 +10,13 @@ from core import PHASE_NAMES, STRATEGY_NAMES  # noqa: E402
 from cbrates import align  # noqa: E402
 from bankrates import align_bank  # noqa: E402
 
-BG = "#F0F3FA"
+BG = "#dbdbdb"
 FG = "#131722"
 UP, DOWN = "#089981", "#F23645"
 COL = {"w": "#eab308", "d": "#f97316", "h4": "#3b82f6", "frac": "#a855f7"}
 STYLE = mpf.make_mpf_style(
     base_mpf_style="yahoo", facecolor=BG, figcolor=BG, edgecolor="#D1D4DC", gridstyle="",
-    marketcolors=mpf.make_marketcolors(up=UP, down=DOWN, wick="inherit", edge="inherit"),
+    marketcolors=mpf.make_marketcolors(up="#ffffff", down="#000000", wick="#000000", edge="#000000"),
     rc={"axes.labelcolor": "#434651", "xtick.color": "#434651", "ytick.color": "#434651", "font.size": 9},
 )
 
@@ -107,6 +107,28 @@ def _xi(times, t):
     return max(bisect_left(times, t + 1) - 1, 0)
 
 
+POS_STOP, POS_TGT = "#6d84cc", "#9b9b9b"
+
+
+def _pos_labels(ax, tr, times):
+    te = _ts(tr.get("setup_time"))
+    if te is None or te < times[0]:
+        return
+    xe = _xi(times, te)
+    risk, reward = abs(tr["entry"] - tr["sl"]), abs(tr["tp"] - tr["entry"])
+    if not risk:
+        return
+    sym = tr.get("symbol", "")
+    pip = 0.1 if sym.startswith("XAU") else 0.01 if sym.endswith("JPY") else 0.0001
+    for price, d, col, name in ((tr["sl"], risk, POS_STOP, "Стоп"), (tr["tp"], reward, POS_TGT, "Цель")):
+        up = price > tr["entry"]
+        ax.annotate(f"{name}: {d:.5g} ({d / tr['entry'] * 100:.3f}%) {d / pip:.1f}", (xe, price), xytext=(2, 3 if up else -3),
+                    textcoords="offset points", va="bottom" if up else "top", fontsize=8, color="white", zorder=8,
+                    bbox={"facecolor": col, "edgecolor": "none", "pad": 1.5})
+    ax.annotate(f"Соотношение риск/прибыль: {reward / risk:.2f}", (xe, tr["entry"]), xytext=(2, -3), textcoords="offset points",
+                va="top", fontsize=8, color="white", zorder=8, bbox={"facecolor": "#787B86", "edgecolor": "none", "pad": 1.5})
+
+
 def _mark_trades(ax, trades, times):
     """TradingView-style: position boxes (TP green / SL red), entry arrow, exit cross, dotted link."""
     if not trades or not times:
@@ -121,8 +143,8 @@ def _mark_trades(ax, trades, times):
         xx = _xi(times, tx) if tx else n - 1
         if tr.get("source") != "backtest" and tr.get("sl") != tr.get("entry"):
             w = max(xx - xe, 1)
-            ax.add_patch(Rectangle((xe, min(tr["entry"], tr["tp"])), w, abs(tr["tp"] - tr["entry"]), facecolor=UP, alpha=0.13, linewidth=0, zorder=2))
-            ax.add_patch(Rectangle((xe, min(tr["entry"], tr["sl"])), w, abs(tr["sl"] - tr["entry"]), facecolor=DOWN, alpha=0.13, linewidth=0, zorder=2))
+            ax.add_patch(Rectangle((xe, min(tr["entry"], tr["tp"])), w, abs(tr["tp"] - tr["entry"]), facecolor=POS_TGT, alpha=0.6, linewidth=0, zorder=1))
+            ax.add_patch(Rectangle((xe, min(tr["entry"], tr["sl"])), w, abs(tr["sl"] - tr["entry"]), facecolor=POS_STOP, alpha=0.43, linewidth=0, zorder=1))
         col = UP if long_ else DOWN
         if te >= t0:
             ax.scatter(xe, tr["entry"], marker="^" if long_ else "v", color=col, s=70, zorder=6, edgecolors="white", linewidths=0.6)
@@ -188,6 +210,8 @@ def render_h4(ctx, trade=None, trades=None):
     _zones(ax, ctx["fvg_d"], times, COL["d"], "D FVG", 0.2)
     _zones(ax, [z for z in ctx["fvg_h4"] if z["t"] >= times[0]], times, COL["h4"], "H4 FVG", 0.25)
     _mark_trades(ax, trades, times)
+    if trade:
+        _pos_labels(ax, {**trade, "symbol": ctx["symbol"]}, times)
     title = f"{ctx['symbol']} · H4"
     if trade:
         title += f" · {STRATEGY_NAMES.get(trade['strategy'], trade['strategy'])} · {trade['direction'].upper()}"

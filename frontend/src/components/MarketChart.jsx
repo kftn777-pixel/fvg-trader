@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, CrosshairMode, LineStyle } from "lightweight-charts";
 import { api, errMsg, COLORS, PHASE_RU } from "@/lib/api";
+import { PositionBoxes, hitBox } from "@/components/PositionBoxes";
+import { TradeMenu, PositionSettings } from "@/components/TradeMenu";
 
 const firstIdx = (candles, t) => {
   let lo = 0, hi = candles.length;
@@ -8,20 +10,22 @@ const firstIdx = (candles, t) => {
   return lo;
 };
 
-const TV = { bg: "#F0F3FA", text: "#131722", border: "#D1D4DC", up: "#089981", down: "#F23645", flat: "#787B86" };
+const TV = { bg: "#dbdbdb", text: "#131722", border: "#D1D4DC", up: "#089981", down: "#F23645", flat: "#787B86" };
 const STRATS = ["S1", "S2", "S3", "R-C", "R-A"];
 const CHIP = "font-mono bg-white/90 border px-2 py-1 text-[#131722]";
 
 const tradeExit = (tr) => tr.exit_price ?? (tr.source === "backtest" ? tr.tp : null);
 const rColor = (r) => (r > 0 ? TV.up : r < 0 ? TV.down : TV.flat);
 
-const useTrades = (symbol, strategy) => {
+const useTrades = (symbol, strategy, reload) => {
   const [trades, setTrades] = useState([]);
   useEffect(() => {
     api.get(`/chart-trades/${symbol}`, { params: strategy ? { strategy } : {} }).then((r) => setTrades(r.data)).catch(() => setTrades([]));
-  }, [symbol, strategy]);
+  }, [symbol, strategy, reload]);
   return trades;
 };
+
+const loadPos = () => { try { return { account: 10000, labels: true, ...JSON.parse(localStorage.getItem("fvg.pos") || "{}") }; } catch { return { account: 10000, labels: true }; } };
 
 const tradeGeometry = (trades, candles) => {
   const n = candles.length;
@@ -105,7 +109,7 @@ const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, stra
   </div>
 );
 
-export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420, testId = "market-chart" }) => {
+export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420, testId = "market-chart", onOpenTrade }) => {
   const ref = useRef(null);
   const [tf, setTf] = useState(initialTf);
   const [showH4, setShowH4State] = useState(() => localStorage.getItem("fvg.showH4") !== "0");
@@ -114,7 +118,14 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   const [strategy, setStrategy] = useState("");
   const [showTrades, setShowTradesState] = useState(() => localStorage.getItem("fvg.showTrades") !== "0");
   const setShowTrades = (v) => { localStorage.setItem("fvg.showTrades", v ? "1" : "0"); setShowTradesState(v); };
-  const trades = useTrades(symbol, strategy);
+  const [reload, setReload] = useState(0);
+  const [hidden, setHidden] = useState([]);
+  const [menu, setMenu] = useState(null);
+  const [posOpen, setPosOpen] = useState(false);
+  const [pos, setPosState] = useState(loadPos);
+  const setPos = (v) => { localStorage.setItem("fvg.pos", JSON.stringify(v)); setPosState(v); };
+  const allTrades = useTrades(symbol, strategy, reload);
+  const trades = allTrades.filter((t) => !hidden.includes(t.id));
   const [tradeBoxes, setTradeBoxes] = useState([]);
   const [boxes, setBoxes] = useState([]);
   const [inset, setInset] = useState({ r: 60, b: 28 });
@@ -132,7 +143,8 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       crosshair: { mode: CrosshairMode.Normal },
     });
     const series = chart.addCandlestickSeries({
-      upColor: TV.up, downColor: TV.down, wickUpColor: TV.up, wickDownColor: TV.down, borderVisible: false,
+      upColor: "#ffffff", downColor: "#000000", wickUpColor: "#000000", wickDownColor: "#000000",
+      borderVisible: true, borderUpColor: "#000000", borderDownColor: "#000000",
       priceFormat: { type: "price", precision: prec(data.symbol), minMove: 1 / 10 ** prec(data.symbol) },
     });
     series.setData(data.candles);
@@ -169,7 +181,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
         if (x1 == null || x2 == null || ye == null) return null;
         const hasBox = tr.source !== "backtest" && tr.sl !== tr.entry;
         const ex = tr.status === "closed" ? tradeExit(tr) : null;
-        return { key: k, x1, x2, ye, ytp: hasBox ? Y(tr.tp) : null, ysl: hasBox ? Y(tr.sl) : null, yx: ex == null ? null : Y(ex), xe: ie < 0 ? null : X(ie), r: tr.result_r };
+        return { key: k, tr, x1, x2, ye, ytp: hasBox ? Y(tr.tp) : null, ysl: hasBox ? Y(tr.sl) : null, yx: ex == null ? null : Y(ex), xe: ie < 0 ? null : X(ie), r: tr.result_r };
       }).filter(Boolean));
       setBoxes(zones.map((z, i) => {
         const y1 = series.priceToCoordinate(z.top);
@@ -191,18 +203,30 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(recompute);
       chart.remove();
     };
-  }, [data, trade, tf, trades, showTrades]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, trade, tf, allTrades, hidden, showTrades]);
+
+  const [hover, setHover] = useState(null);
+  const onMouseMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const b = hitBox(tradeBoxes, e.clientX - rect.left, e.clientY - rect.top);
+    const id = b ? b.tr.id : null;
+    if (id !== hover) setHover(id);
+  };
+  const onContextMenu = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const b = hitBox(tradeBoxes, x, y);
+    if (!b) return;
+    e.preventDefault();
+    setMenu({ x: Math.min(x, rect.width - 300), y: Math.min(y, rect.height - 330), tr: b.tr, symbol: data.symbol });
+  };
 
   return (
-    <div data-testid={testId} className="relative border border-[#D1D4DC]" style={{ height, background: TV.bg }}>
+    <div data-testid={testId} className="relative border border-[#D1D4DC]" style={{ height, background: TV.bg }} onContextMenu={onContextMenu} onMouseMove={onMouseMove}>
       <div ref={ref} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-0 top-0 overflow-hidden z-[5]" style={{ right: inset.r, bottom: inset.b }}>
-        {tradeBoxes.map((b) => (
-          <div key={`tb${b.key}`} data-testid="trade-position-box">
-            {b.ytp != null && <div className="absolute" style={{ left: b.x1, width: Math.max(b.x2 - b.x1, 2), top: Math.min(b.ye, b.ytp), height: Math.abs(b.ytp - b.ye), background: `${TV.up}26` }} />}
-            {b.ysl != null && <div className="absolute" style={{ left: b.x1, width: Math.max(b.x2 - b.x1, 2), top: Math.min(b.ye, b.ysl), height: Math.abs(b.ysl - b.ye), background: `${TV.down}26` }} />}
-          </div>
-        ))}
+        {data && <PositionBoxes boxes={tradeBoxes} symbol={data.symbol} account={pos.account} lastClose={data.candles[data.candles.length - 1].close} showLabels={pos.labels} focusId={hover || trade?.id} />}
         <svg className="absolute inset-0 w-full h-full">
           {tradeBoxes.filter((b) => b.yx != null && b.xe != null).map((b) => (
             <line key={`tl${b.key}`} data-testid="trade-link-line" x1={b.xe} y1={b.ye} x2={b.x2} y2={b.yx} stroke={rColor(b.r)} strokeWidth="1.2" strokeDasharray="3 3" />
@@ -234,6 +258,12 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       )}
       <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} showTrades={showTrades} setShowTrades={setShowTrades}
         strategy={strategy} setStrategy={setStrategy} nTrades={trades.length} testId={testId} right={inset.r} />
+      {menu && (
+        <TradeMenu menu={menu} onClose={() => setMenu(null)} onOpenTrade={onOpenTrade} hiddenCount={hidden.length}
+          onHide={(id) => setHidden((h) => [...h, id])} onShowAll={() => setHidden([])}
+          onDeleted={() => setReload((r) => r + 1)} onSettings={() => setPosOpen(true)} />
+      )}
+      <PositionSettings open={posOpen} onClose={() => setPosOpen(false)} value={pos} onChange={setPos} />
       {!data && !err && <div className="absolute inset-0 grid place-items-center font-mono text-xs text-[#787B86] animate-pulse">загрузка свечей…</div>}
       {err && <div data-testid={`${testId}-error`} className="absolute inset-0 grid place-items-center font-mono text-xs text-red-400">{err}</div>}
     </div>
