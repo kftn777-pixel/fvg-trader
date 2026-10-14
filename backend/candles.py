@@ -6,6 +6,7 @@ from core import db, get_settings, oanda_creds
 from analysis import fvgs, nearest_w_fractals, market_phase, atr
 from cbrates import cb_series
 from bankrates import bank_series
+from tvfeed import fetch_tv
 
 log = logging.getLogger("candles")
 GRAN_SEC = {"H4": 14400, "D": 86400, "W": 604800}
@@ -93,21 +94,25 @@ async def get_candles(sym, gran, count=500):
     """Returns (candles, source). source: oanda|cache|stale|demo."""
     s = await get_settings()
     token, acct, env = oanda_creds(s)
-    if not token:
+    src = s.get("candle_source", "tradingview")
+    if src == "demo" or (src == "oanda" and not token):
         return demo_candles(sym)[gran][-count:], "demo"
-    key = f"{sym}:{gran}"
+    key = f"{src}:{sym}:{gran}"
     cached = await db.candle_cache.find_one({"_id": key})
     now = time.time()
     if cached and cached["fetched"] + TTL[gran] > now and len(cached["candles"]) >= count:
         return cached["candles"][-count:], "cache"
     try:
-        data = await _fetch_oanda(sym, gran, count, token, env)
+        if src == "tradingview":
+            data = await fetch_tv(sym, gran, count, s.get("tv_exchange", "OANDA"))
+        else:
+            data = await _fetch_oanda(sym, gran, count, token, env)
         if not data:
             raise ValueError("empty")
         await db.candle_cache.replace_one({"_id": key}, {"_id": key, "candles": data, "fetched": now}, upsert=True)
-        return data, "oanda"
+        return data, src
     except Exception as e:  # noqa: BLE001
-        log.warning("OANDA %s %s failed: %s", sym, gran, e)
+        log.warning("%s %s %s failed: %s", src, sym, gran, e)
         if cached:
             return cached["candles"][-count:], "stale"
         raise CandlesUnavailable(str(e))

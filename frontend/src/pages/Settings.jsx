@@ -25,7 +25,7 @@ export default function Settings() {
   const [hook, setHook] = useState(null);
   const [report, setReport] = useState("");
   const loadHook = () => api.get("/telegram/webhook-info").then((r) => setHook(r.data)).catch(() => setHook(null));
-  const load = () => api.get("/settings").then((r) => { setS(r.data); setForm({ risk_limit_pct: r.data.risk_limit_pct, default_risk_pct: r.data.default_risk_pct, limit_cancel_bars: r.data.limit_cancel_bars, telegram_chat_id: r.data.telegram_chat_id, oanda_account: r.data.oanda_account, oanda_token: "", oanda_env: r.data.oanda_env }); });
+  const load = () => api.get("/settings").then((r) => { setS(r.data); setForm({ risk_limit_pct: r.data.risk_limit_pct, default_risk_pct: r.data.default_risk_pct, limit_cancel_bars: r.data.limit_cancel_bars, telegram_chat_id: r.data.telegram_chat_id, oanda_account: r.data.oanda_account, oanda_token: "", oanda_env: r.data.oanda_env, tv_exchange: r.data.tv_exchange }); });
   useEffect(() => { load(); loadHook(); }, []);
   const save = async (patch) => {
     try { const r = await api.put("/settings", patch); setS(r.data); toast.success("Сохранено"); window.dispatchEvent(new Event("fvg:refresh")); } catch (e) { toast.error(errMsg(e)); }
@@ -72,8 +72,20 @@ export default function Settings() {
           ))}
         </Panel>
 
-        <Panel title="OANDA v20" testId="settings-oanda-panel">
-          <div className="text-xs mb-3 font-mono">{s.oanda_configured ? <span className="text-emerald-400">● токен {s.oanda_token_masked}</span> : <span className="text-amber-400">● не подключена — графики на DEMO-свечах</span>}</div>
+        <Panel title="Свечи" testId="settings-oanda-panel">
+          <Field label="Источник свечей" hint="TradingView — публичный фид графиков (неофициальный, без ключа)">
+            <div className="flex gap-2">{[["tradingview", "TradingView"], ["oanda", "OANDA v20"], ["demo", "Demo"]].map(([v, l]) => (
+              <button key={v} data-testid={`candle-source-${v}`} onClick={() => save({ candle_source: v })} className={`h-8 px-3 text-xs border transition-colors ${s.candle_source === v ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] text-neutral-500 hover:text-white"}`}>{l}</button>
+            ))}</div>
+          </Field>
+          {s.candle_source === "tradingview" && (
+            <Field label="Биржа/фид TradingView" hint="Префикс тикера: OANDA:EURUSD, FX:EURUSD, FX_IDC:EURUSD…">
+              <div className="flex gap-2"><Input data-testid="tv-exchange-input" {...f("tv_exchange")} />
+                <Btn data-testid="tv-exchange-save" onClick={() => save({ tv_exchange: form.tv_exchange })}>OK</Btn></div>
+            </Field>
+          )}
+          <div className="border-t border-[#1a1a1a] pt-3 mb-3 text-[11px] uppercase tracking-[0.15em] text-neutral-500">OANDA v20</div>
+          <div className="text-xs mb-3 font-mono">{s.oanda_configured ? <span className="text-emerald-400">● токен {s.oanda_token_masked}</span> : <span className="text-neutral-500">● не подключена</span>}</div>
           <Field label="API токен" hint="Хранится на бэкенде, в браузер не возвращается"><Input data-testid="oanda-token-input" type="password" placeholder="новый токен" {...f("oanda_token")} /></Field>
           <Field label="Account ID"><Input data-testid="oanda-account-input" {...f("oanda_account")} /></Field>
           <Field label="Среда">
@@ -83,7 +95,7 @@ export default function Settings() {
           </Field>
           <div className="flex gap-2">
             <Btn primary data-testid="oanda-save-button" onClick={() => save({ oanda_account: form.oanda_account, oanda_env: form.oanda_env, ...(form.oanda_token ? { oanda_token: form.oanda_token } : {}) })}>Сохранить</Btn>
-            <Btn data-testid="oanda-test-button" onClick={() => call(() => api.get("/oanda/test"), (d) => toast.success(`Источник: ${d.source}`))}>Проверить</Btn>
+            <Btn data-testid="oanda-test-button" onClick={() => call(() => api.get("/candles/test"), (d) => toast.success(`Источник: ${d.source} · close ${d.last?.c}`))}>Проверить</Btn>
           </div>
         </Panel>
       </div>

@@ -149,8 +149,8 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
           <span data-testid={`${testId}-bank-legend`} className="font-mono text-[10px] bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.bank, color: data.bank ? COLORS.bank : "#737373" }}>
             {data.bank ? `┅ Банки пок./прод. · ─ ср. · ${data.bank.banks.join(", ")}` : "Банки: нет открытых источников"}
           </span>
-          {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA · OANDA не подключена</span>}
-          {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · OANDA недоступна</span>}
+          {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA</span>}
+          {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · источник свечей недоступен</span>}
         </div>
       )}
       <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} testId={testId} right={inset.r} />

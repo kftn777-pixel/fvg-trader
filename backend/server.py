@@ -74,6 +74,8 @@ class SettingsPatch(BaseModel):
     oanda_account: Optional[str] = None
     oanda_env: Optional[Literal["practice", "live"]] = None
     limit_cancel_bars: Optional[int] = None
+    candle_source: Optional[Literal["tradingview", "oanda", "demo"]] = None
+    tv_exchange: Optional[str] = None
 
 
 def _client_ip(req: Request):
@@ -127,7 +129,7 @@ async def overview():
     token, _, _ = oanda_creds(s)
     return {
         "paused": s["paused"], "counts": counts, "exposure": await exposure(), "risk_limit_pct": s["risk_limit_pct"],
-        "pairs": len(s["pairs"]), "oanda": bool(token), "telegram_chat": bool(s["telegram_chat_id"]),
+        "pairs": len(s["pairs"]), "oanda": bool(token), "candle_source": s["candle_source"], "telegram_chat": bool(s["telegram_chat_id"]),
         "events_total": await db.events.count_documents({}),
         "pending_charts": await db.trades.count_documents({"charts_status": "pending"}),
     }
@@ -185,7 +187,7 @@ async def trade_chart(tid: str, tf: Literal["h4", "w1"]):
     try:
         ctx = await market_context(t["symbol"])
     except CandlesUnavailable as e:
-        raise HTTPException(503, f"OANDA недоступна: {e}")
+        raise HTTPException(503, f"источник свечей недоступен: {e}")
     png = await asyncio.to_thread(render_h4 if tf == "h4" else render_w1, *((ctx, t) if tf == "h4" else (ctx,)))
     return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=600"})
 
@@ -220,7 +222,7 @@ async def chart_data(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
     try:
         ctx = await market_context(norm_symbol(symbol))
     except CandlesUnavailable as e:
-        raise HTTPException(503, f"OANDA недоступна: {e}")
+        raise HTTPException(503, f"источник свечей недоступен: {e}")
     candles = {"H4": ctx["h4"][-300:], "D": ctx["d"][-200:], "W": ctx["w"][-80:]}[tf]
     t0 = candles[0]["t"]
     frac = [{"t": f["t"], "price": f["price"], "kind": k, "swept": f["swept"]}
@@ -279,7 +281,9 @@ async def update_settings(p: SettingsPatch):
     patch = {k: v for k, v in p.model_dump().items() if v is not None}
     if "pairs" in patch:
         patch["pairs"] = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x)]
-    if "oanda_token" in patch or "oanda_env" in patch:
+    if "tv_exchange" in patch:
+        patch["tv_exchange"] = patch["tv_exchange"].strip().upper()
+    if any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
         await db.candle_cache.delete_many({})
     return _public_settings(await save_settings(patch))
 
@@ -401,8 +405,8 @@ async def telegram_test():
     return {"ok": True, "message_id": mid}
 
 
-@api.get("/oanda/test")
-async def oanda_test(symbol: str = "EURUSD"):
+@api.get("/candles/test")
+async def candles_test(symbol: str = "EURUSD"):
     from candles import get_candles
     try:
         c, src = await get_candles(norm_symbol(symbol), "H4", 10)

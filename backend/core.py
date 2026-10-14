@@ -42,6 +42,8 @@ DEFAULT_SETTINGS = {
     "oanda_account": "",
     "oanda_env": "practice",
     "limit_cancel_bars": 6,
+    "candle_source": "tradingview",
+    "tv_exchange": "OANDA",
 }
 
 

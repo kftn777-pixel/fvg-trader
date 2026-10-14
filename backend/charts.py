@@ -145,6 +145,7 @@ def render_w1(ctx):
     pad = (max(levels) - min(levels)) * 0.04
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
     _cb_plot(ax, ctx, cbv)
+    _bank_plot(ax, ctx, bkv)
     _zones(ax, ctx["fvg_w"], times, COL["w"], "W FVG", 0.2)
     off = len(ctx["w"]) - len(view)
     for f in ctx["w_highs"]:
