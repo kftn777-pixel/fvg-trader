@@ -43,6 +43,8 @@ DEFAULT_SETTINGS = {
     "oanda_env": "practice",
     "limit_cancel_bars": 6,
     "candle_source": "tradingview",
+    "signal_source": "backend",
+    "engine": {},
     "tv_exchange": "OANDA",
 }
 

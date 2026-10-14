@@ -16,7 +16,7 @@ def _msg(f, p):
     return f"~m~{len(s)}~m~{s}"
 
 
-async def fetch_tv(symbol, gran, count, exchange="OANDA"):
+async def fetch_tv(symbol, gran, count, exchange="OANDA", forming=False):
     tf, sec = TF[gran]
     cs = "cs_" + "".join(random.choices(string.ascii_lowercase, k=12))
     ticker = symbol if ":" in symbol else f"{exchange}:{symbol}"
@@ -42,4 +42,20 @@ async def fetch_tv(symbol, gran, count, exchange="OANDA"):
     now = time.time()
     bars = [b["v"] for b in json.loads("[" + m.group(1) + "]")]
     # only closed bars: drop the forming one
-    return [{"t": int(v[0]), "o": v[1], "h": v[2], "l": v[3], "c": v[4]} for v in bars if v[0] + sec <= now][-count:]
+    out = [{"t": int(v[0]), "o": v[1], "h": v[2], "l": v[3], "c": v[4]} for v in bars if forming or v[0] + sec <= now]
+    return out[-count:]
+
+
+_live = {}
+
+
+async def live_bar(symbol, gran, exchange="OANDA"):
+    """Current forming bar (real time), cached 15 s."""
+    k = (symbol, gran, exchange)
+    hit = _live.get(k)
+    if hit and hit[0] + 15 > time.time():
+        return hit[1]
+    bars = await fetch_tv(symbol, gran, 2, exchange, forming=True)
+    bar = bars[-1] if bars else None
+    _live[k] = (time.time(), bar)
+    return bar

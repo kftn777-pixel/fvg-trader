@@ -90,7 +90,7 @@ def _ts(s):
     return int(datetime.fromisoformat(s[:19] + "+00:00").timestamp())
 
 
-async def get_candles(sym, gran, count=500):
+async def get_candles(sym, gran, count=500, fresh=False):
     """Returns (candles, source). source: oanda|cache|stale|demo."""
     s = await get_settings()
     token, acct, env = oanda_creds(s)
@@ -100,7 +100,7 @@ async def get_candles(sym, gran, count=500):
     key = f"{src}:{sym}:{gran}"
     cached = await db.candle_cache.find_one({"_id": key})
     now = time.time()
-    if cached and cached["fetched"] + TTL[gran] > now and len(cached["candles"]) >= count:
+    if not fresh and cached and cached["fetched"] + TTL[gran] > now and len(cached["candles"]) >= count:
         return cached["candles"][-count:], "cache"
     try:
         if src == "tradingview":

@@ -39,6 +39,9 @@ export default function PineScript() {
       <div>
         <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Pine Script v5</h1>
         <p className="text-neutral-500 text-sm mt-2">Одна стратегия, все модули внутри. Один алерт H4 на пару через alert().</p>
+        <div data-testid="pine-legacy-banner" className="mt-4 border border-amber-500/40 bg-amber-500/10 text-amber-200 text-sm px-4 py-3 max-w-3xl">
+          Торговля перенесена в бэкенд: сигналы считаются на сервере по свечам TradingView. Pine-скрипт и вебхук нужны только если в Настройках выбран источник «Pine-вебхук».
+        </div>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title="Webhook URL" testId="webhook-url-panel">

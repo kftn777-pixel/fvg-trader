@@ -243,6 +243,19 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     window.addEventListener("mouseup", up, { once: true });
     return () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
   }, [dragging, symbol]);
+  const [live, setLive] = useState(null);
+  useEffect(() => {
+    if (!data) return undefined;
+    let stop = false;
+    const tick = () => api.get(`/live-bar/${data.symbol}`, { params: { tf } }).then((r) => {
+      const b = r.data.bar;
+      if (stop || !b || !seriesRef.current || b.time < data.candles[data.candles.length - 1].time) return;
+      try { seriesRef.current.update(b); setLive(b); } catch { /* chart disposed */ }
+    }).catch(() => {});
+    tick();
+    const id = setInterval(tick, 20000);
+    return () => { stop = true; clearInterval(id); };
+  }, [data, tf]);
   const shownBoxes = drag ? tradeBoxes.map((b) => (b.tr.id === drag.tr.id
     ? { ...b, [drag.kind === "sl" ? "ysl" : "ytp"]: drag.y, tr: { ...b.tr, [drag.kind]: drag.price } } : b)) : tradeBoxes;
   const onMouseMove = (e) => {
@@ -290,6 +303,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
           </span>
           {data.frac_up == null && <span data-testid={`${testId}-no-frac-up`} className="font-mono text-[10px] bg-white/90 border border-[#a855f7]/50 text-purple-700 px-2 py-1">W фрактал ↑: нет неснятых за 52 нед. — показан последний</span>}
           {data.frac_down == null && <span data-testid={`${testId}-no-frac-down`} className="font-mono text-[10px] bg-white/90 border border-[#a855f7]/50 text-purple-700 px-2 py-1">W фрактал ↓: нет неснятых за 52 нед.{data.frac_down_ext ? ` — ближайший неснятый ${data.frac_down_ext.price} (старше 52 нед.)` : " — показан последний"}</span>}
+          {live && <span data-testid={`${testId}-live`} className="font-mono text-[10px] bg-white/90 border border-[#F23645]/60 text-[#131722] px-2 py-1"><span className="inline-block w-1.5 h-1.5 rounded-full bg-[#F23645] animate-pulse mr-1" />LIVE {live.close}</span>}
           {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA</span>}
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · источник свечей недоступен</span>}
         </div>

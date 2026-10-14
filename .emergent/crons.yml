@@ -14,3 +14,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: engine-scan
+    description: "Бэкенд-движок стратегий: проверка закрытых H4-свечей TradingView по всем парам, вход/сопровождение сделок"
+    cron: "*/15 * * * *"
+    endpoint: "{{BASE_URL}}/api/cron/engine-scan"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

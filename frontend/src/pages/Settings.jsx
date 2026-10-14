@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Switch } from "@/components/ui/switch";
+import { EnginePanel } from "@/components/EnginePanel";
 
 const ALL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY", "XAUUSD"];
 
@@ -38,6 +39,7 @@ export default function Settings() {
   return (
     <div className="space-y-6">
       <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Настройки</h1>
+      <EnginePanel signalSource={s.signal_source} onSource={(v) => save({ signal_source: v })} />
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title="Риск" testId="settings-risk-panel">
           <Field label="Лимит суммарного риска на валюту, %" hint="Сделки сверх лимита → «пропущено по риску»"><Input data-testid="risk-limit-input" type="number" step="0.5" {...f("risk_limit_pct")} /></Field>

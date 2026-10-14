@@ -18,6 +18,8 @@ from fastapi import BackgroundTasks, Header
 from trades import pair_trades, notify, fmt, update_levels, process_event, exposure, housekeeping_loop, deliver_charts, handle_tg_update
 from report import send_daily_report, build_daily_report
 from cbrates import align
+from engine import scan as engine_scan, DEFAULT_ENGINE
+from tvfeed import live_bar
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
 from stats import compute, parse_strategy_csv
 import telegram_client as tg
@@ -75,6 +77,8 @@ class SettingsPatch(BaseModel):
     oanda_env: Optional[Literal["practice", "live"]] = None
     limit_cancel_bars: Optional[int] = None
     candle_source: Optional[Literal["tradingview", "oanda", "demo"]] = None
+    signal_source: Optional[Literal["backend", "pine"]] = None
+    engine: Optional[Dict] = None
     tv_exchange: Optional[str] = None
 
 
@@ -111,6 +115,8 @@ async def webhook(ev: WebhookEvent, request: Request):
     s = await get_settings()
     if ev.secret != os.environ["WEBHOOK_SECRET"]:
         raise HTTPException(401, "invalid secret")
+    if s["signal_source"] == "backend":
+        raise HTTPException(409, "сигналы генерирует бэкенд — вебхук Pine отключён в настройках")
     ip = _client_ip(request)
     if s["ip_allowlist"] and ip not in TV_IPS:
         await db.rejected.insert_one({"ip": ip, "at": now_iso(), "symbol": ev.symbol})
@@ -421,6 +427,51 @@ async def cron_bank_rates(request: Request, bg: BackgroundTasks, authorization: 
 @api.get("/bank-rates/coverage")
 async def bank_rates_coverage():
     return bank_coverage()
+
+
+@api.post("/cron/engine-scan")
+async def cron_engine_scan(request: Request, bg: BackgroundTasks, authorization: Optional[str] = Header(None)):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    token = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    if not hmac.compare_digest(token, os.environ["WEBHOOK_CRON_SECRET"]):
+        raise HTTPException(401, "unauthorized")
+    try:
+        await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "invalid body")
+    rid = request.headers.get("x-webhook-id")
+    if rid and await db.cron_runs.find_one({"run_id": rid}):
+        return {"status": "duplicate"}
+    await db.cron_runs.insert_one({"run_id": rid or new_id(), "job": "engine-scan", "at": now_iso()})
+    if (await get_settings())["signal_source"] == "backend":
+        bg.add_task(engine_scan, rid)
+    return {"status": "accepted"}
+
+
+@api.post("/engine/scan")
+async def engine_scan_now(bg: BackgroundTasks):
+    bg.add_task(engine_scan, "manual")
+    return {"status": "started"}
+
+
+@api.get("/engine/status")
+async def engine_status():
+    s = await get_settings()
+    last = await db.engine_runs.find_one({}, {"_id": 0}, sort=[("at", -1)])
+    return {"signal_source": s["signal_source"], "params": {**DEFAULT_ENGINE, **s.get("engine", {}),
+            "enabled": {**DEFAULT_ENGINE["enabled"], **s.get("engine", {}).get("enabled", {})}}, "last_run": last}
+
+
+@api.get("/live-bar/{symbol}")
+async def live(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
+    s = await get_settings()
+    if s["candle_source"] != "tradingview":
+        return {"bar": None}
+    try:
+        b = await live_bar(norm_symbol(symbol), tf, s["tv_exchange"])
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, str(e))
+    return {"bar": b and {"time": b["t"], "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"]}}
 
 
 @api.get("/report/daily/preview")

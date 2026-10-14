@@ -135,6 +135,7 @@ async def process_event(p: dict):
             "status": "open" if p.get("order_type") == "market" else "pending",
             "be": False, "result_r": None, "events": [{"event": "setup", "time": _t(p["bar_time"])}],
             "user_decision": None, "user_result_r": None, "charts_status": "none", "tg_message_id": None,
+            "origin": p.get("origin", "pine"), "range_key": p.get("range_key"),
         }
         exp = await exposure()
         over = [c for c in currencies(sym) if exp.get(c, 0) + tr["risk_pct"] > s["risk_limit_pct"]]
