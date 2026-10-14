@@ -1,0 +1,21 @@
+{
+  "summary": "Verified symmetric last_high weekly fractal feature end-to-end. Added /app/backend/tests/test_last_high.py (13 tests, all pass) covering: (1) /api/chart-data/{EURUSD,USDCAD,GBPUSD}?tf={H4,D,W} always include last_high and last_low with shape {price, swept, t}; (2) USDCAD frac_up is null, last_high={price:1.42486, swept:true}; (3) EURUSD frac_up==last_high price (1.17116) — API emits both and frontend de-duplicates; (4) EURUSD frac_down null + last_low present (swept=true); (5) PNG /api/trades/{id}/chart/h4 and /chart/w1 return image/png 200 for an existing trade (no new demo signals created — Telegram is live). Frontend verified on preview URL via Playwright: USDCAD on H4/D/W all show dashboard-chart-no-frac-up badge ('W фрактал ↑: нет неснятых за 52 нед. — показан последний') AND purple dashed price line 'Посл. W фрактал ↑ (снят) 1.42486' on the right axis + 'W фрактал ↓ 1.37598' dotted line for frac_down. EURUSD: no-frac-up badge absent, single 'W фрактал ↑ 1.17116' line (frontend de-dup via lh.price !== data.frac_up works correctly), 'Посл. W фрактал ↓ (снят) 1.13532' dashed line + no-frac-down badge still shown. Zero console errors across the full flow.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_last_high.py",
+    "/app/test_reports/pytest/pytest_last_high.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "MarketChart.jsx:29-31 de-dup check uses strict !== on numeric prices (lh.price !== data.frac_up). Works for EURUSD where both are 1.17116 (same float literal from server). Fine, consistent with the existing last_low handling.",
+    "server.py:239-240 unconditionally emits last_low/last_high whenever w_lows/w_highs is non-empty — the dedup responsibility is in the UI, while charts.py:_last_frac does dedup for PNG rendering. Semantically consistent; UI relies on numeric equality which is reliable here since both come from the same ctx entries.",
+    "charts.py:_last_low now returns [low, high] list; name is slightly misleading (should be _last_fracs or similar) but functionally correct — minor naming nit."
+  ],
+  "updated_files": ["/app/backend/tests/test_last_high.py"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% (USDCAD badge+line on 3 TFs, EURUSD dedup+last_low line, 0 console errors)"},
+  "seed_data_creation": "None (used existing trades for PNG test as instructed).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "last_high mirrors last_low behavior: USDCAD W frac_up=null, last_high={1.42486,swept:true}; EURUSD frac_up=last_high=1.17116 so UI shows single dotted line; EURUSD frac_down=null, last_low={1.13532,swept:true}. Backend emits both API fields always when w_highs/w_lows non-empty; UI handles dedup with !== on numeric prices. Live TradingView candles; do not POST /api/demo/signal (Telegram live). Existing trades suffice for PNG endpoint tests."
+}
