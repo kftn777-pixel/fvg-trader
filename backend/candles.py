@@ -129,7 +129,8 @@ async def _safe_bank(sym):
 async def market_context(sym):
     h4, src = await get_candles(sym, "H4", 500)
     d, _ = await get_candles(sym, "D", 300)
-    w, _ = await get_candles(sym, "W", 120)
+    w_long, _ = await get_candles(sym, "W", 600)
+    w = w_long[-120:]
     price = h4[-1]["c"]
     up, down, w_highs, w_lows = nearest_w_fractals(w, price)
     return {
@@ -138,6 +139,7 @@ async def market_context(sym):
         "fvg_w": fvgs(w), "fvg_d": fvgs(d), "fvg_h4": fvgs(h4[-200:]),
         "w_highs": w_highs, "w_lows": w_lows,
         "frac_up": up, "frac_down": down,
+        "frac_down_ext": None if down else nearest_w_fractals(w_long, price, lookback=len(w_long))[1],
         "phase": market_phase(w), "atr_h4": atr(h4),
         "cb": await cb_series(sym),
         "bank": await _safe_bank(sym),

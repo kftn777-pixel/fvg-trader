@@ -125,6 +125,10 @@ def render_h4(ctx, trade=None):
         if f and lo - rng * 1.5 < f["price"] < hi + rng * 1.5:
             _hline(ax, len(view), f["price"], COL["frac"], name, ":")
             levels.append(f["price"])
+    ext = ctx.get("frac_down_ext")
+    if ext and lo - rng * 1.5 < ext["price"] < hi + rng * 1.5:
+        _hline(ax, len(view), ext["price"], COL["frac"], "Ближ. неснятый W фрактал ↓ (p2, >52 нед.)", ":")
+        levels.append(ext["price"])
     for ll in _last_low(ctx):
         if lo - rng * 1.5 < ll["price"] < hi + rng * 1.5:
             _hline(ax, len(view), ll["price"], COL["frac"], _last_low_label(ll), "--")
@@ -180,6 +184,11 @@ def render_w1(ctx):
             _hline(ax, len(view), f["price"], COL["frac"], name, ":")
     for f in ll:
         _hline(ax, len(view), f["price"], COL["frac"], _last_low_label(f), "--")
+    ext = ctx.get("frac_down_ext")
+    if ext:
+        _hline(ax, len(view), ext["price"], COL["frac"], "Ближ. неснятый W фрактал ↓ (p2, >52 нед.)", ":")
+        levels.append(ext["price"])
+        ax.set_ylim(min(ax.get_ylim()[0], ext["price"] - pad), ax.get_ylim()[1])
     ph = ctx["phase"]
     arrow = {"up": " ↑", "down": " ↓"}.get(ph["bias"], "")
     ax.text(0.01, 0.97, f"Фаза: {PHASE_NAMES[ph['phase']]}{arrow}", transform=ax.transAxes, va="top", color="#fff",

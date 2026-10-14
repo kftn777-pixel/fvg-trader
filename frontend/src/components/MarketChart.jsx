@@ -27,6 +27,7 @@ const drawLevels = (series, data, trade) => {
   line(data.frac_down, COLORS.frac, "W фрактал ↓", LineStyle.Dotted);
   const ll = data.last_low;
   if (ll && ll.price !== data.frac_down) line(ll.price, COLORS.frac, `Посл. W фрактал ↓${ll.swept ? " (снят)" : ""}`, LineStyle.Dashed);
+  if (data.frac_down_ext) line(data.frac_down_ext.price, COLORS.frac, "Ближ. неснятый W фрактал ↓ (p2, >52 нед.)", LineStyle.Dotted);
   const lh = data.last_high;
   if (lh && lh.price !== data.frac_up) line(lh.price, COLORS.frac, `Посл. W фрактал ↑${lh.swept ? " (снят)" : ""}`, LineStyle.Dashed);
   if (trade) {
@@ -155,7 +156,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
             {data.bank ? `┅ Банки пок./прод. · ─ ср. · ${data.bank.banks.join(", ")}` : "Банки: нет открытых источников"}
           </span>
           {data.frac_up == null && <span data-testid={`${testId}-no-frac-up`} className="font-mono text-[10px] bg-[#111111] border border-[#a855f7]/50 text-purple-300 px-2 py-1">W фрактал ↑: нет неснятых за 52 нед. — показан последний</span>}
-          {data.frac_down == null && <span data-testid={`${testId}-no-frac-down`} className="font-mono text-[10px] bg-[#111111] border border-[#a855f7]/50 text-purple-300 px-2 py-1">W фрактал ↓: нет неснятых за 52 нед. — показан последний</span>}
+          {data.frac_down == null && <span data-testid={`${testId}-no-frac-down`} className="font-mono text-[10px] bg-[#111111] border border-[#a855f7]/50 text-purple-300 px-2 py-1">W фрактал ↓: нет неснятых за 52 нед.{data.frac_down_ext ? ` — ближайший неснятый ${data.frac_down_ext.price} (старше 52 нед.)` : " — показан последний"}</span>}
           {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA</span>}
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · источник свечей недоступен</span>}
         </div>
