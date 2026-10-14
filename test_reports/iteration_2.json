@@ -1,0 +1,29 @@
+{
+  "summary": "Tested new features: cron daily-report endpoint (auth, idempotency, invalid JSON), daily report preview/send, Telegram webhook update (callback_query took/skipped → trade.user_decision + chat stored), webhook info/set, Settings page UI (report panel, webhook status/button, preview+send buttons with toast). All 14 pytest cases passed, frontend verified end-to-end.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_telegram_report.py",
+    "/app/test_reports/pytest/pytest_telegram_report.xml",
+    "/app/backend/tests/test_fvg_trader.py"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:cron_daily_report — Returns 401 before parsing body (good); idempotency via db.reports.find_one({run_id}) prevents duplicate background sends. Good pattern.",
+    "trades.py:handle_tg_update — Updates trade.user_decision regardless of previous value; consider logging/ignoring if already decided to avoid overwriting a prior manual decision. Minor.",
+    "report.py:build_daily_report — Iterates closed trades using t['result_r'] but filter already ensures result_r is not None; safe. Uses MSK day-start which matches cron timezone.",
+    "telegram_client.py:set_webhook — No webhook_info diff before setWebhook; calling repeatedly is cheap but may hit Telegram rate limits. Acceptable.",
+    "Settings.jsx:telegram-webhook-status — Uses window.location.origin comparison which is fine, but on preview URL vs real production domain users may see 'другой адрес' warning. Expected behaviour."
+  ],
+  "updated_files": ["/app/backend/tests/test_telegram_report.py"],
+  "success_rate": {"backend": "100% (14/14 new + 26/26 regression intact)", "frontend": "100% of tested flows"},
+  "test_credentials": "WEBHOOK_CRON_SECRET=99DSXOV140jvxhei6NiSKFhXT4QOb5aY1AntPO8_PUE, TELEGRAM_WEBHOOK_SECRET=c677958c173a506b3f101fb1ac92207e, WEBHOOK_SECRET=br45BLQtO65Pu7MMfnziMd7H",
+  "seed_data_creation": "Test created 2 demo EURUSD signals (one marked user_decision=took, one=skipped via Telegram callback). Also inserted fake tg chat id 999000111 (identifiable). A couple db.reports entries with run_id=test-<uuid> from cron idempotency tests.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All new cron + telegram-update + daily-report features working. Telegram chat_id intentionally empty → send returns sent=false, UI shows amber 'не подключены'. If testing set-webhook with real preview https URL, it will register webhook with Telegram bot — avoided here to not disturb bot config. Pause remained OFF."
+}
