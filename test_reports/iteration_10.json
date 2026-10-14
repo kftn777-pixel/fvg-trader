@@ -1,0 +1,23 @@
+{
+  "summary": "Iteration 10 — Verified new TradingView-style position context menu + labels + settings for FVG Trader. Backend (test_position_menu.py 4/4): GET /api/chart-trades/USDJPY contains seed-1/2/3; GET /api/trades/seed-3/chart/h4 → 200 image/png (PNG magic bytes, >2KB); POST /api/trades/seed-3/notify-levels → 200 ok (called ONCE); DELETE /api/trades/does-not-exist-xyz → 404. Frontend (Playwright on preview URL): USDJPY picked via dashboard-symbol-select → chart bg rgb(219,219,219) ✓, exactly 3 trade-position-box ✓, open seed-3 shows position-label-stop/target/mid without hover ✓. Right-click OUTSIDE any position box does NOT open trade-context-menu (count=0); right-click INSIDE opens it (count=1); Esc closes; outside mousedown closes. menu-open-trade opens trade-drawer. menu-hide drops box count 3→2; after hiding, right-clicking another box reveals menu-show-all which restores to 3. menu-settings → position-settings panel opens; changing position-account-input to 20000 doubles 'Количество' (200,00 → 400,00) in position-label-mid and PR/UB scales accordingly (-12,20 → -24,40), R multiple unchanged (-0,12R). Unchecking position-labels-checkbox hides all mid/stop/target labels (count=0); restoring account=10000 and labels=on brings them back. menu-delete on the S3 Короткая box (seed-2) — dialog auto-accepted — removes box (3→2) and seed-2 disappears from /api/chart-trades/USDJPY (final ids: seed-1, seed-3). Toolbar updated to 'Сделки вкл · 2' and 'Сделка удалена' toast shown. menu-send-telegram NOT clicked (per instructions). Zero console errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_position_menu.py",
+    "/app/test_reports/pytest/pytest_position_menu.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "TradeMenu.jsx:48 uses window.confirm(); OK for MVP but blocks the thread and is not stylable — consider shadcn AlertDialog for consistency.",
+    "PositionBoxes.jsx:33 wrapper <div data-testid='trade-position-box'> itself has 0×0 size (children are absolute). hitBox is correct, but the testId lives on a zero-size node so Playwright bounding_box() returns null — tests must inspect children. Not a bug, but add a comment.",
+    "PositionBoxes.jsx:11 qty computed each render per label — fine at 3 trades; if trade count grows, memoize positionText per (tr.id, account, lastClose).",
+    "TradeMenu.jsx:16 window-level mousedown closes menu, but inside PositionSettings panel the same handler would close the menu — menu is already closed before Settings opens (run() calls onClose first) so safe. Keep this invariant.",
+    "server.py delete_trade: no auth guard — anyone with the URL can DELETE seeded trades. Fine for internal tool but worth noting."
+  ],
+  "updated_files": ["/app/backend/tests/test_position_menu.py"],
+  "success_rate": {"backend": "100% (4/4)", "frontend": "100% (all 14 interaction checks + 0 console errors)"},
+  "seed_data_creation": "Pre-existing USDJPY seed-1/seed-3 remain in Mongo. seed-2 was DELETED by the test via menu-delete flow (as specified in the review request). If next iteration needs seed-2, main agent must re-seed.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "seed-2 (S3 short closed) was deleted during this iteration's frontend flow as instructed. Remaining USDJPY seeds: seed-1 (S1 long closed), seed-3 (R-A short open). localStorage key fvg.pos persists {account, labels}; the test left it at {account:10000, labels:true}. Telegram is live — notify-levels for seed-3 was called exactly once. Context menu testid=trade-context-menu; title div is the first child containing e.g. 'Короткая позиция · S3'. trade-position-box wrapper has 0×0 size — iterate :scope > div.absolute children to get coords for right-click."
+}
