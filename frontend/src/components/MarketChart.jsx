@@ -25,7 +25,7 @@ const drawLevels = (series, data, trade) => {
     price != null && series.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: style, axisLabelVisible: true });
   line(data.frac_up, COLORS.frac, "W фрактал ↑", LineStyle.Dotted);
   line(data.frac_down, COLORS.frac, "W фрактал ↓", LineStyle.Dotted);
-  if (trade && data.tf === "H4") {
+  if (trade) {
     line(trade.entry, "#ffffff", "Вход");
     line(trade.sl, "#ef4444", "Стоп");
     line(trade.tp, "#22c55e", "Тейк");
@@ -38,8 +38,30 @@ const drawLevels = (series, data, trade) => {
   }
 };
 
-export const MarketChart = ({ symbol, tf = "H4", trade, height = 420, testId = "market-chart" }) => {
+const TFS = [["W", "W1"], ["D", "D1"], ["H4", "H4"]];
+
+const Toolbar = ({ tf, setTf, showH4, setShowH4, testId, right }) => (
+  <div className="absolute top-3 z-10 flex items-center gap-2" style={{ right: right + 8 }}>
+    <div className="flex border border-[#262626] bg-[#111111]" data-testid={`${testId}-tf-switch`}>
+      {TFS.map(([v, l]) => (
+        <button key={v} data-testid={`${testId}-tf-${v}`} onClick={() => setTf(v)}
+          className={`px-2.5 h-7 font-mono text-[11px] transition-colors duration-150 ${tf === v ? "bg-[#3b82f6] text-white" : "text-neutral-400 hover:text-white"}`}>{l}</button>
+      ))}
+    </div>
+    <button data-testid={`${testId}-toggle-h4fvg`} onClick={() => setShowH4(!showH4)} disabled={tf !== "H4"}
+      title={tf !== "H4" ? "H4 FVG доступны на таймфрейме H4" : ""}
+      className={`flex items-center gap-1.5 px-2.5 h-7 font-mono text-[11px] border transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${showH4 && tf === "H4" ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] bg-[#111111] text-neutral-500 hover:text-white"}`}>
+      <span className="w-2.5 h-2.5" style={{ background: showH4 && tf === "H4" ? COLORS.h4 : "transparent", border: `1px solid ${COLORS.h4}` }} />
+      H4 FVG {showH4 ? "вкл" : "выкл"}
+    </button>
+  </div>
+);
+
+export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420, testId = "market-chart" }) => {
   const ref = useRef(null);
+  const [tf, setTf] = useState(initialTf);
+  const [showH4, setShowH4State] = useState(() => localStorage.getItem("fvg.showH4") !== "0");
+  const setShowH4 = (v) => { localStorage.setItem("fvg.showH4", v ? "1" : "0"); setShowH4State(v); };
   const { data, err } = useChartData(symbol, tf);
   const [boxes, setBoxes] = useState([]);
   const [inset, setInset] = useState({ r: 60, b: 28 });
@@ -53,7 +75,7 @@ export const MarketChart = ({ symbol, tf = "H4", trade, height = 420, testId = "
       layout: { background: { type: "solid", color: "#0a0a0a" }, textColor: "#a3a3a3", fontFamily: "JetBrains Mono" },
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       rightPriceScale: { borderColor: "#262626" },
-      timeScale: { borderColor: "#262626", timeVisible: tf === "H4" },
+      timeScale: { borderColor: "#262626", timeVisible: tf !== "W" },
       crosshair: { mode: CrosshairMode.Normal },
     });
     const series = chart.addCandlestickSeries({
@@ -109,15 +131,15 @@ export const MarketChart = ({ symbol, tf = "H4", trade, height = 420, testId = "
     <div data-testid={testId} className="relative bg-[#0a0a0a] border border-[#262626]" style={{ height }}>
       <div ref={ref} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-0 top-0 overflow-hidden z-[5]" style={{ right: inset.r, bottom: inset.b }}>
-        {boxes.map((b) => (
+        {boxes.filter((b) => showH4 || b.label !== "H4").map((b) => (
           <div key={b.key} style={{ left: b.left, top: b.top, width: b.width, height: b.height, background: `${b.color}26`, borderTop: `1px solid ${b.color}99`, borderBottom: `1px solid ${b.color}99` }} className="absolute">
             <span className="absolute right-1 top-0 font-mono text-[9px]" style={{ color: b.color }}>{b.label} FVG{b.partial ? " · ост." : ""}</span>
           </div>
         ))}
       </div>
       {data && (
-        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none">
-          <span className="font-mono text-xs bg-[#111111] border border-[#262626] px-2 py-1">{data.symbol} · {tf}</span>
+        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 290 }}>
+          <span className="font-mono text-xs bg-[#111111] border border-[#262626] px-2 py-1">{data.symbol} · {TFS.find(([v]) => v === tf)[1]}</span>
           <span data-testid={`${testId}-phase`} className="font-mono text-xs bg-[#111111] border px-2 py-1" style={{ borderColor: COLORS.frac }}>
             Фаза: {PHASE_RU[data.phase.phase]}{data.phase.bias === "up" ? " ↑" : data.phase.bias === "down" ? " ↓" : ""}
           </span>
@@ -131,6 +153,7 @@ export const MarketChart = ({ symbol, tf = "H4", trade, height = 420, testId = "
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · OANDA недоступна</span>}
         </div>
       )}
+      <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} testId={testId} right={inset.r} />
       {!data && !err && <div className="absolute inset-0 grid place-items-center font-mono text-xs text-neutral-500 animate-pulse">загрузка свечей…</div>}
       {err && <div data-testid={`${testId}-error`} className="absolute inset-0 grid place-items-center font-mono text-xs text-red-400">{err}</div>}
     </div>

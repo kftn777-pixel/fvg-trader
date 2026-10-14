@@ -216,12 +216,12 @@ def _bank_payload(ctx, candles):
 
 
 @api.get("/chart-data/{symbol}")
-async def chart_data(symbol: str, tf: Literal["H4", "W"] = "H4"):
+async def chart_data(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
     try:
         ctx = await market_context(norm_symbol(symbol))
     except CandlesUnavailable as e:
         raise HTTPException(503, f"OANDA недоступна: {e}")
-    candles = ctx["h4"][-300:] if tf == "H4" else ctx["w"][-80:]
+    candles = {"H4": ctx["h4"][-300:], "D": ctx["d"][-200:], "W": ctx["w"][-80:]}[tf]
     t0 = candles[0]["t"]
     frac = [{"t": f["t"], "price": f["price"], "kind": k, "swept": f["swept"]}
             for k, arr in (("high", ctx["w_highs"]), ("low", ctx["w_lows"])) for f in arr if f["t"] >= t0] if tf == "W" else []
@@ -229,7 +229,7 @@ async def chart_data(symbol: str, tf: Literal["H4", "W"] = "H4"):
         "symbol": ctx["symbol"], "source": ctx["source"], "tf": tf,
         "candles": [{"time": c["t"], "open": c["o"], "high": c["h"], "low": c["l"], "close": c["c"]} for c in candles],
         "fvg": {"w": [_zone(z) for z in ctx["fvg_w"]],
-                "d": [_zone(z) for z in ctx["fvg_d"]] if tf == "H4" else [],
+                "d": [_zone(z) for z in ctx["fvg_d"]] if tf in ("H4", "D") else [],
                 "h4": [_zone(z) for z in ctx["fvg_h4"] if z["t"] >= t0] if tf == "H4" else []},
         "fractals": frac,
         "frac_up": ctx["frac_up"]["price"] if ctx["frac_up"] else None,
