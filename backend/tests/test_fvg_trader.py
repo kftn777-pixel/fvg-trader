@@ -239,6 +239,40 @@ def test_chart_data_w():
     assert "fractals" in j
 
 
+def test_chart_data_d():
+    r = requests.get(f"{API}/chart-data/EURUSD", params={"tf": "D"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["tf"] == "D"
+    assert j["symbol"] == "EURUSD"
+    # ~200 daily candles max
+    assert 50 < len(j["candles"]) <= 200
+    # fvg: w and d populated, h4 empty on D timeframe
+    assert isinstance(j["fvg"]["w"], list)
+    assert isinstance(j["fvg"]["d"], list)
+    assert j["fvg"]["h4"] == []
+
+
+def test_chart_data_invalid_tf():
+    r = requests.get(f"{API}/chart-data/EURUSD", params={"tf": "M15"})
+    assert r.status_code == 422
+
+
+def test_chart_data_h4_has_h4_fvg_keys():
+    r = requests.get(f"{API}/chart-data/EURUSD", params={"tf": "H4"})
+    j = r.json()
+    assert isinstance(j["fvg"]["h4"], list)
+    assert isinstance(j["fvg"]["d"], list)
+    assert isinstance(j["fvg"]["w"], list)
+
+
+def test_chart_data_w_has_only_w_fvg():
+    r = requests.get(f"{API}/chart-data/EURUSD", params={"tf": "W"})
+    j = r.json()
+    assert j["fvg"]["d"] == []
+    assert j["fvg"]["h4"] == []
+
+
 # --- trade chart PNG ---
 def test_trade_chart_png(live_trade):
     r = requests.get(f"{API}/trades/{live_trade['trade_id']}/chart/h4")

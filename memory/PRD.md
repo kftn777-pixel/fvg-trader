@@ -29,6 +29,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Commercial bank avg buy/sell (thick dashed) + mid (thin) #22d3ee: JPY → MUFG+SMBC, AUD → Westpac; hourly cron snapshots
 - No open bank sources found for USD, GBP, CHF, CAD, NZD quotes
 
+## Iteration 4 (2026-06)
+- Interactive charts: timeframe switch W1/D1/H4 (/api/chart-data tf=D added) + H4 FVG on/off toggle (persisted)
+
 ## Backlog
 - P0: user to set Telegram chat_id (Settings → «Найти чат») and OANDA demo token/account
 - P1: verify Pine compiles in TradingView & tune; real spread from OANDA pricing

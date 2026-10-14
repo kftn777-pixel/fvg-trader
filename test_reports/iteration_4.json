@@ -1,0 +1,21 @@
+{
+  "summary": "Verified new multi-timeframe (W/D/H4) + H4 FVG toggle feature on interactive MarketChart. Backend: added 4 new pytest cases covering tf=D (candles 50<n<=200, fvg.w+fvg.d populated, fvg.h4=[]), invalid tf -> 422, H4 keys shape, and W-only fvg restriction. All 6 chart-data tests pass (full fvg_trader suite remains green). Frontend: Dashboard chart (testId dashboard-chart) exposes tf-W/D/H4 buttons + toggle-h4fvg; symbol badge updates to 'EURUSD · W1/D1/H4'; H4 FVG overlays (6) disappear on toggle off and come back on toggle on while W(4) and D(10) overlays remain; toggle disabled on D1/W1; localStorage fvg.showH4 persists across reload (0 after off, 1 after on). Drawer charts drawer-chart-h4 and drawer-chart-w both have functional tf switches (W/D/H4) and badges update correctly. No console errors during TF switching. Left H4 FVG toggle ON (localStorage=1) at end as requested.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_fvg_trader.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "MarketChart.jsx: useChartData refetches on every tf change — this is correct, but there is no in-memory cache. Switching TF repeatedly re-hits backend. Acceptable for now (synthetic data cached backend-side).",
+    "MarketChart.jsx line 100: fvg.h4 is now empty for W/D on the server; the boxes array is filtered by `showH4 || b.label !== 'H4'` which is fine, but since server already returns [] on non-H4 TFs the toggle disabled state on W/D is purely cosmetic — the current UX (disabled with tooltip) is good.",
+    "server.py chart_data: the per-tf response correctly scopes fvg (W only on W; W+D on D; W+D+H4 on H4). fractals/frac_up/frac_down included only for W timeframe — consider if callers (drawer H4) still need fractal markers when user switches drawer-chart-h4 to W. Verified empirically: W fractal lines come from frac_up/frac_down which are omitted on H4/D responses, so switching the H4 drawer to W will show fractal arrows, but switching back to D/H4 will drop frac_up/down levels. Current UI handles missing values gracefully."
+  ],
+  "updated_files": ["/app/backend/tests/test_fvg_trader.py"],
+  "success_rate": {"backend": "100% (6/6 new chart-data cases)", "frontend": "100% (dashboard + drawer H4/W/D switching, toggle, persistence)"},
+  "seed_data_creation": "",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Candles remain synthetic DEMO (OANDA not configured). test_fvg_trader.py now has test_chart_data_d, test_chart_data_invalid_tf, test_chart_data_h4_has_h4_fvg_keys, test_chart_data_w_has_only_w_fvg. Toolbar testIds follow pattern {chartTestId}-tf-{W|D|H4} and {chartTestId}-toggle-h4fvg. localStorage fvg.showH4 is shared across all MarketChart instances (dashboard + both drawer charts) which is the current intended behavior."
+}
