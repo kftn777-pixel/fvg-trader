@@ -17,10 +17,11 @@ async def build_daily_report():
     skipped = await db.trades.count_documents({**base, "status": "skipped_risk", "setup_time": {"$gte": day_start}})
     exp = await exposure()
     total = round(sum(t["result_r"] for t in closed if t.get("result_r") is not None), 2)
-    wins = sum(1 for t in closed if (t.get("result_r") or 0) > 0)
+    wins = sum(1 for t in closed if (t.get("result_r") or 0) > 0.05)
+    be = sum(1 for t in closed if abs(t.get("result_r") or 0) <= 0.05)
 
     lines = [f"<b>📊 Сводка дня · {now:%d.%m.%Y}</b>", ""]
-    lines.append(f"<b>Итог дня: {total:+.2f}R</b> · закрыто {len(closed)} (в плюс {wins})")
+    lines.append(f"<b>Итог дня: {total:+.2f}R</b> · закрыто {len(closed)} (в плюс {wins}, в минус {len(closed) - wins - be}, БУ {be})")
     lines.append(f"Новых сигналов: {new_cnt} · пропущено по риску: {skipped}")
     if s["paused"]:
         lines.append("⛔ Аварийная пауза включена")

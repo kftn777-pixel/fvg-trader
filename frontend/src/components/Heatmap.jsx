@@ -41,7 +41,7 @@ export const Heatmap = ({ matrix, pairs, onSelect, selected }) => {
                   const c = matrix[p][s];
                   if (!c) return <div key={s} className="bg-[#0d0d0d] border border-[#1a1a1a]" />;
                   return (
-                    <div key={s} data-testid={`heatmap-cell-${p}-${s}`} title={`${p} · ${s}\nсделок ${c.n} · WR ${c.winrate}% · avgR ${c.avg_r} · PF ${c.pf}`}
+                    <div key={s} data-testid={`heatmap-cell-${p}-${s}`} title={`${p} · ${s}\nсделок ${c.n} · WR ${c.winrate}% · БУ ${c.be ?? 0} · avgR ${c.avg_r} · PF ${c.pf}`}
                       className={`relative font-mono text-xs text-center py-2 cursor-default hover:brightness-125 transition-[filter] ${c.low_sample ? "border border-dashed border-amber-400/60 opacity-60" : ""}`}
                       style={{ background: scale(metric, c[metric]) }}>
                       {fmt(metric, c[metric])}

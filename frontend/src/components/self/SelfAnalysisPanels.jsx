@@ -8,7 +8,7 @@ const valueLabel = (dim, v) => dim === "Фаза" ? (PHASE_RU[v] || v) : dim ===
 export const SummaryMetrics = ({ d }) => (
   <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
     <Metric testId="self-n" label="Проанализировано" value={d.total.n} sub={d.total.low_sample ? "мало данных" : "выборка ок"} />
-    <Metric testId="self-winrate" label="Винрейт" value={`${d.total.winrate}%`} />
+    <Metric testId="self-winrate" label="Винрейт (без БУ)" value={`${d.total.winrate}%`} sub={`${d.total.wins ?? "—"} / ${d.total.losses ?? "—"} · БУ ${d.total.be ?? "—"}`} />
     <Metric testId="self-expectancy" label="Матожидание" value={`${d.total.expectancy}R`} tone={d.total.expectancy > 0 ? "text-emerald-400" : "text-red-400"} />
     <Metric testId="self-total" label="Итог" value={`${d.total.total_r}R`} />
     <Metric testId="self-mae" label="Средний MAE" value={`${d.avg_mae}R`} sub="макс. ход против" tone="text-red-300" />
@@ -47,7 +47,7 @@ export const DimTable = ({ title, rows, testId, minSample }) => (
       <table className="w-full text-sm">
         <thead><tr className="text-[11px] uppercase tracking-wider text-neutral-500 text-left">
           <th className="py-1 font-normal">Срез</th><th className="font-normal">Значение</th><th className="font-normal text-right">N</th>
-          <th className="font-normal text-right">Винрейт</th><th className="font-normal text-right">Ожид.</th><th className="font-normal text-right">Итог</th>
+          <th className="font-normal text-right">Винрейт</th><th className="font-normal text-right">БУ</th><th className="font-normal text-right">Ожид.</th><th className="font-normal text-right">Итог</th>
         </tr></thead>
         <tbody>{rows.map((r, i) => (
           <tr key={i} data-testid={`${testId}-row-${i}`} className="border-t border-[#1a1a1a]">
@@ -55,6 +55,7 @@ export const DimTable = ({ title, rows, testId, minSample }) => (
             <td>{valueLabel(r.dim, r.value)}<LowSample n={r.n} min={minSample} /></td>
             <td className="text-right font-mono text-xs">{r.n}</td>
             <td className="text-right font-mono text-xs">{r.winrate}%</td>
+            <td className="text-right font-mono text-xs text-neutral-500">{r.be}</td>
             <td className="text-right font-mono text-xs">{r.expectancy}</td>
             <td className="text-right text-xs"><RValue r={r.total_r} /></td>
           </tr>
@@ -78,13 +79,13 @@ export const TargetCompare = ({ tc, variants }) => (
             {Object.keys(variants).map((k) => (
               <td key={k} className={`text-right ${v.best === k ? "bg-emerald-500/10" : ""}`}>
                 <div className="text-xs"><RValue r={v[k].total_r} /></div>
-                <div className="font-mono text-[10px] text-neutral-500">{v[k].n} · {v[k].winrate}% · {v[k].expectancy}</div>
+                <div className="font-mono text-[10px] text-neutral-500">{v[k].n} · {v[k].winrate}% · БУ {v[k].be ?? 0} · {v[k].expectancy}</div>
               </td>
             ))}
           </tr>
         ))}</tbody>
       </table>
     </div>
-    <p className="text-[11px] text-neutral-600 mt-3">Каждая закрытая сделка перепроиграна по свечам H4 с теми же входом и стопом, но другой целью. Подсвечен лучший вариант. Под итогом: сделок · винрейт · матожидание. W фрактал — ближайший неснятый недельный фрактал на момент сетапа (≥1R).</p>
+    <p className="text-[11px] text-neutral-600 mt-3">Каждая закрытая сделка перепроиграна по свечам H4 с теми же входом и стопом, но другой целью. Подсвечен лучший вариант. Под итогом: сделок · винрейт (без БУ) · сделок в БУ · матожидание. W фрактал — ближайший неснятый недельный фрактал на момент сетапа (≥1R).</p>
   </Panel>
 );

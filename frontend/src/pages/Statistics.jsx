@@ -26,13 +26,14 @@ const Slice = ({ title, data, label = (k) => k, testId }) => (
   <Panel title={title} testId={testId}>
     <table className="w-full text-sm">
       <thead><tr className="text-[10px] uppercase tracking-wider text-neutral-500 text-left">
-        <th className="pb-2 font-medium">Срез</th><th className="pb-2 font-medium">N</th><th className="pb-2 font-medium">WR</th><th className="pb-2 font-medium">avg R</th><th className="pb-2 font-medium">PF</th>
+        <th className="pb-2 font-medium">Срез</th><th className="pb-2 font-medium">N</th><th className="pb-2 font-medium">WR</th><th className="pb-2 font-medium">БУ</th><th className="pb-2 font-medium">avg R</th><th className="pb-2 font-medium">PF</th>
       </tr></thead>
       <tbody>{Object.entries(data || {}).map(([k, m]) => (
         <tr key={k} className="border-t border-[#1a1a1a]">
           <td className="py-1.5 text-xs">{label(k)}{m.low_sample && <span className="text-amber-400 ml-1" title="мало данных">*</span>}</td>
           <td className="py-1.5 font-mono text-xs">{m.n}</td>
           <td className="py-1.5 font-mono text-xs">{m.winrate}%</td>
+          <td className="py-1.5 font-mono text-xs text-neutral-500">{m.be ?? 0}</td>
           <td className={`py-1.5 font-mono text-xs ${m.avg_r > 0 ? "text-emerald-400" : "text-red-400"}`}>{m.avg_r}</td>
           <td className="py-1.5 font-mono text-xs">{m.pf}</td>
         </tr>
@@ -48,7 +49,7 @@ const Compare = ({ title, a, b, la, lb, testId }) => (
         <div key={l}>
           <div className="text-xs text-neutral-500 mb-1">{l}{m && <LowSample n={m.n} />}</div>
           <div className={`font-mono text-2xl font-bold ${m?.total_r > 0 ? "text-emerald-400" : "text-red-400"}`}>{m ? `${m.total_r > 0 ? "+" : ""}${m.total_r}R` : "—"}</div>
-          <div className="font-mono text-xs text-neutral-500">{m ? `N ${m.n} · WR ${m.winrate}% · avg ${m.avg_r} · PF ${m.pf}` : "нет данных"}</div>
+          <div className="font-mono text-xs text-neutral-500">{m ? `N ${m.n} · WR ${m.winrate}% · БУ ${m.be ?? 0} · avg ${m.avg_r} · PF ${m.pf}` : "нет данных"}</div>
         </div>
       ))}
     </div>
@@ -80,7 +81,7 @@ export default function Statistics() {
       {tot && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
           <Metric testId="stat-n" label="Сделок" value={tot.n} sub={tot.low_sample ? "мало данных" : "выборка ок"} />
-          <Metric testId="stat-winrate" label="Винрейт" value={`${tot.winrate}%`} />
+          <Metric testId="stat-winrate" label="Винрейт (без БУ)" value={`${tot.winrate}%`} sub={`${tot.wins} / ${tot.losses} · БУ ${tot.be}`} />
           <Metric testId="stat-avg-r" label="Средний R" value={tot.avg_r} tone={tot.avg_r > 0 ? "text-emerald-400" : "text-red-400"} />
           <Metric testId="stat-expectancy" label="Матожидание" value={`${tot.expectancy}R`} />
           <Metric testId="stat-pf" label="Profit factor" value={tot.pf} />

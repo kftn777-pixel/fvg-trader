@@ -61,3 +61,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Backlog
 - P2: forward-test 2–3 months, monitor packages
 - P2: Telegram inline button «Применить пакет»
+
+## Iteration 15 (2026-06) — Breakeven trades separated
+- stats.metrics: BE = |R| ≤ 0.05 counted separately (`be`, `wins`, `losses`); winrate = wins/(wins+losses); expectancy/total over all trades
+- UI: Statistics/Self-analysis winrate «(без БУ)» with W/L/БУ sub, БУ column in slices/leaks, heatmap tooltip; daily Telegram report shows плюс/минус/БУ

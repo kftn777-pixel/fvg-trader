@@ -231,7 +231,7 @@ def running():
 def report_text(doc, pkg):
     tot = doc["total"]
     lines = ["<b>🧠 Самоанализ · неделя</b>", "",
-             f"Сделок: {tot['n']} · винрейт {tot['winrate']}% · матожидание {tot['expectancy']:+.2f}R · итог {tot['total_r']:+.1f}R",
+             f"Сделок: {tot['n']} (БУ {tot['be']}) · винрейт {tot['winrate']}% без БУ · матожидание {tot['expectancy']:+.2f}R · итог {tot['total_r']:+.1f}R",
              f"Средние MAE {doc['avg_mae']}R / MFE {doc['avg_mfe']}R"]
     tc = doc["target_compare"].get("Все")
     if tc:

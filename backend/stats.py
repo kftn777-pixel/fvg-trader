@@ -8,17 +8,21 @@ from core import MIN_SAMPLE, STRATEGIES, new_id, now_iso
 PHASE_TOKENS = {"trend": "trend", "corr": "correction", "correction": "correction", "range": "range"}
 
 
+BE_EPS = 0.05
+
+
 def metrics(rs):
     n = len(rs)
     if not n:
-        return {"n": 0, "winrate": 0, "avg_r": 0, "expectancy": 0, "pf": 0, "total_r": 0, "low_sample": True}
-    pos = sum(r for r in rs if r > 0)
-    neg = -sum(r for r in rs if r < 0)
-    wins = sum(1 for r in rs if r > 0)
-    avg = sum(rs) / n
+        return {"n": 0, "wins": 0, "losses": 0, "be": 0, "winrate": 0, "avg_r": 0, "expectancy": 0, "pf": 0, "total_r": 0, "low_sample": True}
+    w = [r for r in rs if r > BE_EPS]
+    lo = [r for r in rs if r < -BE_EPS]
+    pos, neg = sum(w), -sum(lo)
+    decided = len(w) + len(lo)
     return {
-        "n": n, "winrate": round(wins / n * 100, 1), "avg_r": round(avg, 3),
-        "expectancy": round((wins / n) * (pos / wins if wins else 0) - ((n - wins) / n) * (neg / (n - wins) if n - wins else 0), 3),
+        "n": n, "wins": len(w), "losses": len(lo), "be": n - decided,
+        "winrate": round(len(w) / decided * 100, 1) if decided else 0, "avg_r": round(sum(rs) / n, 3),
+        "expectancy": round((len(w) / n) * (pos / len(w) if w else 0) - (len(lo) / n) * (neg / len(lo) if lo else 0), 3),
         "pf": round(pos / neg, 2) if neg else (99.0 if pos else 0), "total_r": round(sum(rs), 2),
         "low_sample": n < MIN_SAMPLE,
     }
