@@ -90,3 +90,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Iteration 19 (2026-06) — H4 FVG strictly after break
 - first_fvg: any H4 FVG (no size filter) whose first candle is the break bar or later; breakout screenshots draw only D and W FVG (no H4 box); strategy charts unchanged
 - History rebuilt: 360 trades, +39.1R, PF 1.17 (continuation +15.3R, false break +23.8R)
+
+## Iteration 20 (2026-06) — Mute bad instruments, 3000-bar history, weekly breakout summary
+- config.muted: instruments still tracked in stats but no Telegram; POST /api/breakouts/mute-bad?source=, per-row bell toggle, «Включить все»
+- History rebuilt on 3000 H4 bars (since 12.2023): 1055 breakouts, 754 trades, +10.4R PF 1.02; 23 bad / 22 good / 3 few
+- Weekly summary (GET preview / POST send /api/breakouts/weekly) sent in the Sunday 12:00 MSK cron (self-improve) — no free cron slots; UI button with confirm preview
+- Tested: iteration_17 (19/19 backend, UI 100%)

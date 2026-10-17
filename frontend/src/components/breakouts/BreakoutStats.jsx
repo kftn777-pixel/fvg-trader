@@ -30,10 +30,15 @@ export const BreakoutStats = ({ tick, muted = [], onSave, onReload }) => {
   const badN = d.by_symbol.filter((r) => r.quality === "bad" && !muted.includes(r.symbol)).length;
   const toggle = (sym) => onSave({ muted: muted.includes(sym) ? muted.filter((x) => x !== sym) : [...muted, sym] });
   const muteBad = async () => {
-    try { const r = await api.post("/breakouts/mute-bad"); toast.success(`Без сигналов: ${r.data.muted.length} инструм.`); onReload(); } catch (e) { toast.error(errMsg(e)); }
+    try { const r = await api.post("/breakouts/mute-bad", null, { params: { source: src } }); toast.success(`Без сигналов: ${r.data.muted.length} инструм.`); onReload(); } catch (e) { toast.error(errMsg(e)); }
   };
   const weekly = async () => {
-    try { await api.post("/breakouts/weekly"); toast.success("Итог недели отправлен в Telegram"); } catch (e) { toast.error(errMsg(e)); }
+    try {
+      const p = await api.get("/breakouts/weekly");
+      if (!window.confirm(`Отправить в Telegram?\n\n${p.data.text.replace(/<[^>]+>/g, "")}`)) return;
+      await api.post("/breakouts/weekly");
+      toast.success("Итог недели отправлен в Telegram");
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const btn = "flex items-center gap-1.5 h-8 px-3 text-xs rounded-sm border transition-colors disabled:opacity-40";
   return (

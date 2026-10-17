@@ -1,0 +1,30 @@
+{
+  "summary": "Tested breakout muting, mute-bad, the weekly summary preview and the 3000-bar history, plus a regression check. Backend: 19/19 tests pass, covering the new test_breakout_mute_weekly.py and the iteration_16 suite. PUT config with muted uppercases, trims and removes duplicates, saves the list and leaves symbols unchanged. POST mute-bad merges the existing muted list with every 'bad' instrument (23 at present), with no duplicates, and calling it twice gives the same result. Muted instruments still appear in stats. GET /weekly returns all the expected lines and lists the muted instruments as '🔇 Без сигналов'. History: since=1701856800 (06.12.2023), n=1055, 754 trades. A rebuild with bars=100 returns 422. The rebuild itself was NOT re-run. UI: bs-mute-bad showed (23); clicking it showed the toast 'Без сигналов: 23 инструм.', the count dropped to (0) and the button was disabled. bs-unmute-all shows '(23 откл.)', stays after a page reload and clears the list. The per-row bell for EURAUD switches to a red 'выкл' and back. Muted rows stay in the table. No console errors. POST /weekly and bs-weekly-send were NOT called. muted was restored to [].",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BreakoutStats bs-mute-bad count", "issue": "badN is calculated from the stats of the selected tab (src = all/history/live). The backend mute-bad always uses source=all. On the Live tab the count can be 0, or different from what actually gets muted.", "selector": "[data-testid='bs-mute-bad']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/breakouts stats", "issues": ["bs-weekly-send sends a real Telegram message with one click and no confirmation or preview. Consider showing GET /breakouts/weekly text in a confirm dialog first."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_breakout_mute_weekly.py", "/app/backend/tests/test_breakout_stats.py", "/app/test_reports/pytest/pytest_iter17.xml"],
+  "action_items": [
+    "Optional: compute the mute-bad count from source=all, independent of the tab.",
+    "Optional: add a preview/confirm step before sending the weekly summary to Telegram."
+  ],
+  "critical_code_review_comments": [
+    "_weekly_self sends the weekly breakout summary before si.propose. A failure is caught and logged, so self-improve still runs. OK.",
+    "Muting is enforced in both _notify (FVG/tp/sl follow-ups) and scan_symbol (new breakout). Events are still inserted into the DB, so stats stay complete. OK.",
+    "The weekly 'Закрыто сделок' count includes timeout trades, so tp+sl can be less than trades (shown as 10 = 1 tp + 8 sl + 1 timeout). Consider listing timeouts explicitly."
+  ],
+  "updated_files": ["/app/backend/tests/test_breakout_mute_weekly.py"],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "100%"},
+  "test_credentials": "No app auth",
+  "seed_data_creation": "None. muted was restored to [].",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest backend/tests/test_breakout_mute_weekly.py backend/tests/test_breakout_stats.py -n 0 -k 'not rebuild_409'. Never POST /api/breakouts/weekly or click bs-weekly-send (real Telegram). The mute-bad tests change muted; the module fixture restores the original value. data-testids for OANDA symbols contain a colon, so use the attribute selector [data-testid=\"bs-mute-OANDA:XAGUSD\"]."
+}

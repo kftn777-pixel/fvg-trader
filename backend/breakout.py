@@ -501,8 +501,8 @@ async def scan(run_id=None):
         return doc
 
 
-async def bad_symbols():
-    return [r["symbol"] for r in (await stats())["by_symbol"] if r["quality"] == "bad"]
+async def bad_symbols(source="all"):
+    return [r["symbol"] for r in (await stats(source))["by_symbol"] if r["quality"] == "bad"]
 
 
 async def weekly_text():

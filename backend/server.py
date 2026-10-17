@@ -602,8 +602,8 @@ async def breakout_stats(source: Literal["all", "live", "history"] = "all"):
 
 
 @api.post("/breakouts/mute-bad")
-async def breakout_mute_bad():
-    bad = await bo.bad_symbols()
+async def breakout_mute_bad(source: Literal["all", "live", "history"] = "all"):
+    bad = await bo.bad_symbols(source)
     cfg = await bo.config()
     return await bo.save_config({"muted": sorted(set(cfg["muted"]) | set(bad))})
 
