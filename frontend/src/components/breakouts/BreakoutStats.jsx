@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Panel, Metric, RValue } from "@/components/Primitives";
+import { BreakoutEquity } from "@/components/breakouts/BreakoutEquity";
 
 const SRC = [["all", "Все"], ["history", "История"], ["live", "Живые"]];
 const Pct = ({ v, n }) => <span className={`font-mono text-xs ${!n ? "text-neutral-600" : v >= 50 ? "text-emerald-400" : "text-red-400"}`}>{n ? `${v}%` : "—"}</span>;
 
+const Q = {
+  bad: ["плохая история", "text-red-300 border-red-500/50 bg-red-500/10"],
+  few: ["мало данных", "text-neutral-500 border-neutral-700"],
+  good: ["в плюсе", "text-emerald-300 border-emerald-500/40"],
+};
 const KindRow = ({ label, a, testId }) => (
   <div data-testid={testId} className="border border-[#262626] p-3">
     <div className="text-xs text-neutral-400 mb-1">{label} · {a.n}</div>
@@ -19,6 +25,8 @@ export const BreakoutStats = ({ tick }) => {
   if (!d) return null;
   const t = d.total;
   return (
+    <>
+    <BreakoutEquity all={d.equity} entered={d.equity_entered} />
     <Panel title="Статистика пробоев" testId="breakout-stats"
       right={<div className="flex border border-[#262626]">{SRC.map(([k, l]) => (
         <button key={k} data-testid={`breakout-stats-src-${k}`} onClick={() => setSrc(k)} className={`px-3 h-7 text-xs transition-colors ${src === k ? "bg-[#3b82f6] text-white" : "text-neutral-400 hover:text-white"}`}>{l}</button>
@@ -44,7 +52,7 @@ export const BreakoutStats = ({ tick }) => {
           <tbody>{d.by_symbol.length === 0 && <tr><td colSpan={7} className="py-4 text-sm text-neutral-500" data-testid="bs-empty">Нет пробоев в этом источнике.</td></tr>}
             {d.by_symbol.map((r) => (
             <tr key={r.symbol} data-testid={`bs-row-${r.symbol}`} className="border-t border-[#1a1a1a]">
-              <td className="py-1.5">{r.name}</td>
+              <td className="py-1.5">{r.name} <span data-testid={`bs-quality-${r.symbol}`} className={`ml-1 font-mono text-[9px] uppercase px-1 py-0.5 border ${Q[r.quality][1]}`}>{Q[r.quality][0]}</span></td>
               <td className="text-right font-mono text-xs">{r.n}</td>
               <td className="text-right"><Pct v={r.scen_rate} n={r.scen_hit + r.scen_fail} /> <span className="text-[10px] text-neutral-600">{r.scen_hit}/{r.scen_hit + r.scen_fail}</span></td>
               <td className="text-right font-mono text-xs">{r.trades}</td>
@@ -55,7 +63,8 @@ export const BreakoutStats = ({ tick }) => {
           ))}</tbody>
         </table>
       </div>
-      <p className="text-[11px] text-neutral-600 mt-3">«По сценарию» — от закрытия пробойной свечи цена прошла 1R (ATR H4) в сторону сценария раньше, чем 1R против. Сделка: вход по рынку на закрытии свечи, подтвердившей первый H4 FVG; стоп за ближайшим H4 фракталом; тейк — ближайший D/W имбаланс по направлению FVG. Эти сделки считаются отдельно от основной статистики и не влияют на риск-лимиты.</p>
+      <p className="text-[11px] text-neutral-600 mt-3">«По сценарию» — от закрытия пробойной свечи цена прошла 1R (ATR H4) в сторону сценария раньше, чем 1R против. Сделка: вход по рынку на закрытии свечи, подтвердившей первый H4 FVG; стоп за ближайшим H4 фракталом; тейк — ближайший D/W имбаланс по направлению FVG не ближе 1.5R (ближние пропускаются). Метка «плохая история» — от 10 закрытых сделок с отрицательным матожиданием; она же приходит в Telegram. Эти сделки считаются отдельно от основной статистики и не влияют на риск-лимиты.</p>
     </Panel>
+    </>
   );
 };

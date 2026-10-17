@@ -25,6 +25,8 @@ DEFAULT_WATCH = PAIRS + list(EXTRA)
 FOLLOW_BARS = 30
 TRADE_BARS = 180
 SCEN_BARS = 120
+MIN_RR = 1.5
+HIST_MIN = 10
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
 
@@ -148,15 +150,14 @@ def build_trade(h4, d, w, ev, z):
         sl = min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
     t_end = h4[k]["t"] + H4
     zones = [(tf, zz) for tf, cc in (("W", _closed(w, t_end, W1)), ("D", _closed(d, t_end, 86400))) for zz in fvgs(cc)]
+    risk = abs(entry - sl)
     if long_:
-        tz = [(zz["bottom"], tf) for tf, zz in zones if zz["bottom"] > entry]
-        tp = min(tz) if tz else None
+        tz = sorted((zz["bottom"], tf) for tf, zz in zones if zz["bottom"] - entry >= MIN_RR * risk)
     else:
-        tz = [(zz["top"], tf) for tf, zz in zones if zz["top"] < entry]
-        tp = max(tz) if tz else None
+        tz = sorted(((zz["top"], tf) for tf, zz in zones if entry - zz["top"] >= MIN_RR * risk), reverse=True)
+    tp = tz[0] if tz and risk > 0 else None
     tr = {"direction": "long" if long_ else "short", "entry": entry, "sl": sl, "entry_t": h4[k]["t"],
           "sl_label": "H4 фрактал" if c else "экстремум после пробоя", "status": "open", "result_r": None, "exit_t": None}
-    risk = abs(entry - sl)
     if not tp or risk <= 0 or (entry - sl) * (1 if long_ else -1) <= 0:
         return {**tr, "tp": tp[0] if tp else None, "status": "no_target" if not tp else "no_stop", "rr": None}
     return {**tr, "tp": tp[0], "tp_label": f"{tp[1]} FVG", "rr": round(abs(tp[0] - entry) / risk, 2)}
@@ -250,8 +251,19 @@ def fvg_caption(ev, z):
                   f"Стоп <code>{fp(tr['sl'])}</code> ({tr['sl_label']}) · Тейк <code>{fp(tr['tp'])}</code> ({tr['tp_label']})",
                   f"R:R 1:{tr['rr']}"]
     elif tr:
-        lines.append("Сделка не построена: " + ("нет D/W имбаланса по направлению" if tr["status"] == "no_target" else "нет стопа"))
+        lines.append("Сделка не построена: " + (f"нет D/W имбаланса дальше {MIN_RR}R по направлению" if tr["status"] == "no_target" else "нет стопа"))
     return "\n".join(lines)
+
+
+async def history_note(sym, exclude=None):
+    evs = await db.breakouts.find({"symbol": sym, "_id": {"$ne": exclude}, "trade.status": {"$in": ["tp", "sl", "timeout"]}},
+                                  {"_id": 0, "trade": 1, "scen": 1, "kind": 1}).to_list(5000)
+    a = _agg(evs)
+    if a["trades"] < HIST_MIN:
+        return f"📊 История пробоев: мало данных ({a['trades']} сделок) — входить осторожно"
+    bad = a["r"]["expectancy"] < 0
+    return (f"📊 История пробоев: {a['trades']} сделок · тейк {a['tp_rate']}% · {a['r']['total_r']:+.1f}R · PF {a['r']['pf']}"
+            + ("\n⚠️ <b>ПЛОХАЯ ИСТОРИЯ</b> — по этому инструменту пробои в минусе" if bad else " ✅"))
 
 
 def keyboard(ev, chosen=None):
@@ -362,7 +374,8 @@ async def _notify(ev, notes, h4, d, w):
     for nt in notes:
         if nt == "fvg":
             img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev["fvg"])
-            ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]), keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
+            note = await history_note(ev["symbol"], ev["_id"])
+            ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]) + "\n\n" + note, keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
         else:
             head = {"tp": "🎯 Тейк", "sl": "⛔ Стоп", "timeout": "⌛ Закрыто по времени"}[nt]
             mark = " (вы вошли)" if ev.get("user") == "entered" else ""
@@ -395,7 +408,7 @@ async def scan_symbol(sym, P):
             ev.update(status="watching", created_at=now_iso(), id=ev["_id"], cb=_cb(ev["_id"]))
             await db.breakouts.insert_one(dict(ev))
             img = await asyncio.to_thread(render_breakout, sym, ev["name"], h4, d, w, ev)
-            mid = await _send(img, caption(ev))
+            mid = await _send(img, caption(ev) + "\n\n" + await history_note(sym, ev["_id"]))
             await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"tg_message_id": mid}})
             sent += 1
     q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": "open"}, {"scen.result": None}]}
@@ -434,11 +447,23 @@ async def stats(source="all"):
     for e in evs:
         by.setdefault(e["symbol"], []).append(e)
     rows = sorted(({"symbol": k, "name": v[0]["name"], **_agg(v)} for k, v in by.items()), key=lambda r: -r["n"])
+    for r in rows:
+        r["quality"] = "few" if r["trades"] < HIST_MIN else ("bad" if r["r"]["expectancy"] < 0 else "good")
     return {
         "total": _agg(evs), "by_kind": {k: _agg([e for e in evs if e["kind"] == k]) for k in ("continuation", "false_break")},
         "entered": _agg([e for e in evs if e.get("user") == "entered"]), "by_symbol": rows,
         "since": min((e["bar_t"] for e in evs), default=None),
+        "equity": _equity(evs), "equity_entered": _equity([e for e in evs if e.get("user") == "entered"]),
     }
+
+
+def _equity(evs):
+    trs = sorted((e["trade"] for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")), key=lambda t: t["exit_t"])
+    eq, out = 0.0, []
+    for t in trs:
+        eq += t["result_r"]
+        out.append({"t": t["exit_t"], "equity": round(eq, 2)})
+    return out
 
 
 async def scan(run_id=None):

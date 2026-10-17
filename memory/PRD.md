@@ -80,3 +80,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Charts (breakout + strategy H4): nearest D and W FVG above/below always kept in frame; breakout charts centred on event time with D/W as of then; unified lookback W=400/D=1000
 - Tested: iteration_16 (24/24 backend, UI 100%)
 - Note: nearest-FVG TP often gives tiny R:R (history: TP-before-SL 55.9% but −23R, PF 0.86)
+
+## Iteration 18 (2026-06) — Breakout min R:R, instrument history flag, equity
+- build_trade: TP = nearest D/W FVG at ≥1.5R (MIN_RR); closer zones skipped; history rebuilt (346 trades, −6.9R, PF 0.97; continuation +12R, false break −18.9R)
+- history_note(): break & FVG Telegram captions show instrument breakout history; ⚠ ПЛОХАЯ ИСТОРИЯ when ≥10 closed trades & expectancy < 0, «мало данных» if <10; per-instrument quality badge in stats table
+- Equity curve (all signals vs «Вошёл» trades) on /breakouts (stats.equity, equity_entered)
+- Self-tested (curl + screenshots)
