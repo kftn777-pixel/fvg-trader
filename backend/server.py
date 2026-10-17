@@ -594,6 +594,54 @@ async def breakout_list(limit: int = Query(100, le=500), symbol: Optional[str] =
     return [e for e in await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(limit * 3) if boa.passes(e, f)][:limit]
 
 
+@api.get("/breakouts/list")
+async def breakout_page(symbol: Optional[str] = None, result: Literal["all", "trades", "tp", "sl", "open", "timeout", "no_trade"] = "all",
+                        kind: Literal["all", "continuation", "false_break"] = "all", include_muted: bool = False,
+                        page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200)):
+    cfg = await bo.config()
+    f = boa.filters(cfg)
+    q = {}
+    if symbol:
+        q["symbol"] = symbol
+    elif not include_muted:
+        q["symbol"] = {"$nin": cfg["muted"]}
+    if kind != "all":
+        q["kind"] = kind
+    if result in ("tp", "sl", "open", "timeout"):
+        q["trade.status"] = result
+    elif result == "trades":
+        q["trade.rr"] = {"$ne": None}
+    elif result == "no_trade":
+        q["$or"] = [{"trade": None}, {"trade.rr": None}]
+    evs = await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(5000)
+    if not include_muted:
+        evs = [e for e in evs if boa.passes(e, f)]
+    syms = sorted({(e["symbol"], e["name"]) for e in await db.breakouts.find({}, {"_id": 0, "symbol": 1, "name": 1}).to_list(10000)}, key=lambda x: x[1])
+    return {"items": evs[(page - 1) * size: page * size], "total": len(evs), "page": page, "size": size,
+            "symbols": [{"symbol": s, "name": n} for s, n in syms]}
+
+
+@api.get("/breakouts/item/{bid}")
+async def breakout_item(bid: str):
+    ev = await db.breakouts.find_one({"id": bid}, {"_id": 0})
+    if not ev:
+        raise HTTPException(404, "нет такого пробоя")
+    cfg = await bo.config()
+    f = boa.filters(cfg)
+    why = []
+    if ev["symbol"] in cfg["muted"]:
+        why.append("инструмент отключён")
+    if ev["kind"] not in f["kinds"]:
+        why.append("тип пробоя исключён фильтром")
+    if (ev.get("phase") or {}).get("phase") in f["phases_off"]:
+        why.append("фаза исключена фильтром")
+    if f["agree_only"] and not boa.agree(ev):
+        why.append("H4 FVG против сценария")
+    if (ev.get("trade") or {}).get("rr") and ev["trade"]["rr"] < f["min_rr"]:
+        why.append(f"R:R ниже {f['min_rr']}")
+    return {**ev, "agree": boa.agree(ev), "excluded": why, "tag_label": boa.TAGS.get((ev.get("analysis") or {}).get("tag")), "cf_labels": boa.CF}
+
+
 @api.get("/breakouts/status")
 async def breakout_status():
     last = await db.breakout_runs.find_one({}, {"_id": 0}, sort=[("at", -1)])

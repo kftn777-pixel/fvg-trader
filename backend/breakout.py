@@ -181,6 +181,45 @@ def walk_trade(h4, tr):
     return tr
 
 
+def _alt(h4, tr, sl=None, tp=None):
+    sl, tp = sl if sl is not None else tr["sl"], tp if tp is not None else tr["tp"]
+    rr = abs(tp - tr["entry"]) / abs(tr["entry"] - sl)
+    return walk_trade(h4, {**tr, "sl": sl, "tp": tp, "rr": round(rr, 2), "status": "open"})["result_r"]
+
+
+def trade_analysis(h4, d, w, ev):
+    """MAE/MFE, post-exit move, diagnostic tag and what-if results (in R of each variant's own risk)."""
+    tr = ev["trade"]
+    long_, sg = tr["direction"] == "long", 1 if tr["direction"] == "long" else -1
+    e, risk = tr["entry"], abs(tr["entry"] - tr["sl"])
+    k, j = _i(h4, tr["entry_t"]), _i(h4, tr["exit_t"])
+    win = h4[k + 1: j + 1] or h4[k: k + 1]
+    mfe = max(((c["h"] - e) if long_ else (e - c["l"])) for c in win) / risk
+    mae = max(((e - c["l"]) if long_ else (c["h"] - e)) for c in win) / risk
+    post = h4[j + 1: j + 31]
+    beyond = max((((c["h"] - tr["tp"]) if long_ else (tr["tp"] - c["l"])) for c in post), default=-1e9) / risk
+    t_end = h4[k]["t"] + H4
+    zones = sorted((z["bottom"] if long_ else -z["top"]) for cc, sec in ((w, W1), (d, 86400)) for z in fvgs(_closed(cc, t_end, sec)))
+    nxt = next((abs(x) for x in zones if (abs(x) - tr["tp"]) * sg > 0), None)
+    cf = {"actual": tr["result_r"], "wide_sl": _alt(h4, tr, sl=e - sg * risk * 1.5), "fixed2": _alt(h4, tr, tp=e + sg * 2 * risk),
+          "fixed3": _alt(h4, tr, tp=e + sg * 3 * risk), "next_zone": _alt(h4, tr, tp=nxt) if nxt else None}
+    r = tr["result_r"]
+    if tr["status"] == "timeout":
+        tag = "timeout"
+    elif r > 0:
+        tag = "early_tp" if beyond >= 1 else "clean_win"
+    elif post and beyond >= 0:
+        tag = "stop_hunt"
+    elif mfe >= 0.8 * tr["rr"]:
+        tag = "near_miss"
+    elif mfe < 0.3:
+        tag = "instant_loss"
+    else:
+        tag = "plain_loss"
+    return {"mae": round(mae, 2), "mfe": round(mfe, 2), "post": round(max(beyond, 0), 2) if post else None, "tag": tag, "cf": cf,
+            "bars": j - k, "next_zone": nxt}
+
+
 def walk_scenario(h4, ev):
     sc = ev.get("scen") or {}
     if sc.get("result"):
@@ -215,6 +254,7 @@ def evolve(ev, h4, d, w, min_size):
         ev["trade"] = walk_trade(h4, ev["trade"])
         if ev["trade"]["status"] != "open":
             notes.append(ev["trade"]["status"])
+            ev["analysis"] = trade_analysis(h4, d, w, ev)
     ev["scen"] = walk_scenario(h4, ev)
     return notes
 

@@ -325,6 +325,15 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
         y = ev["bar"]["h"] if up else ev["bar"]["l"]
         ax.annotate("пробой", (bi, y), xytext=(bi, y + (rng * 0.08 if up else -rng * 0.08)), ha="center", fontsize=8, color=COL["frac"],
                     arrowprops={"arrowstyle": "->", "color": COL["frac"]})
+    if tr and tr.get("entry_t") and tr["entry_t"] >= times[0]:
+        ax.plot([_xi(times, tr["entry_t"])], [tr["entry"]], marker=">", color=FG, markersize=8, zorder=6)
+    if tr and tr.get("exit_t") and tr["exit_t"] >= times[0]:
+        xe = _xi(times, tr["exit_t"])
+        ye = tr["tp"] if tr["status"] == "tp" else tr["sl"] if tr["status"] == "sl" else view[min(xe, len(view) - 1)]["c"]
+        col = UP if (tr.get("result_r") or 0) > 0 else DOWN
+        ax.plot([xe], [ye], marker="X", color=col, markersize=10, zorder=6)
+        ax.annotate(f"выход {tr['result_r']:+.2f}R", (xe, ye), xytext=(xe - 2, ye), ha="right", va="center", fontsize=8, color=col,
+                    bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
     ph = ev["phase"]
     bias = " ↑" if ph.get("bias") == "up" else " ↓" if ph.get("bias") == "down" else ""
     ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",

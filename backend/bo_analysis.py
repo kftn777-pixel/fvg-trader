@@ -129,6 +129,45 @@ def _recs(trades, f, muted):
     return sorted(out, key=lambda r: -r["delta"])[:8]
 
 
+TAGS = {"clean_win": "Чистая прибыль", "early_tp": "После тейка цена прошла ещё ≥1R", "stop_hunt": "Стоп сняли — затем цена дошла до тейка",
+        "near_miss": "Почти дошла до тейка (≥80%), потом стоп", "instant_loss": "Сразу против (MFE < 0.3R)",
+        "plain_loss": "Обычный стоп", "timeout": "Закрыта по времени"}
+CF = {"actual": "Факт", "wide_sl": "Стоп шире ×1.5", "fixed2": "Тейк 2R", "fixed3": "Тейк 3R", "next_zone": "Следующий D/W FVG"}
+
+
+def _tags(trades):
+    g = defaultdict(list)
+    for e in trades:
+        if e.get("analysis"):
+            g[e["analysis"]["tag"]].append(e["trade"]["result_r"])
+    return {k: {"label": v, **metrics(g.get(k, []))} for k, v in TAGS.items()}
+
+
+def _cf(trades):
+    rows = [e for e in trades if e.get("analysis")]
+    _, test = _split(rows)
+    out = {}
+    for k in CF:
+        a = [e["analysis"]["cf"][k] for e in rows if e["analysis"]["cf"].get(k) is not None]
+        b = [e["analysis"]["cf"][k] for e in test if e["analysis"]["cf"].get(k) is not None]
+        out[k] = {"label": CF[k], "all": metrics(a), "test": metrics(b)}
+    return out
+
+
+def _cf_recs(cf):
+    act, recs = cf["actual"], []
+    for k, v in cf.items():
+        if k == "actual" or v["all"]["n"] < MIN_SAMPLE:
+            continue
+        d, dt = v["all"]["total_r"] - act["all"]["total_r"], v["test"]["total_r"] - act["test"]["total_r"]
+        if d > 3:
+            ok = dt > 0
+            recs.append({"text": f"{v['label']}: вся история {act['all']['total_r']:+.1f}R → {v['all']['total_r']:+.1f}R, последние 30%: "
+                                 f"{act['test']['total_r']:+.1f}R → {v['test']['total_r']:+.1f}R {'✓ подтверждается' if ok else '✗ не подтверждается'}"
+                                 " (меняет построение сделки)", "delta": round(d, 2), "oos_ok": ok, "severity": "high" if ok else "mid"})
+    return recs
+
+
 async def _load():
     cfg = await bo.config()
     evs = await db.breakouts.find({}, {"_id": 0}).to_list(100000)
@@ -140,7 +179,8 @@ async def analysis():
     f, muted = filters(cfg), cfg["muted"]
     active = [e for e in trades if passes(e, f, muted)]
     leaks, edges = _leaks(active)
-    return {"at": now_iso(), "filters": f, "muted": muted, "total": _score(trades, f, muted), "all": _score(trades, DEFAULT_FILTERS, []),
+    cf = _cf(active)
+    return {"tags": _tags(active), "cf": cf, "recommendations_cf": _cf_recs(cf),"at": now_iso(), "filters": f, "muted": muted, "total": _score(trades, f, muted), "all": _score(trades, DEFAULT_FILTERS, []),
             "leaks": leaks, "edges": edges, "recommendations": _recs(trades, f, muted), "leak_min": LEAK_MIN, "min_sample": MIN_SAMPLE}
 
 
