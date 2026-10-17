@@ -134,3 +134,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Chart ?mt5=<report_id> overlays matched MT5 trade (orange entry/exit markers, SL/TP dashed; times shifted by median broker offset); GET /api/breakouts/item/{id}/mt5?rid=
 - Fullscreen viewer: ← → buttons + arrow keys across trades, MT5 report select (reports mapped to the same instrument), PNG download (?download=true → attachment)
 - Self-tested (screenshot + curl)
+
+## 2026-06 — Readable breakout trade charts
+- render_breakout rewritten: window = break−15 … exit+10 H4 bars (auto-merge to H8/H12/D if >200 bars), y-scale only candles + trade levels.
+- Marks: ПРОБОЙ (diamond+vline+date/price), ВХОД (arrow+vline), ВЫХОД (X, TP/SL/ТАЙМАУТ/ОТКРЫТА, date, R; floating R for open), dotted entry→exit, TP/SL position zones, info box, MT5 overlay kept.
+- Chart route loads enough H4 history for old trades (was 300 bars → wrong period shown). First load of an old trade per symbol may take ~30-60s (TradingView fetch), then cached.

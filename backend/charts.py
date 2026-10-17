@@ -28,7 +28,7 @@ def _df(c):
     )
 
 
-def _zones(ax, zones, times, color, label, alpha=0.2):
+def _zones(ax, zones, times, color, label, alpha=0.2, left=False):
     n = len(times)
     y0, y1 = ax.get_ylim()
     for z in zones:
@@ -37,7 +37,8 @@ def _zones(ax, zones, times, color, label, alpha=0.2):
         x0 = max(bisect_left(times, z["t"]), 0) - 0.5
         ax.add_patch(Rectangle((x0, z["bottom"]), n - x0, z["top"] - z["bottom"], facecolor=color, alpha=alpha,
                                edgecolor=color, linewidth=0.6))
-        ax.text(n - 0.5, (z["top"] + z["bottom"]) / 2, f" {label}", color=color, fontsize=7, va="center", clip_on=True)
+        ax.text(max(x0, ax.get_xlim()[0]) + 0.5 if left else n - 0.5, (z["top"] + z["bottom"]) / 2, f" {label}", color=color, fontsize=7,
+                va="center", clip_on=True, fontweight="bold" if left else "normal")
 
 
 CB_COLOR = "#2563eb"
@@ -277,92 +278,157 @@ def render_w1(ctx, trades=None):
     return _png(fig)
 
 
+BO_EXIT = {"tp": "TP", "sl": "SL", "timeout": "ТАЙМАУТ", "open": "ОТКРЫТА"}
+
+
+def _merge(bars, k):
+    out = []
+    for i in range(0, len(bars), k):
+        g = bars[i:i + k]
+        out.append({"t": g[0]["t"], "o": g[0]["o"], "h": max(x["h"] for x in g), "l": min(x["l"] for x in g), "c": g[-1]["c"]})
+    return out
+
+
+def _dt(t):
+    return pd.Timestamp(t, unit="s").strftime("%d.%m.%y %H:%M")
+
+
+def _vmark(ax, x, y, col, text, up_side, span, avoid=None):
+    ax.axvline(x, color=col, linestyle=(0, (2, 3)), linewidth=1, alpha=0.8, zorder=2)
+    y0, y1 = ax.get_ylim()
+    x0, x1 = ax.get_xlim()
+    if not (y0 + span * 0.15 < y + span * 0.09 * (1 if up_side else -1) < y1 - span * 0.22):
+        up_side = not up_side
+    mult = 2.4 if avoid is not None and avoid == up_side else 1
+    off = span * 0.09 * mult * (1 if up_side else -1)
+    ha = "right" if x > x0 + (x1 - x0) * 0.88 else "left" if x < x0 + (x1 - x0) * 0.08 else "center"
+    ax.annotate(text, (x, y), xytext=(x, y + off), ha=ha, va="bottom" if up_side else "top", fontsize=8.5, fontweight="bold",
+                color="#ffffff", bbox={"facecolor": col, "edgecolor": "none", "pad": 2.5, "alpha": 0.95},
+                arrowprops={"arrowstyle": "-|>", "color": col, "lw": 1.2}, zorder=9)
+    return up_side
+
+
+def _rlabel(ax, n, price, col, text):
+    ax.axhline(price, color=col, linestyle="-", linewidth=0.9, alpha=0.7, zorder=2)
+    ax.text(n - 1, price, f"{text} {price:.5g}", color="#ffffff", fontsize=8, va="center", ha="right",
+            bbox={"facecolor": col, "edgecolor": "none", "pad": 1.5}, zorder=9)
+
+
+def _bo_exit_price(tr, view, xe):
+    risk = abs(tr["entry"] - tr["sl"])
+    if tr["status"] == "tp":
+        return tr["tp"]
+    if tr["status"] == "sl":
+        return tr["sl"]
+    if tr["status"] == "timeout" and tr.get("result_r") is not None:
+        return tr["entry"] + tr["result_r"] * risk * (1 if tr["direction"] == "long" else -1)
+    return view[min(xe, len(view) - 1)]["c"]
+
+
 def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
-    from analysis import fvgs, fractals
-    tr0 = ev.get("trade") if fvg else None
-    focus = (tr0 or {}).get("exit_t") or (fvg or {}).get("confirmed_t") or ev["bar_t"]
-    end = min(len(h4), bisect_left([x["t"] for x in h4], focus) + 25)
-    start = max(0, min(end - 120, bisect_left([x["t"] for x in h4], ev["bar_t"]) - 20))
-    h4 = h4[:end]
-    t_end = h4[-1]["t"] + 14400
+    from analysis import fvgs
+    tr = ev.get("trade") if fvg else None
+    tr = tr if tr and tr.get("tp") else None
+    ts = [x["t"] for x in h4]
+    ib = bisect_left(ts, ev["bar_t"])
+    last = (tr or {}).get("exit_t") or (tr and ts[-1]) or (fvg or {}).get("confirmed_t") or ev["bar_t"]
+    if mt5 and mt5.get("found"):
+        last = max(last, mt5.get("exit_t") or mt5["entry_t"])
+    start, end = max(0, ib - 15), min(len(h4), bisect_left(ts, last) + 11)
+    view = h4[start:end]
+    k = 1 if len(view) <= 200 else 2 if len(view) <= 400 else 3 if len(view) <= 600 else 6
+    tf = {1: "H4", 2: "H8", 3: "H12", 6: "D"}[k]
+    view = _merge(view, k) if k > 1 else view
+    t_end = h4[end - 1]["t"] + 14400
     w = [x for x in w if x["t"] + 604800 <= t_end]
     d = [x for x in d if x["t"] + 86400 <= t_end]
-    view = h4[max(start, end - 200):]
     times = [x["t"] for x in view]
-    lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
-    rng = hi - lo
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(16, 8.4) if hd else (12, 6.4),
-                         datetime_format="%d.%m", xrotation=0, ylabel="")
-    ax = axes[0]
-    up = ev["side"] == "up"
-    levels = [lo, hi, ev["level"]]
-    highs, lows = fractals(w, 2)
-    cur = [b for b in h4 if b["t"] >= w[-1]["t"] + 604800]
-    live_h = [f for f in highs if not f["swept"] and not any(b["h"] > f["price"] for b in cur)]
-    live_l = [f for f in lows if not f["swept"] and not any(b["l"] < f["price"] for b in cur)]
-    for f, nm in [(f, "W фрактал ↑") for f in live_h] + [(f, "W фрактал ↓") for f in live_l]:
-        if f["t"] != ev["frac_t"] and lo - rng * 0.6 < f["price"] < hi + rng * 0.6:
-            _hline(ax, len(view), f["price"], COL["frac"], nm, ":")
-            levels.append(f["price"])
-    _hline(ax, len(view), ev["level"], COL["frac"], f"W фрактал p2 {'↑' if up else '↓'} пробит", "-")
-    t = ev.get("target")
-    if t and not fvg and lo - rng * 1.5 < t["price"] < hi + rng * 1.5:
-        _hline(ax, len(view), t["price"], UP, f"Цель · {t['label']}", "--")
-        levels.append(t["price"])
-    tr = ev.get("trade") if fvg else None
-    if tr and tr.get("tp"):
-        _hline(ax, len(view), tr["entry"], FG, f"Вход {tr['direction'].upper()}", "-", right=True)
-        _hline(ax, len(view), tr["sl"], DOWN, f"Стоп · {tr['sl_label']}", "-", right=True)
-        _hline(ax, len(view), tr["tp"], UP, f"Тейк · {tr.get('tp_label', '')}", "-", right=True)
+    n = len(view)
+    levels = [min(x["l"] for x in view), max(x["h"] for x in view), ev["level"]]
+    if tr:
         levels += [tr["entry"], tr["sl"], tr["tp"]]
-    fw, fd = fvgs(w), fvgs(d)
-    levels += _near_levels([fw, fd], view[-1]["c"])
-    pad = (max(levels) - min(levels)) * 0.05
-    ax.set_ylim(min(levels) - pad, max(levels) + pad)
-    _zones(ax, fw, times, COL["w"], "W FVG", 0.16)
-    _zones(ax, fd, times, COL["d"], "D FVG", 0.2)
+    elif ev.get("target"):
+        levels.append(ev["target"]["price"])
+    if mt5 and mt5.get("found"):
+        levels += [v for v in (mt5.get("sl"), mt5.get("tp"), mt5["entry"]) if v]
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m",
+                         figsize=(min(max(n * 0.1, 13), 22), 8.6) if hd else (min(max(n * 0.075, 12), 16), 6.6),
+                         update_width_config={"candle_linewidth": 0.8, "candle_width": 0.7})
+    ax = axes[0]
+    lo, hi = min(levels), max(levels)
+    pad = (hi - lo) * 0.12
+    ax.set_ylim(lo - pad, hi + pad)
+    span = hi - lo + 2 * pad
+    ax.set_xlim(-1, n + 0.5)
+    ax.grid(True, axis="y", color="#c7c7c7", linewidth=0.5, zorder=0)
+    _zones(ax, fvgs(w), times, COL["w"], "W FVG", 0.1, True)
+    _zones(ax, fvgs(d), times, COL["d"], "D FVG", 0.12, True)
+    up = ev["side"] == "up"
+    ax.axhline(ev["level"], color=COL["frac"], linestyle="-", linewidth=1.3, zorder=3)
+    ax.text(0, ev["level"], f" W фрактал {'↑' if up else '↓'} {ev['level']:.5g}", color=COL["frac"], fontsize=8, va="bottom",
+            bbox={"facecolor": BG, "edgecolor": "none", "pad": 1}, zorder=4)
     bi = _xi(times, ev["bar_t"])
-    if ev["bar_t"] >= times[0]:
-        y = ev["bar"]["h"] if up else ev["bar"]["l"]
-        span = ax.get_ylim()[1] - ax.get_ylim()[0]
-        ax.plot([bi], [y], marker="D", color=COL["frac"], markersize=9, markeredgecolor="#ffffff", zorder=7)
-        ax.annotate("ПРОБОЙ", (bi, y), xytext=(bi, y + (span * 0.07 if up else -span * 0.07)), ha="center", fontsize=9, fontweight="bold",
-                    color="#ffffff", bbox={"facecolor": COL["frac"], "edgecolor": "none", "pad": 2}, arrowprops={"arrowstyle": "-", "color": COL["frac"]}, zorder=7)
-    if tr and tr.get("entry_t") and tr["entry_t"] >= times[0]:
-        xi, lg = _xi(times, tr["entry_t"]), tr["direction"] == "long"
-        span = ax.get_ylim()[1] - ax.get_ylim()[0]
-        col = UP if lg else DOWN
-        ax.plot([xi], [tr["entry"]], marker="^" if lg else "v", color=col, markersize=12, markeredgecolor="#000000", zorder=7)
-        ax.annotate(f"ВХОД {'LONG' if lg else 'SHORT'}", (xi, tr["entry"]), xytext=(xi, tr["entry"] + (-span * 0.08 if lg else span * 0.08)), ha="center",
-                    fontsize=9, fontweight="bold", color="#ffffff", bbox={"facecolor": col, "edgecolor": "none", "pad": 2},
-                    arrowprops={"arrowstyle": "-", "color": col}, zorder=7)
-    if tr and tr.get("exit_t") and tr["exit_t"] >= times[0]:
-        xe = _xi(times, tr["exit_t"])
-        ye = tr["tp"] if tr["status"] == "tp" else tr["sl"] if tr["status"] == "sl" else view[min(xe, len(view) - 1)]["c"]
-        col = UP if (tr.get("result_r") or 0) > 0 else DOWN
-        ax.plot([xe], [ye], marker="X", color=col, markersize=10, zorder=6)
-        ax.annotate(f"выход {tr['result_r']:+.2f}R", (xe, ye), xytext=(xe - 2, ye), ha="right", va="center", fontsize=8, color=col,
-                    bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+    by = ev["level"]
+    ax.plot([bi], [by], marker="D", color=COL["frac"], markersize=9, markeredgecolor="#ffffff", zorder=8)
+    b_side = _vmark(ax, bi, by, COL["frac"], f"ПРОБОЙ\n{_dt(ev['bar_t'])}\n{ev['level']:.5g}", up, span)
+    info = [f"Пробой: {_dt(ev['bar_t'])} @ {ev['level']:.5g}"]
+    if not tr and ev.get("target"):
+        t = ev["target"]
+        ax.axhline(t["price"], color=UP, linestyle="--", linewidth=1, zorder=2)
+        ax.text(0, t["price"], f" Цель · {t['label']} {t['price']:.5g}", color=UP, fontsize=8, va="bottom", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+    if tr:
+        lg = tr["direction"] == "long"
+        xi = _xi(times, tr["entry_t"])
+        xe = _xi(times, tr["exit_t"]) if tr.get("exit_t") else n - 1
+        ye = _bo_exit_price(tr, view, xe)
+        wd = max(xe - xi, 1)
+        ax.add_patch(Rectangle((xi, min(tr["entry"], tr["tp"])), wd, abs(tr["tp"] - tr["entry"]), facecolor=UP, alpha=0.16, linewidth=0, zorder=1))
+        ax.add_patch(Rectangle((xi, min(tr["entry"], tr["sl"])), wd, abs(tr["sl"] - tr["entry"]), facecolor=DOWN, alpha=0.16, linewidth=0, zorder=1))
+        _rlabel(ax, n, tr["tp"], UP, f"TP · {tr.get('tp_label', '')}")
+        _rlabel(ax, n, tr["entry"], "#2962FF", "Вход")
+        _rlabel(ax, n, tr["sl"], DOWN, f"SL · {tr['sl_label']}")
+        ec = "#2962FF"
+        ax.plot([xi], [tr["entry"]], marker="^" if lg else "v", color=ec, markersize=13, markeredgecolor="#ffffff", zorder=8)
+        _vmark(ax, xi, tr["entry"], ec, f"ВХОД {'LONG' if lg else 'SHORT'}\n{_dt(tr['entry_t'])}\n{tr['entry']:.5g}",
+               not b_side if abs(xi - bi) < 12 else not lg, span, b_side if abs(xi - bi) < 12 else None)
+        r = tr.get("result_r")
+        rc = UP if (r or 0) > 0 else DOWN if (r or 0) < 0 else "#787B86"
+        ax.plot([xi, xe], [tr["entry"], ye], color=rc, linestyle=":", linewidth=1.6, zorder=6)
+        st = BO_EXIT.get(tr["status"], tr["status"])
+        ax.plot([xe], [ye], marker="X", color=rc, markersize=12, markeredgecolor="#ffffff", zorder=8)
+        et = _dt(tr["exit_t"]) if tr.get("exit_t") else "сейчас"
+        if r is None:
+            r_open = (ye - tr["entry"]) / abs(tr["entry"] - tr["sl"]) * (1 if lg else -1)
+            rt = f"{r_open:+.2f}R (плав.)"
+        else:
+            rt = f"{r:+.2f}R"
+        _vmark(ax, xe, ye, rc, f"ВЫХОД {st} {rt}\n{et}\n{ye:.5g}", ye >= tr["entry"], span)
+        info += [f"Вход {'LONG' if lg else 'SHORT'}: {_dt(tr['entry_t'])} @ {tr['entry']:.5g}",
+                 f"SL {tr['sl']:.5g} · TP {tr['tp']:.5g} · R:R {tr['rr']:.2f}",
+                 f"Выход {st}: {et} @ {ye:.5g} · {rt}"]
     if mt5 and mt5.get("found"):
         mc = "#f97316"
-        if mt5.get("sl"):
-            ax.axhline(mt5["sl"], color=mc, linestyle=(0, (4, 3)), linewidth=1)
-            ax.text(len(view) * 0.5, mt5["sl"], f"MT5 стоп {mt5['sl']:.5g}", color=mc, fontsize=8, va="bottom", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
-        if mt5.get("tp"):
-            ax.axhline(mt5["tp"], color=mc, linestyle=(0, (4, 3)), linewidth=1)
-            ax.text(len(view) * 0.5, mt5["tp"], f"MT5 тейк {mt5['tp']:.5g}", color=mc, fontsize=8, va="bottom", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+        for key, lbl in (("sl", "MT5 SL"), ("tp", "MT5 TP")):
+            if mt5.get(key):
+                ax.axhline(mt5[key], color=mc, linestyle=(0, (4, 3)), linewidth=1, zorder=3)
+                ax.text(n * 0.5, mt5[key], f"{lbl} {mt5[key]:.5g}", color=mc, fontsize=8, va="bottom", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
         if mt5["entry_t"] >= times[0]:
             xm = _xi(times, mt5["entry_t"])
-            ax.plot([xm], [mt5["entry"]], marker="o", color=mc, markersize=9, markeredgecolor="#000000", zorder=8)
-            ax.annotate("ВХОД MT5", (xm, mt5["entry"]), xytext=(xm + 3, mt5["entry"]), fontsize=8, fontweight="bold", color="#ffffff", va="center",
-                        bbox={"facecolor": mc, "edgecolor": "none", "pad": 2}, zorder=8)
+            ax.plot([xm], [mt5["entry"]], marker="o", color=mc, markersize=9, markeredgecolor="#000000", zorder=9)
+            ax.annotate("ВХОД MT5", (xm, mt5["entry"]), xytext=(xm + 2, mt5["entry"]), fontsize=8, fontweight="bold", color="#ffffff", va="center",
+                        bbox={"facecolor": mc, "edgecolor": "none", "pad": 2}, zorder=9)
+            info.append(f"MT5 вход: {_dt(mt5['entry_t'])} @ {mt5['entry']:.5g}")
         if mt5.get("exit_t") and mt5["exit_t"] >= times[0]:
             xx = _xi(times, mt5["exit_t"])
-            ax.plot([xx], [mt5["exit"]], marker="X", color=mc, markersize=10, markeredgecolor="#000000", zorder=8)
-            ax.annotate(f"выход MT5 {mt5['r']:+.2f}R" if mt5.get("r") is not None else "выход MT5", (xx, mt5["exit"]), xytext=(xx + 3, mt5["exit"]),
-                        fontsize=8, color=mc, va="center", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1}, zorder=8)
+            ax.plot([xx], [mt5["exit"]], marker="X", color=mc, markersize=11, markeredgecolor="#000000", zorder=9)
+            mr = f" {mt5['r']:+.2f}R" if mt5.get("r") is not None else ""
+            ax.annotate(f"выход MT5{mr}", (xx, mt5["exit"]), xytext=(xx + 2, mt5["exit"]), fontsize=8, color=mc, va="center",
+                        bbox={"facecolor": BG, "edgecolor": mc, "pad": 1}, zorder=9)
+            info.append(f"MT5 выход: {_dt(mt5['exit_t'])} @ {mt5['exit']:.5g}{mr}")
+    ax.text(0.005, 0.99, "\n".join(info), transform=ax.transAxes, va="top", ha="left", fontsize=8.5, color=FG, family="monospace",
+            bbox={"facecolor": "#ffffff", "edgecolor": "#9ca3af", "pad": 4, "alpha": 0.92}, zorder=10)
     ph = ev["phase"]
     bias = " ↑" if ph.get("bias") == "up" else " ↓" if ph.get("bias") == "down" else ""
-    ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",
+    ax.set_title(f"{name} ({sym.split(':')[-1]}) · {tf} · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",
                  color=FG, loc="left", fontsize=11)
-    return _png(fig, 220 if hd else 110)
+    return _png(fig, 200 if hd else 110)

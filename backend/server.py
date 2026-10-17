@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import random
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from typing import Dict, List, Literal, Optional
@@ -790,7 +791,7 @@ async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break", hd:
     if not ev:
         raise HTTPException(404, "нет такого пробоя")
     try:
-        h4, d, w = await bo._candles(ev["symbol"])
+        h4, d, w = await bo._candles(ev["symbol"], int((time.time() - ev["bar_t"]) / 86400 * 30 / 7) + 150)
     except CandlesUnavailable as e:
         raise HTTPException(503, str(e))
     img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev.get("fvg") if stage == "fvg" else None, hd,
