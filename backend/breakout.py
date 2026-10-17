@@ -418,8 +418,12 @@ async def _notify(ev, notes, h4, d, w):
     for nt in notes:
         if nt == "fvg":
             img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev["fvg"])
+            from bo_analysis import entry_note_for, note_text
             note = await history_note(ev["symbol"], ev["_id"])
+            en = note_text(await entry_note_for(ev)) if tr.get("rr") else ""
             ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]) + "\n\n" + note, keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
+            if en:
+                await _send_text(en, ev["fvg_message_id"])
         else:
             head = {"tp": "🎯 Тейк", "sl": "⛔ Стоп", "timeout": "⌛ Закрыто по времени"}[nt]
             mark = " (вы вошли)" if ev.get("user") == "entered" else ""

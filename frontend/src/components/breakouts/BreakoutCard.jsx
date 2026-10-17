@@ -36,6 +36,18 @@ const Analysis = ({ ev }) => {
   );
 };
 
+const VERD = { сильный: "text-emerald-300 border-emerald-500/50", средний: "text-amber-200 border-amber-500/50", слабый: "text-red-300 border-red-500/50" };
+const EntryNote = ({ n }) => (
+  <Block title={`Анализ входа ${n.direction}`} testId="bo-card-entry-note">
+    <div className="mb-2"><span data-testid="bo-card-verdict" className={`font-mono text-[11px] uppercase px-2 py-0.5 border ${VERD[n.verdict]}`}>вход {n.verdict}</span></div>
+    <ul className="space-y-1 text-sm text-neutral-300">{n.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
+    <ul className="mt-2 space-y-0.5 text-sm">
+      {n.pros.map((p, i) => <li key={`p${i}`} className="text-emerald-400">+ {p}</li>)}
+      {n.cons.map((c, i) => <li key={`c${i}`} className="text-red-400">− {c}</li>)}
+    </ul>
+  </Block>
+);
+
 export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
   const [ev, setEv] = useState(null);
   useEffect(() => { setEv(null); if (id) api.get(`/breakouts/item/${encodeURIComponent(id)}`).then((r) => setEv(r.data)); }, [id]);
@@ -55,6 +67,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
           <div className="space-y-4 mt-4">
             <img alt="chart" data-testid="bo-card-chart" className="w-full border border-[#262626]"
               src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?stage=${ev.fvg ? "fvg" : "break"}`} />
+            {ev.entry_note && <EntryNote n={ev.entry_note} />}
             {ev.excluded.length > 0 && <div data-testid="bo-card-excluded" className="text-xs border-l-2 border-amber-500/60 pl-3 text-amber-200">Не входит в текущую статистику: {ev.excluded.join(", ")}</div>}
             <div className="grid md:grid-cols-2 gap-4">
               <Block title="Пробой" testId="bo-card-break">

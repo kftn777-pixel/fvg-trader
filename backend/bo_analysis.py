@@ -251,3 +251,61 @@ async def rollback(pid):
 async def reject(pid):
     r = await db.bo_packages.update_one({"id": pid, "status": "proposed"}, {"$set": {"status": "rejected"}})
     return r.modified_count == 1
+
+
+def _similar(ev, trades):
+    tr = ev["trade"]
+    with_bias = (ev["phase"].get("bias") == "up") == (tr["direction"] == "long") if ev["phase"].get("bias") else None
+    def same(e):
+        b = e["phase"].get("bias")
+        wb = (b == "up") == (e["trade"]["direction"] == "long") if b else None
+        return e["id"] != ev["id"] and e["kind"] == ev["kind"] and agree(e) == agree(ev) and wb == with_bias
+    return metrics([e["trade"]["result_r"] for e in trades if same(e)]), with_bias
+
+
+def entry_note(ev, trades, f=None):
+    """Short rationale for the trade direction with pros/cons, similar-setup history and verdict."""
+    tr = ev.get("trade") or {}
+    if not tr.get("rr"):
+        return None
+    f = f or DEFAULT_FILTERS
+    lg = tr["direction"] == "long"
+    d = "LONG" if lg else "SHORT"
+    z = ev["fvg"]
+    pros, cons = [], []
+    lines = [f"{d}, потому что первый H4 FVG после пробоя — {'бычий' if lg else 'медвежий'} ({bo.fp(z['bottom'])}–{bo.fp(z['top'])}): сделка открывается только в сторону этого имбаланса."]
+    back = (ev["side"] == "up") != lg
+    lines.append(f"Пробит W фрактал {'↑' if ev['side'] == 'up' else '↓'} {bo.fp(ev['level'])}; {'вход против пробоя — ставка на возврат (ложный пробой)' if back else 'вход по направлению пробоя — ставка на продолжение'}.")
+    (pros if agree(ev) else cons).append(f"FVG {'совпадает' if agree(ev) else 'не совпадает'} со сценарием «{KIND_RU[ev['kind']]} {ev['arrow']}»")
+    sim, wb = _similar(ev, trades)
+    ph = PHASE_NAMES.get(ev["phase"]["phase"], ev["phase"]["phase"])
+    if wb is None:
+        cons.append(f"фаза «{ph}» без направления")
+    else:
+        (pros if wb else cons).append(f"{'по направлению' if wb else 'против направления'} фазы «{ph} {'↑' if ev['phase']['bias'] == 'up' else '↓'}»")
+    (pros if tr["rr"] >= 2 else cons).append(f"R:R 1:{tr['rr']} {'≥' if tr['rr'] >= 2 else '<'} 2")
+    if ev["phase"]["phase"] in f["phases_off"] or ev["phase"]["phase"] == "range":
+        cons.append("боковик — по истории слабее")
+    risk = abs(tr["entry"] - tr["sl"])
+    lines.append(f"Стоп {bo.fp(tr['sl'])} за {tr['sl_label']} (риск {bo.fp(risk)}), тейк {bo.fp(tr['tp'])} — {tr['tp_label']}.")
+    if sim["n"]:
+        lines.append(f"Похожие сделки (тот же тип, FVG {'по сценарию' if agree(ev) else 'против сценария'}, {'по фазе' if wb else 'против фазы' if wb is not None else 'фаза без направления'}): "
+                     f"{sim['n']} шт · винрейт {sim['winrate']}% · {sim['total_r']:+.1f}R · PF {sim['pf']}")
+        (pros if sim["expectancy"] > 0 and sim["n"] >= 10 else cons if sim["n"] >= 10 else []).append(
+            f"похожие сделки {'в плюсе' if sim['expectancy'] > 0 else 'в минусе'}")
+    score = len(pros) - len(cons)
+    verdict = "сильный" if score >= 2 else "средний" if score >= 0 else "слабый"
+    return {"direction": d, "lines": lines, "pros": pros, "cons": cons, "similar": sim, "verdict": verdict}
+
+
+async def entry_note_for(ev):
+    cfg, trades = await _load()
+    return entry_note(ev, trades, filters(cfg))
+
+
+def note_text(n):
+    if not n:
+        return ""
+    out = [f"<b>Анализ входа {n['direction']}</b> · вход <b>{n['verdict']}</b>"] + n["lines"]
+    out += [f"➕ {p}" for p in n["pros"]] + [f"➖ {c}" for c in n["cons"]]
+    return "\n".join(out)

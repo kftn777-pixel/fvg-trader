@@ -282,11 +282,12 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
     tr0 = ev.get("trade") if fvg else None
     focus = (tr0 or {}).get("exit_t") or (fvg or {}).get("confirmed_t") or ev["bar_t"]
     end = min(len(h4), bisect_left([x["t"] for x in h4], focus) + 25)
+    start = max(0, min(end - 120, bisect_left([x["t"] for x in h4], ev["bar_t"]) - 20))
     h4 = h4[:end]
     t_end = h4[-1]["t"] + 14400
     w = [x for x in w if x["t"] + 604800 <= t_end]
     d = [x for x in d if x["t"] + 86400 <= t_end]
-    view = h4[-120:]
+    view = h4[max(start, end - 200):]
     times = [x["t"] for x in view]
     lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
     rng = hi - lo
@@ -323,10 +324,18 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
     bi = _xi(times, ev["bar_t"])
     if ev["bar_t"] >= times[0]:
         y = ev["bar"]["h"] if up else ev["bar"]["l"]
-        ax.annotate("пробой", (bi, y), xytext=(bi, y + (rng * 0.08 if up else -rng * 0.08)), ha="center", fontsize=8, color=COL["frac"],
-                    arrowprops={"arrowstyle": "->", "color": COL["frac"]})
+        span = ax.get_ylim()[1] - ax.get_ylim()[0]
+        ax.plot([bi], [y], marker="D", color=COL["frac"], markersize=9, markeredgecolor="#ffffff", zorder=7)
+        ax.annotate("ПРОБОЙ", (bi, y), xytext=(bi, y + (span * 0.07 if up else -span * 0.07)), ha="center", fontsize=9, fontweight="bold",
+                    color="#ffffff", bbox={"facecolor": COL["frac"], "edgecolor": "none", "pad": 2}, arrowprops={"arrowstyle": "-", "color": COL["frac"]}, zorder=7)
     if tr and tr.get("entry_t") and tr["entry_t"] >= times[0]:
-        ax.plot([_xi(times, tr["entry_t"])], [tr["entry"]], marker=">", color=FG, markersize=8, zorder=6)
+        xi, lg = _xi(times, tr["entry_t"]), tr["direction"] == "long"
+        span = ax.get_ylim()[1] - ax.get_ylim()[0]
+        col = UP if lg else DOWN
+        ax.plot([xi], [tr["entry"]], marker="^" if lg else "v", color=col, markersize=12, markeredgecolor="#000000", zorder=7)
+        ax.annotate(f"ВХОД {'LONG' if lg else 'SHORT'}", (xi, tr["entry"]), xytext=(xi, tr["entry"] + (-span * 0.08 if lg else span * 0.08)), ha="center",
+                    fontsize=9, fontweight="bold", color="#ffffff", bbox={"facecolor": col, "edgecolor": "none", "pad": 2},
+                    arrowprops={"arrowstyle": "-", "color": col}, zorder=7)
     if tr and tr.get("exit_t") and tr["exit_t"] >= times[0]:
         xe = _xi(times, tr["exit_t"])
         ye = tr["tp"] if tr["status"] == "tp" else tr["sl"] if tr["status"] == "sl" else view[min(xe, len(view) - 1)]["c"]

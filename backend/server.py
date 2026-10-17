@@ -639,7 +639,7 @@ async def breakout_item(bid: str):
         why.append("H4 FVG против сценария")
     if (ev.get("trade") or {}).get("rr") and ev["trade"]["rr"] < f["min_rr"]:
         why.append(f"R:R ниже {f['min_rr']}")
-    return {**ev, "agree": boa.agree(ev), "excluded": why, "tag_label": boa.TAGS.get((ev.get("analysis") or {}).get("tag")), "cf_labels": boa.CF}
+    return {**ev, "agree": boa.agree(ev), "excluded": why, "entry_note": await boa.entry_note_for(ev), "tag_label": boa.TAGS.get((ev.get("analysis") or {}).get("tag")), "cf_labels": boa.CF}
 
 
 @api.get("/breakouts/status")

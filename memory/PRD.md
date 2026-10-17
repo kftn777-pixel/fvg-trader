@@ -108,3 +108,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Analysis adds tag breakdown, what-if table (all / last 30%) and what-if recommendations; consistent 30% baseline
 - UI: «Пробои и сделки» table with filters & pages; side card (chart with entry/exit markers, break/trade/self-analysis blocks, ← →). Old events table removed
 - Tested: iteration_19 (backend 16/17 → MAE/MFE clamp fixed, UI 100%)
+
+## Iteration 23 (2026-06) — Break/entry points + entry rationale
+- Breakout charts: bold «ПРОБОЙ» diamond and «ВХОД LONG/SHORT» triangle markers; window starts ≥20 bars before the break (up to 200 bars)
+- bo_analysis.entry_note: why this direction (direction = first post-break H4 FVG: bull→long, bear→short — verified 769/769), break vs entry (continuation/return), pros/cons (scenario, phase bias, R:R≥2, range), similar-setup history, verdict сильный/средний/слабый; in card (bo-card-entry-note) and as Telegram reply to FVG photo
+- Self-tested (curl + screenshots)
