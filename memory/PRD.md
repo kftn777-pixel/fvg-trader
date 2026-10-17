@@ -117,3 +117,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Iteration 24 (2026-06) — First post-break H4 FVG ≥ 0.3 ATR
 - first_fvg: gap ≥ FVG_MIN_ATR (0.3) × ATR(14) of H4 at the confirming bar; D/W zones and strategy engine unchanged; history rebuilt
 - Result (no filters): 727 trades, −50.7R, PF 0.90; with user's current filters/muted: 185 trades, +77.7R, PF 1.78
+
+## Iteration 25 (2026-06) — Min 1:2 + MT5 EA download
+- MIN_RR = 2.0 (TP = nearest D/W FVG at ≥2R); DEFAULT_FILTERS.min_rr 2.0, candidates 2.5/3/4; history rebuilt (all 707 trades −27R PF 0.95; with user's 36 muted: 178 trades +89.6R PF 1.9)
+- backend/mql5/FVG_WFractal_Breakout.mq5 template; GET /api/breakouts/mt5 fills current settings/filters (min RR, FVG ATR, kinds, agree, phases) → attachment; UI button «Код для MT5»
+- EA not compiled in MetaEditor here (no MT5 in container) — user to compile & report errors

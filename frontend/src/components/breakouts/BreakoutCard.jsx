@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥1.5R", no_stop: "нет стопа" };
+const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа" };
 
 const Row = ({ k, v, testId }) => (
   <div className="flex justify-between gap-4 py-1 border-b border-[#1a1a1a] text-sm">

@@ -7,7 +7,7 @@ import breakout as bo
 
 TRAIN = 0.7
 LEAK_MIN = 15
-DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 1.5, "phases_off": []}
+DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": []}
 KIND_RU = {"continuation": "Продолжение", "false_break": "Ложный пробой"}
 WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
@@ -40,7 +40,7 @@ def _dims(e):
     rr = tr["rr"]
     return [("Тип пробоя", KIND_RU[e["kind"]]), ("Фаза", PHASE_NAMES.get(e["phase"]["phase"], e["phase"]["phase"])),
             ("Пробой", "вверх" if e["side"] == "up" else "вниз"), ("H4 FVG", "по сценарию" if agree(e) else "против сценария"),
-            ("R:R", "1.5–2" if rr < 2 else "2–3" if rr < 3 else "3+"), ("Стоп", tr["sl_label"]),
+            ("R:R", "2–3" if rr < 3 else "3–4" if rr < 4 else "4+"), ("Стоп", tr["sl_label"]),
             ("День недели", WD[datetime.fromtimestamp(e["bar_t"], timezone.utc).weekday()]), ("Инструмент", e["name"])]
 
 
@@ -60,7 +60,7 @@ def _candidates(f, muted, train):
             out.append(("kinds", [k], f"Только «{KIND_RU[k]}»", None))
     if not f["agree_only"]:
         out.append(("agree_only", True, "Только H4 FVG по сценарию", None))
-    for rr in (2.0, 2.5, 3.0):
+    for rr in (2.5, 3.0, 4.0):
         if rr > f["min_rr"]:
             out.append(("min_rr", rr, f"Мин. R:R сделки {rr}", None))
     by_ph = defaultdict(list)

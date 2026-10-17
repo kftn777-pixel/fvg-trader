@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Radar, History } from "lucide-react";
+import { Radar, History, Download } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, fmtDate } from "@/lib/api";
+import { api, errMsg, fmtDate, BACKEND_URL } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 import { Watchlist } from "@/components/breakouts/Watchlist";
 import { BreakoutTrades } from "@/components/breakouts/BreakoutTrades";
@@ -41,6 +41,11 @@ export default function Breakouts() {
           <label className="flex items-center gap-2 text-sm text-neutral-300">
             <Switch data-testid="breakout-enabled-switch" checked={cfg.enabled} onCheckedChange={(v) => save({ enabled: v })} />Сканер включён
           </label>
+          <a data-testid="breakout-mt5-download" href={`${BACKEND_URL}/api/breakouts/mt5`} download
+            title="Советник MetaTrader 5 с текущими настройками и фильтрами. Скопируйте в MQL5/Experts, скомпилируйте в MetaEditor (F7), затем Тестер стратегий → H4, режим «Каждый тик на основе реальных тиков»."
+            className="flex items-center gap-2 h-9 px-4 text-sm rounded-sm border border-[#262626] hover:border-neutral-500 transition-colors">
+            <Download className="w-4 h-4" />Код для MT5
+          </a>
           <button data-testid="breakout-rebuild-button" disabled={st?.rebuilding} onClick={rebuild} className="flex items-center gap-2 h-9 px-4 text-sm rounded-sm border border-[#262626] hover:border-neutral-500 disabled:opacity-50">
             <History className="w-4 h-4" />{st?.rebuilding ? `История ${st.rb_done}/${st.rb_total}` : "Пересчитать историю"}
           </button>

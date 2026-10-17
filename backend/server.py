@@ -642,6 +642,21 @@ async def breakout_item(bid: str):
     return {**ev, "agree": boa.agree(ev), "excluded": why, "entry_note": await boa.entry_note_for(ev), "tag_label": boa.TAGS.get((ev.get("analysis") or {}).get("tag")), "cf_labels": boa.CF}
 
 
+@api.get("/breakouts/mt5")
+async def breakout_mt5():
+    cfg = await bo.config()
+    f = boa.filters(cfg)
+    b = lambda v: "true" if v else "false"  # noqa: E731
+    src = (ROOT / "mql5" / "FVG_WFractal_Breakout.mq5").read_text(encoding="utf-8")
+    for k, v in {"GENERATED": now_iso()[:16], "MIN_RR": f"{max(f['min_rr'], bo.MIN_RR):.1f}", "FVG_ATR": f"{bo.FVG_MIN_ATR:.2f}",
+                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]),
+                 "SKIP_TREND": b("trend" in f["phases_off"]), "SKIP_CORR": b("correction" in f["phases_off"]),
+                 "SKIP_RANGE": b("range" in f["phases_off"]), "SKIP_UNDEF": b("undefined" in f["phases_off"])}.items():
+        src = src.replace("{{" + k + "}}", v)
+    return Response(src.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="FVG_WFractal_Breakout.mq5"'})
+
+
 @api.get("/breakouts/status")
 async def breakout_status():
     last = await db.breakout_runs.find_one({}, {"_id": 0}, sort=[("at", -1)])
