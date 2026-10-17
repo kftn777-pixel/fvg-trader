@@ -143,7 +143,7 @@ async def compare(rid):
         return None
     mt = rep["trades"]
     t0, t1 = min(t["entry_time"] for t in mt) - 86400, max(t["exit_time"] or t["entry_time"] for t in mt) + 86400
-    app = [e for e in await db.breakouts.find({"symbol": rep["app_symbol"], "trade.rr": {"$ne": None}}, {"_id": 0}).to_list(5000)
+    app = [e for e in bo.dedupe(await db.breakouts.find({"symbol": rep["app_symbol"], "trade.rr": {"$ne": None}}, {"_id": 0}).to_list(5000))
            if t0 <= e["trade"]["entry_t"] + H4 <= t1]
     used, rows = set(), []
     for t in mt:
@@ -165,7 +165,8 @@ async def compare(rid):
     for e in app:
         if e["id"] not in used:
             rows.append({"match": "app_only", "mt5": None, "app": {"id": e["id"], "entry_t": e["trade"]["entry_t"], "entry": e["trade"]["entry"],
-                         "sl": e["trade"]["sl"], "tp": e["trade"]["tp"], "status": e["trade"]["status"], "r": e["trade"]["result_r"]}})
+                         "sl": e["trade"]["sl"], "tp": e["trade"]["tp"], "status": e["trade"]["status"], "r": e["trade"]["result_r"],
+                         "direction": e["trade"]["direction"]}})
     rows.sort(key=lambda r: (r["mt5"] or {}).get("entry_time") or (r["app"]["entry_t"] + H4))
     both = [r for r in rows if r["match"] == "both"]
     same = [r for r in both if r["app"]["r"] is not None and r["mt5"]["r"] is not None and (r["app"]["r"] > 0) == (r["mt5"]["r"] > 0)]

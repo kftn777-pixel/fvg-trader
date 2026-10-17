@@ -32,7 +32,7 @@ def passes(e, f, muted=(), stage="trade"):
 
 
 def _closed(evs):
-    return sorted([e for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")], key=lambda e: e["bar_t"])
+    return sorted([e for e in bo.dedupe(evs) if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")], key=lambda e: e["bar_t"])
 
 
 def _dims(e):

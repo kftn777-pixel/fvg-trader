@@ -30,7 +30,7 @@ const Compare = ({ c }) => (
             <tr key={i} data-testid={`mt5-row-${i}`} className="border-t border-[#1a1a1a]">
               <td className={`py-1.5 text-xs ${cl}`}>{l}</td>
               <td className="font-mono text-xs">{dt(r.mt5?.entry_time ?? (r.app && r.app.entry_t + 14400))}</td>
-              <td className="text-xs">{(r.mt5?.direction || "").toUpperCase() || "—"}</td>
+              <td className="text-xs">{(r.mt5?.direction || r.app?.direction || "").toUpperCase() || "—"}</td>
               <td className="text-right font-mono text-xs">{fp(r.mt5?.entry)} / {fp(r.app?.entry)}</td>
               <td className="text-right font-mono text-xs">{fp(r.mt5?.sl)} / {fp(r.app?.sl)}</td>
               <td className="text-right text-xs"><RValue r={r.mt5?.r} /></td>
@@ -41,7 +41,7 @@ const Compare = ({ c }) => (
         })}</tbody>
       </table>
     </div>
-    <p className="text-[11px] text-neutral-600">Сделки сопоставляются по инструменту, стороне и времени входа (±10 ч — учитывает часовой пояс сервера брокера; «Сдвиг» показывает его). Время входа в приложении = открытие свечи H4 после подтверждения FVG. R в MT5 считается от стопа ордера.</p>
+    <p className="text-[11px] text-neutral-600">Сделки сопоставляются по инструменту, стороне и времени входа (±10 ч — учитывает часовой пояс сервера брокера; «Сдвиг» показывает его). Время входа в приложении = открытие свечи H4 после подтверждения FVG. R в MT5 считается от стопа ордера. «Приложение итог» — только закрытые сделки; в строках «Только приложение» могут быть и открытые.</p>
   </div>
 );
 
@@ -67,8 +67,12 @@ export const Mt5Report = ({ symbols }) => {
       await load(); setSel(r.data.id);
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); if (inp.current) inp.current.value = ""; }
   };
-  const remap = async (v) => { await api.patch(`/mt5/reports/${sel}`, null, { params: { app_symbol: v } }); await load(); const r = await api.get(`/mt5/reports/${sel}/compare`); setCmp(r.data); };
-  const del = async () => { await api.delete(`/mt5/reports/${sel}`); setSel(null); setCmp(null); load(); };
+  const remap = async (v) => {
+    try { await api.patch(`/mt5/reports/${sel}`, null, { params: { app_symbol: v } }); await load(); const r = await api.get(`/mt5/reports/${sel}/compare`); setCmp(r.data); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const del = async () => {
+    try { await api.delete(`/mt5/reports/${sel}`); setSel(null); setCmp(null); load(); } catch (e) { toast.error(errMsg(e)); }
+  };
   const cur = list.find((x) => x.id === sel);
   const s = "h-8 bg-[#0a0a0a] border border-[#262626] px-2 text-xs";
   return (
@@ -83,7 +87,7 @@ export const Mt5Report = ({ symbols }) => {
         </button>
         {list.length > 0 && (
           <select data-testid="mt5-report-select" value={sel || ""} onChange={(e) => setSel(e.target.value)} className={`${s} ml-auto`}>
-            {list.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.mt5_symbol} · {r.summary.n} сд.</option>)}
+            {list.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.mt5_symbol} · {r.summary.n} сд. · {new Date(r.uploaded_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</option>)}
           </select>
         )}
         {cur && (

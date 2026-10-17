@@ -171,9 +171,9 @@ def _near_levels(zone_sets, price):
     return out
 
 
-def _png(fig):
+def _png(fig, dpi=110):
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, facecolor=BG, bbox_inches="tight")
+    fig.savefig(buf, format="png", dpi=dpi, facecolor=BG, bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
 
@@ -277,7 +277,7 @@ def render_w1(ctx, trades=None):
     return _png(fig)
 
 
-def render_breakout(sym, name, h4, d, w, ev, fvg=None):
+def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False):
     from analysis import fvgs, fractals
     tr0 = ev.get("trade") if fvg else None
     focus = (tr0 or {}).get("exit_t") or (fvg or {}).get("confirmed_t") or ev["bar_t"]
@@ -291,7 +291,7 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
     times = [x["t"] for x in view]
     lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
     rng = hi - lo
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(16, 8.4) if hd else (12, 6.4),
                          datetime_format="%d.%m", xrotation=0, ylabel="")
     ax = axes[0]
     up = ev["side"] == "up"
@@ -347,4 +347,4 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
     bias = " ↑" if ph.get("bias") == "up" else " ↓" if ph.get("bias") == "down" else ""
     ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",
                  color=FG, loc="left", fontsize=11)
-    return _png(fig)
+    return _png(fig, 220 if hd else 110)

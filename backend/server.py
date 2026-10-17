@@ -745,7 +745,8 @@ async def mt5_set_symbol(rid: str, app_symbol: str = Query(...)):
 
 @api.delete("/mt5/reports/{rid}")
 async def mt5_delete(rid: str):
-    await db.mt5_reports.delete_one({"id": rid})
+    if not (await db.mt5_reports.delete_one({"id": rid})).deleted_count:
+        raise HTTPException(404, "отчёт не найден")
     return {"status": "ok"}
 
 
@@ -765,8 +766,8 @@ async def breakout_thresholds_run(bg: BackgroundTasks):
 
 @api.post("/breakouts/rebuild")
 async def breakout_rebuild(bg: BackgroundTasks, bars: int = Query(3000, ge=200, le=5000)):
-    if bo.status().get("rebuilding"):
-        raise HTTPException(409, "история уже пересчитывается")
+    if bo.status().get("rebuilding") or bo.status().get("thr_running"):
+        raise HTTPException(409, "пересчёт истории или сравнение порогов уже идёт")
     bo._state["rebuilding"] = True
     bo._state.update(rb_done=0, rb_total=0)
     bg.add_task(bo.rebuild, bars)
@@ -783,7 +784,7 @@ async def breakout_scan(bg: BackgroundTasks):
 
 
 @api.get("/breakouts/{bid}/chart.png")
-async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break"):
+async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break", hd: bool = False):
     ev = await db.breakouts.find_one({"id": bid}, {"_id": 0})
     if not ev:
         raise HTTPException(404, "нет такого пробоя")
@@ -791,7 +792,7 @@ async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break"):
         h4, d, w = await bo._candles(ev["symbol"])
     except CandlesUnavailable as e:
         raise HTTPException(503, str(e))
-    img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev.get("fvg") if stage == "fvg" else None)
+    img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev.get("fvg") if stage == "fvg" else None, hd)
     return Response(img, media_type="image/png")
 
 

@@ -122,3 +122,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - MIN_RR = 2.0 (TP = nearest D/W FVG at ≥2R); DEFAULT_FILTERS.min_rr 2.0, candidates 2.5/3/4; history rebuilt (all 707 trades −27R PF 0.95; with user's 36 muted: 178 trades +89.6R PF 1.9)
 - backend/mql5/FVG_WFractal_Breakout.mq5 template; GET /api/breakouts/mt5 fills current settings/filters (min RR, FVG ATR, kinds, agree, phases) → attachment; UI button «Код для MT5»
 - EA not compiled in MetaEditor here (no MT5 in container) — user to compile & report errors
+
+## Iteration 26 (2026-06) — MT5 report compare, threshold compare, fullscreen chart
+- mt5report.py: parse MT5 tester HTML (UTF-16/UTF-8, EN/RU), pair in/out deals, SL from orders → R; compare with app trades (symbol+side+entry ±10h, broker offset shown); /api/mt5/reports CRUD + /compare; UI panel «Отчёт тестера MT5»
+- compare_thresholds (0/0.1/0.2/0.3/0.5 ATR) in process pool → /api/breakouts/thresholds(+/run); config.fvg_min_atr (used by scanner, rebuild, EA); UI apply → rebuild. Result: 0.3 best on last 30% (+58R)
+- dedupe(): two breakouts leading to the same trade counted once (stats, analysis, MT5 compare, Telegram)
+- Fullscreen breakout chart (HD 220dpi, fit / 1:1 zoom, Esc) from trade card
+- Tested: iteration_20 (13/13 backend, UI pass); fixes from its report applied

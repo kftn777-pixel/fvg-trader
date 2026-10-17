@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { createPortal } from "react-dom";
 import { api, BACKEND_URL, PHASE_RU } from "@/lib/api";
 import { RValue } from "@/components/Primitives";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -36,6 +37,32 @@ const Analysis = ({ ev }) => {
   );
 };
 
+const FullChart = ({ src, title, onClose }) => {
+  const [zoom, setZoom] = useState(false);
+  useEffect(() => {
+    const k = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); onClose(); } };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, [onClose]);
+  const b = "h-9 w-9 grid place-items-center bg-[#111]/90 border border-[#333] hover:border-neutral-400 text-white";
+  return createPortal(
+    <div data-testid="bo-chart-fullscreen" className="fixed inset-0 z-[1000] bg-black flex flex-col pointer-events-auto" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center gap-2 px-4 h-12 border-b border-[#222] shrink-0">
+        <span className="text-sm text-neutral-300 truncate">{title}</span>
+        <div className="ml-auto flex gap-2">
+          <button data-testid="bo-chart-zoom" onClick={() => setZoom((z) => !z)} className={b} title={zoom ? "Вписать в экран" : "Увеличить 1:1"}>{zoom ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}</button>
+          <button data-testid="bo-chart-close" onClick={onClose} className={b} title="Закрыть (Esc)"><X className="w-4 h-4" /></button>
+        </div>
+      </div>
+      <div className={`flex-1 min-h-0 ${zoom ? "overflow-auto" : "overflow-hidden flex items-center justify-center"} p-2`}>
+        <img alt="chart" data-testid="bo-chart-fullscreen-img" src={src} onClick={() => setZoom((z) => !z)}
+          className={zoom ? "max-w-none cursor-zoom-out" : "max-w-full max-h-full object-contain cursor-zoom-in"} />
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
 const VERD = { сильный: "text-emerald-300 border-emerald-500/50", средний: "text-amber-200 border-amber-500/50", слабый: "text-red-300 border-red-500/50" };
 const EntryNote = ({ n }) => (
   <Block title={`Анализ входа ${n.direction}`} testId="bo-card-entry-note">
@@ -50,12 +77,14 @@ const EntryNote = ({ n }) => (
 
 export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
   const [ev, setEv] = useState(null);
+  const [full, setFull] = useState(false);
   useEffect(() => { setEv(null); if (id) api.get(`/breakouts/item/${encodeURIComponent(id)}`).then((r) => setEv(r.data)); }, [id]);
   const tr = ev?.trade;
   const nav = "h-8 w-8 grid place-items-center border border-[#262626] hover:border-neutral-500 disabled:opacity-30";
   return (
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full sm:max-w-[920px] bg-[#0a0a0a] border-[#262626] overflow-y-auto scroll-thin" data-testid="bo-card">
+      <SheetContent side="right" onPointerDownOutside={(e) => full && e.preventDefault()} onInteractOutside={(e) => full && e.preventDefault()} onEscapeKeyDown={(e) => full && e.preventDefault()}
+        className="w-full sm:max-w-[920px] bg-[#0a0a0a] border-[#262626] overflow-y-auto scroll-thin" data-testid="bo-card">
         <SheetHeader className="text-left">
           <div className="flex items-center gap-2 pr-8">
             <button data-testid="bo-card-prev" disabled={!onPrev} onClick={onPrev} className={nav}><ChevronLeft className="w-4 h-4" /></button>
@@ -65,8 +94,16 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
         </SheetHeader>
         {ev && (
           <div className="space-y-4 mt-4">
-            <img alt="chart" data-testid="bo-card-chart" className="w-full border border-[#262626]"
-              src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?stage=${ev.fvg ? "fvg" : "break"}`} />
+            <div className="relative group">
+              <img alt="chart" data-testid="bo-card-chart" onClick={() => setFull(true)} className="w-full border border-[#262626] cursor-zoom-in"
+                src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?stage=${ev.fvg ? "fvg" : "break"}`} />
+              <button data-testid="bo-card-fullscreen" onClick={() => setFull(true)} title="На весь экран"
+                className="absolute top-2 right-2 h-8 px-2 flex items-center gap-1 text-xs bg-black/70 border border-[#333] text-white opacity-80 group-hover:opacity-100 hover:border-neutral-400">
+                <Maximize2 className="w-3.5 h-3.5" />На весь экран
+              </button>
+            </div>
+            {full && <FullChart title={`${ev.name} · пробой W фрактала · ${dt(ev.bar_t)}`} onClose={() => setFull(false)}
+              src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?stage=${ev.fvg ? "fvg" : "break"}&hd=true`} />}
             {ev.entry_note && <EntryNote n={ev.entry_note} />}
             {ev.excluded.length > 0 && <div data-testid="bo-card-excluded" className="text-xs border-l-2 border-amber-500/60 pl-3 text-amber-200">Не входит в текущую статистику: {ev.excluded.join(", ")}</div>}
             <div className="grid md:grid-cols-2 gap-4">

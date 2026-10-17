@@ -472,12 +472,30 @@ async def scan_symbol(sym, P):
     q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": "open"}, {"scen.result": None}]}
     async for ev in db.breakouts.find(q):
         notes = evolve(ev, h4, d, w, min_size)
+        tr = ev.get("trade") or {}
+        if notes and tr.get("entry_t") and await db.breakouts.find_one(
+                {"symbol": sym, "_id": {"$ne": ev["_id"]}, "trade.entry_t": tr["entry_t"], "trade.direction": tr["direction"], "bar_t": {"$lt": ev["bar_t"]}}):
+            notes = []
         if notes and not ev.get("backfill"):
             await _notify(ev, notes, h4, d, w)
             sent += len(notes)
         await db.breakouts.replace_one({"_id": ev["_id"]}, ev)
     await db.breakout_state.update_one({"_id": sym}, {"$set": {"last_t": h4[-1]["t"], "checked_at": now_iso(), "idle_until": 0}}, upsert=True)
     return sent
+
+
+def dedupe(evs):
+    """Two breakouts can lead to the same first H4 FVG -> one trade; keep the earliest breakout."""
+    seen, out = set(), []
+    for e in sorted(evs, key=lambda x: x["bar_t"]):
+        tr = e.get("trade") or {}
+        key = (e["symbol"], tr.get("entry_t"), tr.get("direction")) if tr.get("entry_t") else None
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        out.append(e)
+    return out
 
 
 def _rate(a, b):
@@ -505,7 +523,7 @@ async def stats(source="all", raw=False):
                                       "phase": 1, "direction": 1}).to_list(100000)
     cfg = await config()
     f, muted = (DEFAULT_FILTERS, []) if raw else (filters(cfg), cfg["muted"])
-    evs = [e for e in evs if passes(e, f)]
+    evs = [e for e in dedupe(evs) if passes(e, f)]
     by = {}
     for e in evs:
         by.setdefault(e["symbol"], []).append(e)
