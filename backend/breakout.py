@@ -26,6 +26,7 @@ FOLLOW_BARS = 30
 TRADE_BARS = 180
 SCEN_BARS = 120
 MIN_RR = 1.5
+FVG_MIN_ATR = 0.3
 HIST_MIN = 10
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
@@ -116,7 +117,8 @@ def _i(h4, t):
     return bisect_left(h4, t, key=lambda c: c["t"])
 
 
-def first_fvg(h4, ev, min_size):
+def first_fvg(h4, ev, mult=None):
+    mult = FVG_MIN_ATR if mult is None else mult
     idx = _i(h4, ev["bar_t"])
     if idx >= len(h4):
         return None, 0
@@ -124,9 +126,10 @@ def first_fvg(h4, ev, min_size):
         a, m, b = h4[i - 2], h4[i - 1], h4[i]
         if a["t"] < ev["bar_t"]:
             continue
-        if b["l"] > a["h"] and b["l"] - a["h"] > min_size:
+        min_size = mult * atr(h4[max(0, i - 15): i + 1])
+        if b["l"] > a["h"] and b["l"] - a["h"] >= min_size:
             return {"dir": "bull", "top": b["l"], "bottom": a["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
-        if b["h"] < a["l"] and a["l"] - b["h"] > min_size:
+        if b["h"] < a["l"] and a["l"] - b["h"] >= min_size:
             return {"dir": "bear", "top": a["l"], "bottom": b["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
     return None, len(h4) - idx
 
@@ -240,7 +243,7 @@ def walk_scenario(h4, ev):
     return {"r": R, "result": None}
 
 
-def evolve(ev, h4, d, w, min_size):
+def evolve(ev, h4, d, w, min_size=None):
     """Advances an event on new candles; returns list of notifications ('fvg', 'tp', 'sl', 'timeout')."""
     notes = []
     if ev["status"] == "watching":
@@ -381,7 +384,7 @@ def _cb(i):
 
 async def backfill(sym, h4, d, w, P, bars=84):
     """Silent history (no Telegram). Live events are never overwritten."""
-    evs = await asyncio.to_thread(_history, sym, h4, d, w, 0, bars)
+    evs = await asyncio.to_thread(_history, sym, h4, d, w, None, bars)
     for ev in evs:
         await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
         await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
@@ -446,7 +449,7 @@ async def scan_symbol(sym, P):
         await db.breakout_state.update_one({"_id": sym}, {"$set": {"idle_until": now + 1800}}, upsert=True)
         return 0
     sent = 0
-    min_size = 0
+    min_size = None
     if not st.get("last_t"):
         await backfill(sym, h4, d, w, P)
     else:

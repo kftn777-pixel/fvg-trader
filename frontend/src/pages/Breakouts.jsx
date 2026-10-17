@@ -35,7 +35,7 @@ export default function Breakouts() {
       <div className="flex items-end justify-between flex-wrap gap-4">
         <div>
           <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Пробои</h1>
-          <p className="text-neutral-500 text-sm mt-2 max-w-3xl">На закрытии каждой H4 свечи сканер проверяет все инструменты TradingView: если фитиль проколол неснятый недельный фрактал (Williams, период 2), в Telegram уходит H4 график с W/D имбалансами, фракталом, фазой рынка и сценарием. Второе фото — при первом подтверждённом H4 FVG после пробоя.</p>
+          <p className="text-neutral-500 text-sm mt-2 max-w-3xl">На закрытии каждой H4 свечи сканер проверяет все инструменты TradingView: если фитиль проколол неснятый недельный фрактал (Williams, период 2), в Telegram уходит H4 график с W/D имбалансами, фракталом, фазой рынка и сценарием. Второе фото — при первом H4 FVG после пробоя размером не менее 0.3 ATR.</p>
         </div>
         <div className="flex items-center gap-4">
           <label className="flex items-center gap-2 text-sm text-neutral-300">

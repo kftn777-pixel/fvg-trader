@@ -113,3 +113,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Breakout charts: bold «ПРОБОЙ» diamond and «ВХОД LONG/SHORT» triangle markers; window starts ≥20 bars before the break (up to 200 bars)
 - bo_analysis.entry_note: why this direction (direction = first post-break H4 FVG: bull→long, bear→short — verified 769/769), break vs entry (continuation/return), pros/cons (scenario, phase bias, R:R≥2, range), similar-setup history, verdict сильный/средний/слабый; in card (bo-card-entry-note) and as Telegram reply to FVG photo
 - Self-tested (curl + screenshots)
+
+## Iteration 24 (2026-06) — First post-break H4 FVG ≥ 0.3 ATR
+- first_fvg: gap ≥ FVG_MIN_ATR (0.3) × ATR(14) of H4 at the confirming bar; D/W zones and strategy engine unchanged; history rebuilt
+- Result (no filters): 727 trades, −50.7R, PF 0.90; with user's current filters/muted: 185 trades, +77.7R, PF 1.78
