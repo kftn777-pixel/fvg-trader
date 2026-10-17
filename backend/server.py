@@ -616,7 +616,7 @@ async def breakout_page(symbol: Optional[str] = None, result: Literal["all", "tr
     evs = await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(5000)
     if not include_muted:
         evs = [e for e in evs if boa.passes(e, f)]
-    syms = sorted({(e["symbol"], e["name"]) for e in await db.breakouts.find({}, {"_id": 0, "symbol": 1, "name": 1}).to_list(10000)}, key=lambda x: x[1])
+    syms = sorted(((s, bo.label(s)) for s in await db.breakouts.distinct("symbol")), key=lambda x: x[1])
     return {"items": evs[(page - 1) * size: page * size], "total": len(evs), "page": page, "size": size,
             "symbols": [{"symbol": s, "name": n} for s, n in syms]}
 

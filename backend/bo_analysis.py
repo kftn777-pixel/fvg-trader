@@ -143,9 +143,10 @@ def _tags(trades):
     return {k: {"label": v, **metrics(g.get(k, []))} for k, v in TAGS.items()}
 
 
-def _cf(trades):
-    rows = [e for e in trades if e.get("analysis")]
-    _, test = _split(rows)
+def _cf(trades, f, muted):
+    _, test = _split(trades)
+    rows = [e for e in trades if e.get("analysis") and passes(e, f, muted)]
+    test = [e for e in test if e.get("analysis") and passes(e, f, muted)]
     out = {}
     for k in CF:
         a = [e["analysis"]["cf"][k] for e in rows if e["analysis"]["cf"].get(k) is not None]
@@ -179,7 +180,7 @@ async def analysis():
     f, muted = filters(cfg), cfg["muted"]
     active = [e for e in trades if passes(e, f, muted)]
     leaks, edges = _leaks(active)
-    cf = _cf(active)
+    cf = _cf(trades, f, muted)
     return {"tags": _tags(active), "cf": cf, "recommendations_cf": _cf_recs(cf),"at": now_iso(), "filters": f, "muted": muted, "total": _score(trades, f, muted), "all": _score(trades, DEFAULT_FILTERS, []),
             "leaks": leaks, "edges": edges, "recommendations": _recs(trades, f, muted), "leak_min": LEAK_MIN, "min_sample": MIN_SAMPLE}
 

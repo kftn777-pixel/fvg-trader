@@ -101,3 +101,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Muted instruments and config.filters (kinds, agree_only, min_rr, phases_off) apply to stats totals/equity/table and Telegram; muted rows shown greyed in per-instrument table
 - bo_analysis.py: leaks/edges by slice (type, phase, side, FVG vs scenario, R:R, stop type, weekday, instrument), recommendations with in-sample + last-30% check, greedy filter packages (train 70% / test 30%), apply/rollback/reject (/api/breakouts/analysis, /analysis/propose, /packages); weekly cron proposes and mentions in weekly summary
 - PackagesPanel generalized (base prop). Tested: iteration_18 (9/9, UI 100%)
+
+## Iteration 22 (2026-06) — Breakout trade viewer + per-trade self-analysis
+- /api/breakouts/list (filters symbol/result/kind/include_muted, pagination) and /api/breakouts/item/{id} (excluded reasons, tag, what-if labels)
+- trade_analysis per closed trade: MAE/MFE, post-exit move, tag (clean_win/early_tp/stop_hunt/near_miss/instant_loss/plain_loss/timeout), what-if (wide SL ×1.5, TP 2R/3R, next D/W FVG); history rebuilt
+- Analysis adds tag breakdown, what-if table (all / last 30%) and what-if recommendations; consistent 30% baseline
+- UI: «Пробои и сделки» table with filters & pages; side card (chart with entry/exit markers, break/trade/self-analysis blocks, ← →). Old events table removed
+- Tested: iteration_19 (backend 16/17 → MAE/MFE clamp fixed, UI 100%)

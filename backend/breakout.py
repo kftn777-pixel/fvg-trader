@@ -216,7 +216,7 @@ def trade_analysis(h4, d, w, ev):
         tag = "instant_loss"
     else:
         tag = "plain_loss"
-    return {"mae": round(mae, 2), "mfe": round(mfe, 2), "post": round(max(beyond, 0), 2) if post else None, "tag": tag, "cf": cf,
+    return {"mae": round(max(mae, 0), 2), "mfe": round(max(mfe, 0), 2), "post": round(max(beyond, 0), 2) if post else None, "tag": tag, "cf": cf,
             "bars": j - k, "next_zone": nxt}
 
 

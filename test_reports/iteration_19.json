@@ -1,0 +1,39 @@
+{
+  "summary": "Tested the breakout trade viewer: the /breakouts/list and /breakouts/item endpoints, per-trade analysis, and the new tags/cf fields in analysis. Backend: 16 of 17 pytest tests pass in the new read-only test_bo_trade_viewer.py, which cross-checks results directly against Mongo. List: the shape is correct. By default muted instruments are excluded; include_muted=true gives total == DB count (1055). The tp/sl/open/timeout, trades+no_trade (they add up to the total), kind and symbol filters all match Mongo counts. Pagination at size=200 across every page has no overlap and covers the total, sorted by bar_t descending. Bad size/page/result → 422. Item: returns agree, excluded[], tag_label and cf_labels. A muted instrument → 'инструмент отключён'. Unknown id → 404 (URL-encoded ids with | and : work). All 754 closed trades have analysis, with cf.actual == result_r, and tags agree with the outcome. Open trades have no analysis. Analysis: the 7 tags add up to total.n. cf has 5 variants, cf.actual.all equals total. recommendations_cf is valid. The one failure is 8 trades with negative MAE or MFE (details below). UI (desktop 1920 and mobile 390): bo-trades shows 50 rows. Pageinfo 'Стр. 1 из 12' and next/prev work, and prev is disabled on page 1. The result, kind, muted and symbol filters update the total and reset to page 1. Clicking a row opens bo-card with the title, a chart that loads (naturalWidth >1000), the break, trade and analysis blocks (tag, MAE, MFE, all 5 cf-*), and excluded for muted rows. Card prev/next move within the page and next is disabled on the last row. Esc closes the card. A no-trade card has no analysis block. The analysis section renders self-tags, bo-cf-* rows and the combined recommendations. Regression check passed: stats (bs-n), equity chart, watchlist and packages all render. No page errors. No config changes, Telegram sends or rebuild. Muted is now 23, changed by the user.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "breakout.trade_analysis (stored analysis)", "issue": "8 closed trades have negative MAE or MFE, e.g. 'OANDA:BCOUSD|up|1772791200' mae=-0.87 and 'EURCHF|up|1786683600' mfe=-0.05. The window h4[k+1:j+1] leaves out the entry bar, so when price gaps away from the entry the excursion goes negative. Clamp with max(0, ...) or include the entry bar's range after the fill."},
+      {"endpoint": "/api/breakouts/analysis", "issue": "The 'last 30%' figures don't match. Filter recommendations split all closed trades (e.g. +56.6R), while the cf table splits only the active trades (+55.59R for 'Факт'). Users see two different 'последние 30%' baselines for the same thing."},
+      {"endpoint": "/api/breakouts/list", "issue": "Loads up to 5000 docs per request and slices in Python. The symbols query loads every document just to build the list (use distinct or aggregate). Fine at 1055 events, but it won't scale."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BreakoutCard trade block", "issue": "For an event still 'watching' (the table shows 'ждёт FVG'), the card says 'Сделки нет — H4 FVG после пробоя не появился', which wrongly implies it has expired. The text should depend on ev.status.", "selector": "[data-testid='bo-card-trade']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "BreakoutCard mobile (390px)", "issues": ["SheetHeader centers the title, which wraps onto 3 lines next to the left-aligned prev/next buttons. Add text-left to the header."]},
+      {"screen": "BreakoutCard analysis", "issues": ["On stop-loss trades the row 'Ход после выхода за тейк' shows '0R', which is confusing. Show it only for wins and stop_hunt, or rename it.", "Card prev/next stop at the page boundary; they don't continue onto the next page. Acceptable, but note it."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_bo_trade_viewer.py", "/app/test_reports/pytest/pytest_iter19.xml"],
+  "action_items": [
+    "Clamp MAE/MFE to >= 0 (or include the entry bar after the fill) in breakout.trade_analysis, then recompute analysis for the stored trades",
+    "Make the 'last 30%' split consistent between _recs and _cf (use the same population)",
+    "Make the card's no-trade text depend on ev.status (watching vs expired)",
+    "Left-align the BreakoutCard title on mobile"
+  ],
+  "critical_code_review_comments": [
+    "breakout_page: the symbols list should use db.breakouts.distinct or aggregate instead of loading every document",
+    "breakout_item duplicates the logic of boa.passes to build the excluded reasons; refactor into one shared function so the two can't drift apart",
+    "BreakoutCard has no error state: if /breakouts/item fails, the title stays at 'Загрузка…' forever"
+  ],
+  "updated_files": ["/app/backend/tests/test_bo_trade_viewer.py"],
+  "success_rate": {"backend": "94% (16/17)", "frontend": "100%"},
+  "seed_data_creation": "None. The tests are read-only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest backend/tests/test_bo_trade_viewer.py -n 0 (pytest.ini adds xdist, so -n 0 is required). It is read-only. test_all_closed_have_analysis_cf_actual fails until MAE/MFE are clamped. The muted list is user state (23 now); do not modify it. Never POST /api/breakouts/weekly or rebuild."
+}

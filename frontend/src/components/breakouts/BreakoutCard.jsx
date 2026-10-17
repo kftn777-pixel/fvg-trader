@@ -28,7 +28,7 @@ const Analysis = ({ ev }) => {
       <div data-testid="bo-card-tag" className="text-sm text-[#c084fc] mb-2">{ev.tag_label || a.tag}</div>
       <Row k="MAE (макс. против)" v={`${a.mae}R`} testId="bo-card-mae" />
       <Row k="MFE (макс. в пользу)" v={`${a.mfe}R`} testId="bo-card-mfe" />
-      {a.post != null && <Row k="Ход после выхода за тейк" v={`${a.post}R`} />}
+      {a.post != null && ["early_tp", "clean_win", "stop_hunt"].includes(a.tag) && <Row k="Ход за уровень тейка после выхода" v={`${a.post}R`} />}
       <Row k="Длительность" v={`${a.bars} свечей H4`} />
       <div className="text-[11px] text-neutral-500 mt-3 mb-1">Если бы:</div>
       {Object.entries(ev.cf_labels).map(([k, l]) => <Row key={k} k={l} v={<RValue r={a.cf?.[k]} />} testId={`bo-card-cf-${k}`} />)}
@@ -44,7 +44,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
   return (
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-[920px] bg-[#0a0a0a] border-[#262626] overflow-y-auto scroll-thin" data-testid="bo-card">
-        <SheetHeader>
+        <SheetHeader className="text-left">
           <div className="flex items-center gap-2 pr-8">
             <button data-testid="bo-card-prev" disabled={!onPrev} onClick={onPrev} className={nav}><ChevronLeft className="w-4 h-4" /></button>
             <button data-testid="bo-card-next" disabled={!onNext} onClick={onNext} className={nav}><ChevronRight className="w-4 h-4" /></button>
@@ -67,7 +67,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
                 <Row k="Первый H4 FVG" v={ev.fvg ? `${ev.fvg.dir === "bull" ? "бычий" : "медвежий"} ${fp(ev.fvg.bottom)}–${fp(ev.fvg.top)} · ${ev.agree ? "по сценарию" : "против"}` : "нет"} />
               </Block>
               <Block title="Сделка" testId="bo-card-trade">
-                {!tr ? <div className="text-sm text-neutral-500">Сделки нет — H4 FVG после пробоя не появился</div> : <>
+                {!tr ? <div className="text-sm text-neutral-500">{ev.status === "watching" ? "Сделки пока нет — жду первый H4 FVG после пробоя" : "Сделки нет — H4 FVG после пробоя не появился"}</div> : <>
                   <Row k="Статус" v={TR[tr.status] || tr.status} testId="bo-card-status" />
                   {tr.rr && <>
                     <Row k="Направление" v={tr.direction.toUpperCase()} />
