@@ -1,0 +1,31 @@
+{
+  "summary": "Tested breakout mute exclusion, filters, self-analysis and filter packages (apply/rollback/reject), plus the /self packages regression. Backend: 9/9 tests pass in the new test_bo_analysis_filters.py, which cross-checks results directly against Mongo. With 18 muted instruments, stats total.n is 690 (only non-muted instruments). Trades, equity length, the last equity value, entered and equity_entered all match Mongo. by_kind adds up to the total. by_symbol keeps the muted instruments with muted=true, sorted last. GET /api/breakouts excludes muted instruments; ?symbol=<muted> still returns them. GET /analysis returns filters, muted, total (475 trades, +83.44R), all (754, +10.43R), 8 leaks, 12 edges and 3 recommendations in {text,delta,severity}. POST propose returns rejected_auto with reason 'не прошёл проверку на последних 30% истории' and leaves config unchanged. Apply/rollback used inserted TEST packages. kinds=[continuation] makes stats false_break n=0 and analysis follows. Rollback restores the filters to defaults and muted exactly. A package that adds 1 muted instrument lowers total.n by that instrument's events, and rollback restores the 18 exactly. Repeated apply or rollback, reject on non-proposed, an unknown id → 409; a bad action → 422. UI /breakouts: bo-current-filters, bo-analysis-total, self-recommendations, bo-leaks, bo-edges and bo-packages render. The 18 muted rows have opacity-40 and are sorted last. bo-propose-button shows the toast. package-apply changes the filter chips and the stats panel (bs-n 690→69, kind-false 621→0). package-rollback restores them to 690/621, with status 'Откачен' and the 'Применить снова' button. package-reject gives 'Отклонён'. No page errors. /self: self-packages renders with its apply/rollback buttons; real engine packages were not clicked. Cleanup: the settings.breakout document was restored byte-for-byte (18 muted, no filters key). All test and UI-created bo_packages were deleted; only the original rejected_auto package remains. No Telegram or rebuild was called.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Breakout table vs filters", "issue": "GET /api/breakouts (the 'Пробои W фракталов' table) excludes muted instruments but ignores config.filters. With kinds=[continuation] applied, the stats show 69 breakouts but the table still lists false breaks. This may be intended, but it is inconsistent with the stats.", "affected_selectors": []}
+    ],
+    "design_issues": [
+      {"screen": "/breakouts self-analysis", "issues": ["The recommendations are in-sample (all trades), e.g. 'Отключить 5 убыточных инструментов +24.2R'. The proposed package with the same change is rejected out-of-sample (test 48.8R → 29.5R). Users may find this confusing. Consider labelling the recommendations 'по всей истории (in-sample)' or showing the OOS result next to them."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_bo_analysis_filters.py", "/app/test_reports/pytest/pytest_iter18.xml"],
+  "action_items": [
+    "Optional: decide whether GET /api/breakouts should also apply config.filters (bo_analysis.passes) to match the stats.",
+    "Optional: mark the recommendations as in-sample to avoid confusion with rejected OOS packages."
+  ],
+  "critical_code_review_comments": [
+    "passes(): with agree_only=true, breakouts that have no FVG are dropped even at the 'breakout count' level. min_rr does not drop events that have no trade. The semantics are slightly inconsistent; only 2 events have fvg=null now, so the impact is small.",
+    "_dims/_candidates access e['phase']['phase'] directly and would KeyError if phase is missing (0 such docs now). passes() handles this defensively; the others do not.",
+    "Once any apply/rollback happens, config gains a persistent 'filters' key. OK.",
+    "stats(raw=True) is not exposed through any endpoint. Fine."
+  ],
+  "updated_files": ["/app/backend/tests/test_bo_analysis_filters.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100%"},
+  "test_credentials": "No app auth",
+  "seed_data_creation": "Temporary TEST_* bo_packages were inserted and deleted. settings.breakout was restored exactly (18 muted, no filters).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest backend/tests/test_bo_analysis_filters.py -n 0. Its module fixture backs up settings.breakout via pymongo, restores it, and deletes any bo_packages created during the run. For UI apply/rollback, insert proposed packages into db.bo_packages (DB test_database). Never POST /api/breakouts/weekly or rebuild."
+}

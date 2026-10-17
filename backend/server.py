@@ -588,8 +588,10 @@ async def breakout_check(ticker: str = Query(..., min_length=2)):
 
 @api.get("/breakouts")
 async def breakout_list(limit: int = Query(100, le=500), symbol: Optional[str] = None):
-    q = {"symbol": symbol} if symbol else {"symbol": {"$nin": (await bo.config())["muted"]}}
-    return await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(limit)
+    cfg = await bo.config()
+    q = {"symbol": symbol} if symbol else {"symbol": {"$nin": cfg["muted"]}}
+    f = boa.filters(cfg)
+    return [e for e in await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(limit * 3) if boa.passes(e, f)][:limit]
 
 
 @api.get("/breakouts/status")

@@ -79,13 +79,15 @@ def _candidates(f, muted, train):
     return out
 
 
-def optimize(trades, f0, muted0):
+def optimize(trades, f0, muted0, allow_mute=True):
     train, test = _split(trades)
     f, muted, steps = dict(f0), list(muted0), []
     best = _score(train, f, muted)
     for _ in range(6):
         pick = None
         for key, val, label, add in _candidates(f, muted, train):
+            if key == "muted" and not allow_mute:
+                continue
             nf, nm = ({**f, key: val}, muted) if key != "muted" else (f, sorted(set(muted) | set(add)))
             sc = _score(train, nf, nm)
             if sc["n"] >= MIN_SAMPLE and sc["total_r"] > best["total_r"] + 1 and (not pick or sc["total_r"] > pick[0]["total_r"]):
@@ -111,14 +113,19 @@ def _leaks(trades):
 
 def _recs(trades, f, muted):
     base = _score(trades, f, muted)
+    train, test = _split(trades)
+    tb = _score(test, f, muted)
     out = []
-    for key, val, label, add in _candidates(f, muted, trades):
+    for key, val, label, add in _candidates(f, muted, train):
         nf, nm = ({**f, key: val}, muted) if key != "muted" else (f, sorted(set(muted) | set(add)))
         sc = _score(trades, nf, nm)
         d = round(sc["total_r"] - base["total_r"], 2)
         if sc["n"] >= MIN_SAMPLE and d > 0:
-            out.append({"text": f"{label}: {base['total_r']:+.1f}R → {sc['total_r']:+.1f}R ({d:+.1f}R), сделок {base['n']} → {sc['n']}, PF {base['pf']} → {sc['pf']}",
-                        "delta": d, "severity": "high" if d >= 10 else "mid"})
+            tc = _score(test, nf, nm)
+            ok = tc["total_r"] > tb["total_r"]
+            out.append({"text": f"{label}: вся история {base['total_r']:+.1f}R → {sc['total_r']:+.1f}R ({d:+.1f}R), сделок {base['n']} → {sc['n']}, PF {base['pf']} → {sc['pf']}"
+                                f" · последние 30%: {tb['total_r']:+.1f}R → {tc['total_r']:+.1f}R {'✓ подтверждается' if ok else '✗ не подтверждается'}",
+                        "delta": d, "oos_ok": ok, "severity": "high" if ok and d >= 10 else "mid"})
     return sorted(out, key=lambda r: -r["delta"])[:8]
 
 
@@ -154,6 +161,8 @@ async def propose(trigger="manual"):
     cfg, trades = await _load()
     f0, m0 = filters(cfg), cfg["muted"]
     res = optimize(trades, f0, m0)
+    if not res["cand"]["test"]["total_r"] > res["base"]["test"]["total_r"]:
+        res = optimize(trades, f0, m0, allow_mute=False)
     changes = [{"key": k, "label": LABELS[k], "from": _fmt(k, f0[k]), "to": _fmt(k, res["filters"][k])} for k in LABELS if res["filters"][k] != f0[k]]
     added = [x for x in res["muted"] if x not in m0]
     b, c = res["base"]["test"], res["cand"]["test"]

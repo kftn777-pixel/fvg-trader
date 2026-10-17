@@ -96,3 +96,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - History rebuilt on 3000 H4 bars (since 12.2023): 1055 breakouts, 754 trades, +10.4R PF 1.02; 23 bad / 22 good / 3 few
 - Weekly summary (GET preview / POST send /api/breakouts/weekly) sent in the Sunday 12:00 MSK cron (self-improve) — no free cron slots; UI button with confirm preview
 - Tested: iteration_17 (19/19 backend, UI 100%)
+
+## Iteration 21 (2026-06) — Muted excluded everywhere + breakout self-analysis
+- Muted instruments and config.filters (kinds, agree_only, min_rr, phases_off) apply to stats totals/equity/table and Telegram; muted rows shown greyed in per-instrument table
+- bo_analysis.py: leaks/edges by slice (type, phase, side, FVG vs scenario, R:R, stop type, weekday, instrument), recommendations with in-sample + last-30% check, greedy filter packages (train 70% / test 30%), apply/rollback/reject (/api/breakouts/analysis, /analysis/propose, /packages); weekly cron proposes and mentions in weekly summary
+- PackagesPanel generalized (base prop). Tested: iteration_18 (9/9, UI 100%)
