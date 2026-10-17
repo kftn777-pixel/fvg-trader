@@ -3,6 +3,7 @@ import logging
 import os
 import random
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -784,7 +785,7 @@ async def breakout_scan(bg: BackgroundTasks):
 
 
 @api.get("/breakouts/{bid}/chart.png")
-async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break", hd: bool = False):
+async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break", hd: bool = False, mt5: Optional[str] = None, download: bool = False):
     ev = await db.breakouts.find_one({"id": bid}, {"_id": 0})
     if not ev:
         raise HTTPException(404, "нет такого пробоя")
@@ -792,8 +793,19 @@ async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break", hd:
         h4, d, w = await bo._candles(ev["symbol"])
     except CandlesUnavailable as e:
         raise HTTPException(503, str(e))
-    img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev.get("fvg") if stage == "fvg" else None, hd)
-    return Response(img, media_type="image/png")
+    img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev.get("fvg") if stage == "fvg" else None, hd,
+                                    await mt5report.match_for(mt5, bid) if mt5 else None)
+    fn = f"{ev['name']}_{datetime.fromtimestamp(ev['bar_t'], timezone.utc):%Y%m%d_%H%M}{'_mt5' if mt5 else ''}.png".replace(" ", "_")
+    hdr = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}"} if download else {}
+    return Response(img, media_type="image/png", headers=hdr)
+
+
+@api.get("/breakouts/item/{bid}/mt5")
+async def breakout_item_mt5(bid: str, rid: str = Query(...)):
+    m = await mt5report.match_for(rid, bid)
+    if m is None:
+        raise HTTPException(404, "отчёт не найден")
+    return m
 
 
 @api.post("/engine/scan")

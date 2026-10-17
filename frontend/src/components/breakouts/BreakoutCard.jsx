@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Maximize2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Maximize2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { createPortal } from "react-dom";
 import { api, BACKEND_URL, PHASE_RU } from "@/lib/api";
 import { RValue } from "@/components/Primitives";
@@ -37,19 +37,40 @@ const Analysis = ({ ev }) => {
   );
 };
 
-const FullChart = ({ src, title, onClose }) => {
+const FullChart = ({ ev, onClose, onPrev, onNext }) => {
   const [zoom, setZoom] = useState(false);
+  const [reps, setReps] = useState([]);
+  const [rid, setRid] = useState("");
+  const [m, setM] = useState(null);
+  useEffect(() => { api.get("/mt5/reports").then((r) => setReps(r.data.filter((x) => x.app_symbol === ev.symbol))); }, [ev.symbol]);
+  useEffect(() => { setM(null); if (rid) api.get(`/breakouts/item/${encodeURIComponent(ev.id)}/mt5`, { params: { rid } }).then((r) => setM(r.data)); }, [rid, ev.id]);
   useEffect(() => {
-    const k = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); onClose(); } };
+    const k = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); onClose(); }
+      if (e.key === "ArrowLeft" && onPrev) { e.preventDefault(); onPrev(); }
+      if (e.key === "ArrowRight" && onNext) { e.preventDefault(); onNext(); }
+    };
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
-  }, [onClose]);
-  const b = "h-9 w-9 grid place-items-center bg-[#111]/90 border border-[#333] hover:border-neutral-400 text-white";
+  }, [onClose, onPrev, onNext]);
+  const q = `stage=${ev.fvg ? "fvg" : "break"}&hd=true${rid ? `&mt5=${rid}` : ""}`;
+  const src = `${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?${q}`;
+  const b = "h-9 min-w-9 px-2 flex items-center justify-center gap-1 bg-[#111] border border-[#333] hover:border-neutral-400 text-white text-xs disabled:opacity-30";
   return createPortal(
     <div data-testid="bo-chart-fullscreen" className="fixed inset-0 z-[1000] bg-black flex flex-col pointer-events-auto" onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-2 px-4 h-12 border-b border-[#222] shrink-0">
-        <span className="text-sm text-neutral-300 truncate">{title}</span>
-        <div className="ml-auto flex gap-2">
+        <button data-testid="bo-full-prev" disabled={!onPrev} onClick={onPrev} className={b} title="Предыдущая сделка (←)"><ChevronLeft className="w-4 h-4" /></button>
+        <button data-testid="bo-full-next" disabled={!onNext} onClick={onNext} className={b} title="Следующая сделка (→)"><ChevronRight className="w-4 h-4" /></button>
+        <span data-testid="bo-full-title" className="text-sm text-neutral-300 truncate ml-2">{ev.name} · пробой W фрактала {ev.side === "up" ? "↑" : "↓"} · {dt(ev.bar_t)}
+          {ev.trade?.result_r != null && <> · приложение <RValue r={ev.trade.result_r} /></>}</span>
+        {m && <span data-testid="bo-full-mt5-info" className="text-xs text-[#f97316] ml-2 truncate">{m.found ? `MT5 ${m.direction?.toUpperCase()} ${m.r != null ? `${m.r > 0 ? "+" : ""}${m.r}R` : ""} · сдвиг ${m.offset_h} ч` : "в отчёте MT5 нет совпадающей сделки"}</span>}
+        <div className="ml-auto flex gap-2 items-center">
+          {reps.length > 0 && (
+            <select data-testid="bo-full-mt5-select" value={rid} onChange={(e) => setRid(e.target.value)} className="h-9 bg-[#111] border border-[#333] px-2 text-xs text-white">
+              <option value="">Без MT5</option>{reps.map((r) => <option key={r.id} value={r.id}>MT5: {r.name}</option>)}
+            </select>
+          )}
+          <a data-testid="bo-full-download" href={`${src}&download=true`} download className={b} title="Скачать PNG"><Download className="w-4 h-4" />PNG</a>
           <button data-testid="bo-chart-zoom" onClick={() => setZoom((z) => !z)} className={b} title={zoom ? "Вписать в экран" : "Увеличить 1:1"}>{zoom ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}</button>
           <button data-testid="bo-chart-close" onClick={onClose} className={b} title="Закрыть (Esc)"><X className="w-4 h-4" /></button>
         </div>
@@ -102,8 +123,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
                 <Maximize2 className="w-3.5 h-3.5" />На весь экран
               </button>
             </div>
-            {full && <FullChart title={`${ev.name} · пробой W фрактала · ${dt(ev.bar_t)}`} onClose={() => setFull(false)}
-              src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?stage=${ev.fvg ? "fvg" : "break"}&hd=true`} />}
+            {full && <FullChart ev={ev} onClose={() => setFull(false)} onPrev={onPrev} onNext={onNext} />}
             {ev.entry_note && <EntryNote n={ev.entry_note} />}
             {ev.excluded.length > 0 && <div data-testid="bo-card-excluded" className="text-xs border-l-2 border-amber-500/60 pl-3 text-amber-200">Не входит в текущую статистику: {ev.excluded.join(", ")}</div>}
             <div className="grid md:grid-cols-2 gap-4">

@@ -176,3 +176,19 @@ async def compare(rid):
             "matched": len(both), "mt5_only": sum(1 for r in rows if r["match"] == "mt5_only"),
             "app_only": sum(1 for r in rows if r["match"] == "app_only"), "same_outcome": len(same),
             "match_rate": round(len(both) / max(len(mt), 1) * 100, 1), "rows": rows}
+
+
+async def match_for(rid, ev_id):
+    """MT5 trade matched to the given app breakout event, with times shifted to UTC by the report's median offset."""
+    c = await compare(rid)
+    if not c:
+        return None
+    offs = sorted(r["offset_h"] for r in c["rows"] if r["match"] == "both")
+    off = offs[len(offs) // 2] if offs else 0
+    row = next((r for r in c["rows"] if r["match"] == "both" and r["app"]["id"] == ev_id), None)
+    if not row:
+        return {"found": False, "offset_h": off}
+    t = row["mt5"]
+    sh = int(off * 3600)
+    return {"found": True, "offset_h": off, "direction": t["direction"], "entry": t["entry"], "exit": t["exit"], "sl": t["sl"], "tp": t["tp"],
+            "r": t["r"], "entry_t": t["entry_time"] - sh, "exit_t": (t["exit_time"] - sh) if t["exit_time"] else None, "report": c["report"]["name"]}

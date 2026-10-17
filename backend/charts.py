@@ -277,7 +277,7 @@ def render_w1(ctx, trades=None):
     return _png(fig)
 
 
-def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False):
+def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
     from analysis import fvgs, fractals
     tr0 = ev.get("trade") if fvg else None
     focus = (tr0 or {}).get("exit_t") or (fvg or {}).get("confirmed_t") or ev["bar_t"]
@@ -343,6 +343,24 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False):
         ax.plot([xe], [ye], marker="X", color=col, markersize=10, zorder=6)
         ax.annotate(f"выход {tr['result_r']:+.2f}R", (xe, ye), xytext=(xe - 2, ye), ha="right", va="center", fontsize=8, color=col,
                     bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+    if mt5 and mt5.get("found"):
+        mc = "#f97316"
+        if mt5.get("sl"):
+            ax.axhline(mt5["sl"], color=mc, linestyle=(0, (4, 3)), linewidth=1)
+            ax.text(len(view) * 0.5, mt5["sl"], f"MT5 стоп {mt5['sl']:.5g}", color=mc, fontsize=8, va="bottom", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+        if mt5.get("tp"):
+            ax.axhline(mt5["tp"], color=mc, linestyle=(0, (4, 3)), linewidth=1)
+            ax.text(len(view) * 0.5, mt5["tp"], f"MT5 тейк {mt5['tp']:.5g}", color=mc, fontsize=8, va="bottom", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+        if mt5["entry_t"] >= times[0]:
+            xm = _xi(times, mt5["entry_t"])
+            ax.plot([xm], [mt5["entry"]], marker="o", color=mc, markersize=9, markeredgecolor="#000000", zorder=8)
+            ax.annotate("ВХОД MT5", (xm, mt5["entry"]), xytext=(xm + 3, mt5["entry"]), fontsize=8, fontweight="bold", color="#ffffff", va="center",
+                        bbox={"facecolor": mc, "edgecolor": "none", "pad": 2}, zorder=8)
+        if mt5.get("exit_t") and mt5["exit_t"] >= times[0]:
+            xx = _xi(times, mt5["exit_t"])
+            ax.plot([xx], [mt5["exit"]], marker="X", color=mc, markersize=10, markeredgecolor="#000000", zorder=8)
+            ax.annotate(f"выход MT5 {mt5['r']:+.2f}R" if mt5.get("r") is not None else "выход MT5", (xx, mt5["exit"]), xytext=(xx + 3, mt5["exit"]),
+                        fontsize=8, color=mc, va="center", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1}, zorder=8)
     ph = ev["phase"]
     bias = " ↑" if ph.get("bias") == "up" else " ↓" if ph.get("bias") == "down" else ""
     ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",

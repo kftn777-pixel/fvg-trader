@@ -129,3 +129,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - dedupe(): two breakouts leading to the same trade counted once (stats, analysis, MT5 compare, Telegram)
 - Fullscreen breakout chart (HD 220dpi, fit / 1:1 zoom, Esc) from trade card
 - Tested: iteration_20 (13/13 backend, UI pass); fixes from its report applied
+
+## Iteration 27 (2026-06) — Fullscreen: MT5 overlay, ← → navigation, PNG download
+- Chart ?mt5=<report_id> overlays matched MT5 trade (orange entry/exit markers, SL/TP dashed; times shifted by median broker offset); GET /api/breakouts/item/{id}/mt5?rid=
+- Fullscreen viewer: ← → buttons + arrow keys across trades, MT5 report select (reports mapped to the same instrument), PNG download (?download=true → attachment)
+- Self-tested (screenshot + curl)
