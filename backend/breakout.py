@@ -4,6 +4,7 @@ import hashlib
 import logging
 import time
 from bisect import bisect_left, bisect_right
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from core import db, get_settings, save_settings, now_iso, PAIRS, PHASE_NAMES
 from candles import get_candles
@@ -46,7 +47,7 @@ def _dt(t):
 
 async def config():
     s = await get_settings()
-    return {"enabled": True, "symbols": DEFAULT_WATCH, "muted": [], **s.get("breakout", {})}
+    return {"enabled": True, "symbols": DEFAULT_WATCH, "muted": [], "fvg_min_atr": FVG_MIN_ATR, **s.get("breakout", {})}
 
 
 async def save_config(patch):
@@ -384,7 +385,9 @@ def _cb(i):
 
 async def backfill(sym, h4, d, w, P, bars=84):
     """Silent history (no Telegram). Live events are never overwritten."""
-    evs = await asyncio.to_thread(_history, sym, h4, d, w, None, bars)
+    mult = (await config())["fvg_min_atr"]
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, mult, bars)
     for ev in evs:
         await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
         await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
@@ -449,7 +452,7 @@ async def scan_symbol(sym, P):
         await db.breakout_state.update_one({"_id": sym}, {"$set": {"idle_until": now + 1800}}, upsert=True)
         return 0
     sent = 0
-    min_size = None
+    min_size = (await config())["fvg_min_atr"]
     if not st.get("last_t"):
         await backfill(sym, h4, d, w, P)
     else:
@@ -598,6 +601,49 @@ async def send_weekly():
     text = await weekly_text()
     await _send_text(text)
     return text
+
+
+def _variant(args):
+    sym, h4, d, w, mult, bars = args
+    return [{"symbol": e["symbol"], "kind": e["kind"], "phase": e["phase"], "direction": e["direction"], "fvg": e.get("fvg"),
+             "trade": e.get("trade"), "bar_t": e["bar_t"], "id": e["id"]} for e in _history(sym, h4, d, w, mult, bars)]
+
+
+async def compare_thresholds(values=(0.0, 0.1, 0.2, 0.3, 0.5), bars=3000):
+    """Re-runs breakout history for several H4 FVG size thresholds (nothing is saved to events)."""
+    from bo_analysis import passes, filters, _split
+    _state.update(thr_running=True, thr_done=0, thr_total=0)
+    try:
+        cfg = await config()
+        f, muted = filters(cfg), cfg["muted"]
+        _state["thr_total"] = len(cfg["symbols"])
+        res = {v: [] for v in values}
+        loop = asyncio.get_running_loop()
+        with ProcessPoolExecutor(max_workers=2) as pool:
+            for sym in cfg["symbols"]:
+                try:
+                    h4, d, w = await _candles(sym, bars + 100)
+                    outs = await asyncio.gather(*(loop.run_in_executor(pool, _variant, (sym, h4, d, w, v, bars)) for v in values))
+                    for v, evs in zip(values, outs):
+                        res[v] += evs
+                except Exception as e:  # noqa: BLE001
+                    log.warning("thresholds %s: %s", sym, e)
+                _state["thr_done"] += 1
+        rows = []
+        for v, evs in res.items():
+            closed = sorted([e for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")], key=lambda e: e["bar_t"])
+            act = [e for e in closed if passes(e, f, muted)]
+            _, test = _split(closed)
+            rows.append({"mult": v, "events": len(evs), "fvg": sum(1 for e in evs if e.get("fvg")),
+                         "all": metrics([e["trade"]["result_r"] for e in closed]),
+                         "active": metrics([e["trade"]["result_r"] for e in act]),
+                         "active_test": metrics([e["trade"]["result_r"] for e in test if passes(e, f, muted)])})
+        doc = {"at": now_iso(), "rows": rows, "current": cfg["fvg_min_atr"], "muted": len(muted), "bars": bars}
+        await db.bo_thresholds.insert_one(dict(doc))
+        doc.pop("_id", None)
+        return doc
+    finally:
+        _state["thr_running"] = False
 
 
 def status():

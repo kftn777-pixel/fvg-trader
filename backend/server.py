@@ -29,6 +29,7 @@ import selfanalysis as sa
 import selfimprove as si
 import breakout as bo
 import bo_analysis as boa
+import mt5report
 from charts import render_breakout
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -560,6 +561,7 @@ async def self_package_action(pid: str, action: Literal["apply", "rollback", "re
 
 class BreakoutConfig(BaseModel):
     enabled: Optional[bool] = None
+    fvg_min_atr: Optional[float] = Field(None, ge=0, le=2)
     symbols: Optional[List[str]] = None
     muted: Optional[List[str]] = None
 
@@ -648,7 +650,7 @@ async def breakout_mt5():
     f = boa.filters(cfg)
     b = lambda v: "true" if v else "false"  # noqa: E731
     src = (ROOT / "mql5" / "FVG_WFractal_Breakout.mq5").read_text(encoding="utf-8")
-    for k, v in {"GENERATED": now_iso()[:16], "MIN_RR": f"{max(f['min_rr'], bo.MIN_RR):.1f}", "FVG_ATR": f"{bo.FVG_MIN_ATR:.2f}",
+    for k, v in {"GENERATED": now_iso()[:16], "MIN_RR": f"{max(f['min_rr'], bo.MIN_RR):.1f}", "FVG_ATR": f"{cfg['fvg_min_atr']:.2f}",
                  "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]),
                  "SKIP_TREND": b("trend" in f["phases_off"]), "SKIP_CORR": b("correction" in f["phases_off"]),
                  "SKIP_RANGE": b("range" in f["phases_off"]), "SKIP_UNDEF": b("undefined" in f["phases_off"])}.items():
@@ -706,6 +708,59 @@ async def breakout_package_action(pid: str, action: Literal["apply", "rollback",
     if not res:
         raise HTTPException(409, "действие недоступно для пакета в текущем статусе")
     return {"status": "ok", "package": res if isinstance(res, dict) else None}
+
+
+@api.post("/mt5/reports")
+async def mt5_upload(file: UploadFile = File(...), app_symbol: Optional[str] = Form(None)):
+    raw = await file.read()
+    if len(raw) > 30 * 1024 * 1024:
+        raise HTTPException(413, "файл больше 30 МБ")
+    try:
+        doc = await mt5report.save(file.filename, raw, app_symbol or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {k: v for k, v in doc.items() if k != "trades"} | {"trades": len(doc["trades"])}
+
+
+@api.get("/mt5/reports")
+async def mt5_reports():
+    return await db.mt5_reports.find({}, {"_id": 0, "trades": 0}).sort("uploaded_at", -1).to_list(100)
+
+
+@api.get("/mt5/reports/{rid}/compare")
+async def mt5_compare(rid: str):
+    res = await mt5report.compare(rid)
+    if not res:
+        raise HTTPException(404, "отчёт не найден")
+    return res
+
+
+@api.patch("/mt5/reports/{rid}")
+async def mt5_set_symbol(rid: str, app_symbol: str = Query(...)):
+    r = await db.mt5_reports.update_one({"id": rid}, {"$set": {"app_symbol": app_symbol}})
+    if not r.matched_count:
+        raise HTTPException(404, "отчёт не найден")
+    return {"status": "ok"}
+
+
+@api.delete("/mt5/reports/{rid}")
+async def mt5_delete(rid: str):
+    await db.mt5_reports.delete_one({"id": rid})
+    return {"status": "ok"}
+
+
+@api.get("/breakouts/thresholds")
+async def breakout_thresholds():
+    return await db.bo_thresholds.find_one({}, {"_id": 0}, sort=[("at", -1)])
+
+
+@api.post("/breakouts/thresholds/run")
+async def breakout_thresholds_run(bg: BackgroundTasks):
+    if bo.status().get("thr_running") or bo.status().get("rebuilding"):
+        raise HTTPException(409, "сравнение или пересчёт уже идёт")
+    bo._state["thr_running"] = True
+    bg.add_task(bo.compare_thresholds)
+    return {"status": "started"}
 
 
 @api.post("/breakouts/rebuild")

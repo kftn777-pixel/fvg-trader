@@ -7,6 +7,8 @@ import { Watchlist } from "@/components/breakouts/Watchlist";
 import { BreakoutTrades } from "@/components/breakouts/BreakoutTrades";
 import { BreakoutStats } from "@/components/breakouts/BreakoutStats";
 import { BreakoutAnalysis } from "@/components/breakouts/BreakoutAnalysis";
+import { ThresholdCompare } from "@/components/breakouts/ThresholdCompare";
+import { Mt5Report } from "@/components/breakouts/Mt5Report";
 
 export default function Breakouts() {
   const [cfg, setCfg] = useState(null);
@@ -16,10 +18,10 @@ export default function Breakouts() {
     .then(([a, c]) => { setCfg(a.data); setSt(c.data); setTick((x) => x + 1); }), []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (!st?.running && !st?.rebuilding) return undefined;
+    if (!st?.running && !st?.rebuilding && !st?.thr_running) return undefined;
     const id = setInterval(load, 3000);
     return () => clearInterval(id);
-  }, [st?.running, st?.rebuilding, load]);
+  }, [st?.running, st?.rebuilding, st?.thr_running, load]);
   const rebuild = async () => {
     try { await api.post("/breakouts/rebuild", null, { params: { bars: 3000 } }); toast("Пересчёт истории на 3000 свечей H4 запущен (~2–4 мин)"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
   };
@@ -59,6 +61,8 @@ export default function Breakouts() {
       </div>
       <BreakoutStats tick={tick} muted={cfg.muted || []} onSave={save} onReload={load} />
       <BreakoutAnalysis onChanged={load} />
+      <ThresholdCompare status={st} onApplied={load} />
+      <Mt5Report symbols={cfg.symbols.map((x) => ({ symbol: x, name: cfg.names?.[x] || x }))} />
       <BreakoutTrades tick={tick} />
       <Watchlist cfg={cfg} onSave={save} />
     </div>

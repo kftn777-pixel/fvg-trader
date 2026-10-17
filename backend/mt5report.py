@@ -1,0 +1,177 @@
+"""MetaTrader 5 Strategy Tester report (HTML) parser + comparison with app breakout trades."""
+import re
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from core import db, new_id, now_iso
+from stats import metrics
+import breakout as bo
+
+H4 = 4 * 3600
+MATCH_WINDOW = 10 * 3600
+
+
+class _Rows(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.rows, self._row, self._cell = [], None, None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._cell = []
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._row is not None and self._cell is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def _decode(raw):
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1251", errors="replace")
+
+
+def _num(s):
+    s = (s or "").replace("\xa0", "").replace(" ", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _ts(s):
+    for fmt in ("%Y.%m.%d %H:%M:%S", "%Y.%m.%d %H:%M"):
+        try:
+            return int(datetime.strptime(s.strip(), fmt).replace(tzinfo=timezone.utc).timestamp())
+        except ValueError:
+            continue
+    return None
+
+
+def _table(rows, must):
+    """Returns (header, data rows) for the first header row containing all `must` alternatives."""
+    for i, r in enumerate(rows):
+        low = [c.lower() for c in r]
+        if all(any(m in c for c in low for m in alts) for alts in must):
+            out = []
+            for r2 in rows[i + 1:]:
+                if len(r2) != len(r):
+                    if out:
+                        break
+                    continue
+                out.append(r2)
+            return low, out
+    return None, []
+
+
+def _col(h, *names):
+    return next((i for i, c in enumerate(h) if any(c == n or c.startswith(n) for n in names)), None)
+
+
+def parse(raw):
+    rows = _Rows()
+    rows.feed(_decode(raw))
+    rows = [r for r in rows.rows if r]
+    dh, deals = _table(rows, [("deal", "сделка"), ("direction", "направление"), ("profit", "прибыль")])
+    if not dh:
+        raise ValueError("в отчёте не найдена таблица сделок (Deals / Сделки) — сохраните отчёт тестера как HTML")
+    oh, orders = _table(rows, [("order", "ордер"), ("s / l", "s/l"), ("state", "состояние")])
+    c = {k: _col(dh, *v) for k, v in {"time": ("time", "время"), "symbol": ("symbol", "символ"), "type": ("type", "тип"),
+                                         "dir": ("direction", "направление"), "price": ("price", "цена"), "order": ("order", "ордер"),
+                                         "profit": ("profit", "прибыль"), "comment": ("comment", "коммент")}.items()}
+    sl_by_order = {}
+    if oh:
+        oc, sc, tc = _col(oh, "order", "ордер"), _col(oh, "s / l", "s/l"), _col(oh, "t / p", "t/p")
+        for r in orders:
+            sl_by_order[r[oc]] = (_num(r[sc]), _num(r[tc]) if tc is not None else None)
+    trades, open_ = [], {}
+    for r in deals:
+        d = r[c["dir"]].lower()
+        sym = r[c["symbol"]]
+        if not sym:
+            continue
+        if d in ("in", "вход"):
+            sl, tp = sl_by_order.get(r[c["order"]], (None, None))
+            open_.setdefault(sym, []).append({"symbol": sym, "direction": "long" if r[c["type"]].lower() in ("buy", "покупка") else "short",
+                                               "entry_time": _ts(r[c["time"]]), "entry": _num(r[c["price"]]), "sl": sl, "tp": tp,
+                                               "comment": r[c["comment"]] if c["comment"] is not None else ""})
+        elif d in ("out", "выход", "in/out") and open_.get(sym):
+            t = open_[sym].pop(0)
+            t.update(exit_time=_ts(r[c["time"]]), exit=_num(r[c["price"]]), profit=_num(r[c["profit"]]))
+            risk = abs(t["entry"] - t["sl"]) if t["sl"] else None
+            t["r"] = round((t["exit"] - t["entry"]) / risk * (1 if t["direction"] == "long" else -1), 3) if risk else None
+            trades.append(t)
+    if not trades:
+        raise ValueError("в отчёте нет закрытых сделок")
+    return trades
+
+
+def _base(s):
+    return re.sub(r"[^A-Z0-9]", "", s.split(":")[-1].upper())
+
+
+async def save(name, raw, app_symbol=None):
+    trades = parse(raw)
+    mt5_sym = trades[0]["symbol"]
+    if not app_symbol:
+        cfg = await bo.config()
+        b = _base(mt5_sym)
+        app_symbol = next((s for s in cfg["symbols"] if _base(s) == b or b.startswith(_base(s)) or _base(s).startswith(b)), None)
+    doc = {"id": new_id(), "name": name, "uploaded_at": now_iso(), "mt5_symbol": mt5_sym, "app_symbol": app_symbol,
+           "trades": trades, "summary": metrics([t["r"] for t in trades if t["r"] is not None]),
+           "profit": round(sum(t["profit"] or 0 for t in trades), 2)}
+    await db.mt5_reports.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return doc
+
+
+async def compare(rid):
+    rep = await db.mt5_reports.find_one({"id": rid}, {"_id": 0})
+    if not rep:
+        return None
+    mt = rep["trades"]
+    t0, t1 = min(t["entry_time"] for t in mt) - 86400, max(t["exit_time"] or t["entry_time"] for t in mt) + 86400
+    app = [e for e in await db.breakouts.find({"symbol": rep["app_symbol"], "trade.rr": {"$ne": None}}, {"_id": 0}).to_list(5000)
+           if t0 <= e["trade"]["entry_t"] + H4 <= t1]
+    used, rows = set(), []
+    for t in mt:
+        best = None
+        for e in app:
+            if e["id"] in used or e["trade"]["direction"] != t["direction"]:
+                continue
+            dt = abs(t["entry_time"] - (e["trade"]["entry_t"] + H4))
+            if dt <= MATCH_WINDOW and (not best or dt < best[0]):
+                best = (dt, e)
+        if best:
+            e = best[1]
+            used.add(e["id"])
+            rows.append({"match": "both", "mt5": t, "app": {"id": e["id"], "entry_t": e["trade"]["entry_t"], "entry": e["trade"]["entry"],
+                         "sl": e["trade"]["sl"], "tp": e["trade"]["tp"], "status": e["trade"]["status"], "r": e["trade"]["result_r"]},
+                         "offset_h": round((t["entry_time"] - e["trade"]["entry_t"] - H4) / 3600, 1)})
+        else:
+            rows.append({"match": "mt5_only", "mt5": t, "app": None})
+    for e in app:
+        if e["id"] not in used:
+            rows.append({"match": "app_only", "mt5": None, "app": {"id": e["id"], "entry_t": e["trade"]["entry_t"], "entry": e["trade"]["entry"],
+                         "sl": e["trade"]["sl"], "tp": e["trade"]["tp"], "status": e["trade"]["status"], "r": e["trade"]["result_r"]}})
+    rows.sort(key=lambda r: (r["mt5"] or {}).get("entry_time") or (r["app"]["entry_t"] + H4))
+    both = [r for r in rows if r["match"] == "both"]
+    same = [r for r in both if r["app"]["r"] is not None and r["mt5"]["r"] is not None and (r["app"]["r"] > 0) == (r["mt5"]["r"] > 0)]
+    return {"report": {k: rep[k] for k in ("id", "name", "uploaded_at", "mt5_symbol", "app_symbol", "summary", "profit")},
+            "mt5": metrics([t["r"] for t in mt if t["r"] is not None]),
+            "app": metrics([e["trade"]["result_r"] for e in app if e["trade"]["result_r"] is not None]),
+            "matched": len(both), "mt5_only": sum(1 for r in rows if r["match"] == "mt5_only"),
+            "app_only": sum(1 for r in rows if r["match"] == "app_only"), "same_outcome": len(same),
+            "match_rate": round(len(both) / max(len(mt), 1) * 100, 1), "rows": rows}
