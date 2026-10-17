@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { Bell, BellOff, Send } from "lucide-react";
+import { toast } from "sonner";
+import { errMsg } from "@/lib/api";
 import { api } from "@/lib/api";
 import { Panel, Metric, RValue } from "@/components/Primitives";
 import { BreakoutEquity } from "@/components/breakouts/BreakoutEquity";
@@ -18,12 +21,21 @@ const KindRow = ({ label, a, testId }) => (
   </div>
 );
 
-export const BreakoutStats = ({ tick }) => {
+export const BreakoutStats = ({ tick, muted = [], onSave, onReload }) => {
   const [src, setSrc] = useState("all");
   const [d, setD] = useState(null);
   useEffect(() => { api.get("/breakouts/stats", { params: { source: src } }).then((r) => setD(r.data)); }, [src, tick]);
   if (!d) return null;
   const t = d.total;
+  const badN = d.by_symbol.filter((r) => r.quality === "bad" && !muted.includes(r.symbol)).length;
+  const toggle = (sym) => onSave({ muted: muted.includes(sym) ? muted.filter((x) => x !== sym) : [...muted, sym] });
+  const muteBad = async () => {
+    try { const r = await api.post("/breakouts/mute-bad"); toast.success(`Без сигналов: ${r.data.muted.length} инструм.`); onReload(); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const weekly = async () => {
+    try { await api.post("/breakouts/weekly"); toast.success("Итог недели отправлен в Telegram"); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const btn = "flex items-center gap-1.5 h-8 px-3 text-xs rounded-sm border transition-colors disabled:opacity-40";
   return (
     <>
     <BreakoutEquity all={d.equity} entered={d.equity_entered} />
@@ -39,6 +51,11 @@ export const BreakoutStats = ({ tick }) => {
         <Metric testId="bs-total" label="Итог" value={`${t.r.total_r}R`} tone={t.r.total_r > 0 ? "text-emerald-400" : t.r.total_r < 0 ? "text-red-400" : ""} sub={`PF ${t.r.pf} · ожид. ${t.r.expectancy}`} />
         <Metric testId="bs-entered" label="Вы вошли" value={d.entered.trades} sub={d.entered.trades ? `${d.entered.r.total_r}R · тейк ${d.entered.tp_rate}%` : "кнопка «Вошёл» в Telegram"} />
       </div>
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <button data-testid="bs-mute-bad" disabled={!badN} onClick={muteBad} className={`${btn} border-red-500/50 text-red-300 hover:bg-red-500/10`}><BellOff className="w-3.5 h-3.5" />Отключить сигналы с плохой историей ({badN})</button>
+        {muted.length > 0 && <button data-testid="bs-unmute-all" onClick={() => onSave({ muted: [] })} className={`${btn} border-[#262626] text-neutral-300 hover:border-neutral-500`}><Bell className="w-3.5 h-3.5" />Включить все ({muted.length} откл.)</button>}
+        <button data-testid="bs-weekly-send" onClick={weekly} className={`${btn} border-[#262626] text-neutral-300 hover:border-neutral-500 ml-auto`}><Send className="w-3.5 h-3.5" />Итог недели в Telegram</button>
+      </div>
       <div className="grid md:grid-cols-2 gap-3 mb-4">
         <KindRow testId="bs-kind-cont" label="Продолжение" a={d.by_kind.continuation} />
         <KindRow testId="bs-kind-false" label="Ложный пробой" a={d.by_kind.false_break} />
@@ -47,9 +64,9 @@ export const BreakoutStats = ({ tick }) => {
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-[#0f0f0f]"><tr className="text-[11px] uppercase tracking-wider text-neutral-500 text-left">
             <th className="py-1 font-normal">Инструмент</th><th className="font-normal text-right">Пробоев</th><th className="font-normal text-right">По сценарию</th>
-            <th className="font-normal text-right">Сделок</th><th className="font-normal text-right">Тейк до стопа</th><th className="font-normal text-right">Ср. R</th><th className="font-normal text-right">Итог</th>
+            <th className="font-normal text-right">Сделок</th><th className="font-normal text-right">Тейк до стопа</th><th className="font-normal text-right">Ср. R</th><th className="font-normal text-right">Итог</th><th className="font-normal text-right">Сигналы</th>
           </tr></thead>
-          <tbody>{d.by_symbol.length === 0 && <tr><td colSpan={7} className="py-4 text-sm text-neutral-500" data-testid="bs-empty">Нет пробоев в этом источнике.</td></tr>}
+          <tbody>{d.by_symbol.length === 0 && <tr><td colSpan={8} className="py-4 text-sm text-neutral-500" data-testid="bs-empty">Нет пробоев в этом источнике.</td></tr>}
             {d.by_symbol.map((r) => (
             <tr key={r.symbol} data-testid={`bs-row-${r.symbol}`} className="border-t border-[#1a1a1a]">
               <td className="py-1.5">{r.name} <span data-testid={`bs-quality-${r.symbol}`} className={`ml-1 font-mono text-[9px] uppercase px-1 py-0.5 border ${Q[r.quality][1]}`}>{Q[r.quality][0]}</span></td>
@@ -59,11 +76,17 @@ export const BreakoutStats = ({ tick }) => {
               <td className="text-right"><Pct v={r.tp_rate} n={r.trades} /> <span className="text-[10px] text-neutral-600">{r.tp}/{r.trades}</span></td>
               <td className="text-right font-mono text-xs text-neutral-400">{r.r.avg_r}</td>
               <td className="text-right text-xs"><RValue r={r.r.total_r} /></td>
+              <td className="text-right">
+                <button data-testid={`bs-mute-${r.symbol}`} onClick={() => toggle(r.symbol)} title={muted.includes(r.symbol) ? "Включить сигналы" : "Отключить сигналы"}
+                  className={`inline-flex items-center gap-1 text-[11px] ${muted.includes(r.symbol) ? "text-red-400" : "text-neutral-500 hover:text-white"}`}>
+                  {muted.includes(r.symbol) ? <><BellOff className="w-3.5 h-3.5" />выкл</> : <Bell className="w-3.5 h-3.5" />}
+                </button>
+              </td>
             </tr>
           ))}</tbody>
         </table>
       </div>
-      <p className="text-[11px] text-neutral-600 mt-3">«По сценарию» — от закрытия пробойной свечи цена прошла 1R (ATR H4) в сторону сценария раньше, чем 1R против. Сделка: вход по рынку на закрытии свечи, подтвердившей первый H4 FVG; стоп за ближайшим H4 фракталом; тейк — ближайший D/W имбаланс по направлению FVG не ближе 1.5R (ближние пропускаются). Метка «плохая история» — от 10 закрытых сделок с отрицательным матожиданием; она же приходит в Telegram. Эти сделки считаются отдельно от основной статистики и не влияют на риск-лимиты.</p>
+      <p className="text-[11px] text-neutral-600 mt-3">«По сценарию» — от закрытия пробойной свечи цена прошла 1R (ATR H4) в сторону сценария раньше, чем 1R против. Сделка: вход по рынку на закрытии свечи, подтвердившей первый H4 FVG; стоп за ближайшим H4 фракталом; тейк — ближайший D/W имбаланс по направлению FVG не ближе 1.5R (ближние пропускаются). Метка «плохая история» — от 10 закрытых сделок с отрицательным матожиданием; она же приходит в Telegram. Отключённые инструменты продолжают считаться в статистике, но сигналы по ним в Telegram не приходят; итог недели — по воскресеньям в 12:00 МСК. Эти сделки считаются отдельно от основной статистики и не влияют на риск-лимиты.</p>
     </Panel>
     </>
   );

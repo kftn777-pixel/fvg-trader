@@ -29,7 +29,7 @@ crons:
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
   - name: self-improve
-    description: "Еженедельный подбор пакета улучшений движка (walk-forward) + отчёт самоанализа в Telegram"
+    description: "Воскресенье: итог недели по пробоям W фракталов + подбор пакета улучшений движка + отчёт самоанализа в Telegram"
     cron: "0 12 * * 0"
     timezone: "Europe/Moscow"
     endpoint: "{{BASE_URL}}/api/cron/self-improve"

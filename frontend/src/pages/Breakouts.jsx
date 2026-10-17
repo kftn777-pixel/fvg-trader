@@ -22,7 +22,7 @@ export default function Breakouts() {
     return () => clearInterval(id);
   }, [st?.running, st?.rebuilding, load]);
   const rebuild = async () => {
-    try { await api.post("/breakouts/rebuild", null, { params: { bars: 1500 } }); toast("Пересчёт истории запущен (~1–2 мин)"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
+    try { await api.post("/breakouts/rebuild", null, { params: { bars: 3000 } }); toast("Пересчёт истории на 3000 свечей H4 запущен (~2–4 мин)"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
   };
   const save = async (patch) => {
     try { await api.put("/breakouts/config", patch); await load(); } catch (e) { toast.error(errMsg(e)); throw e; }
@@ -53,7 +53,7 @@ export default function Breakouts() {
       <div data-testid="breakout-last-run" className="font-mono text-[11px] text-neutral-500">
         {st?.last ? `Последний скан: ${fmtDate(st.last.at)} · инструментов ${st.last.symbols} · отправлено ${st.last.sent}${Object.keys(st.last.errors || {}).length ? ` · ошибок ${Object.keys(st.last.errors).length}: ${Object.keys(st.last.errors).join(", ")}` : ""}` : "Сканер ещё не запускался"}
       </div>
-      <BreakoutStats tick={tick} />
+      <BreakoutStats tick={tick} muted={cfg.muted || []} onSave={save} onReload={load} />
       <BreakoutTable items={items} />
       {items.length >= limit && limit < 500 && (
         <button data-testid="breakout-more-button" onClick={() => setLimit((x) => Math.min(x + 200, 500))} className="w-full h-9 border border-[#262626] text-sm text-neutral-400 hover:text-white hover:border-neutral-500 transition-colors">Показать ещё</button>

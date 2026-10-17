@@ -475,6 +475,10 @@ async def _cron_accept(request: Request, job: str):
 
 
 async def _weekly_self(rid):
+    try:
+        await bo.send_weekly()
+    except Exception as e:  # noqa: BLE001
+        log.warning("weekly breakout summary: %s", e)
     pkg = await si.propose("cron")
     doc = await sa.analyze("all", rid)
     if doc:
@@ -555,6 +559,7 @@ async def self_package_action(pid: str, action: Literal["apply", "rollback", "re
 class BreakoutConfig(BaseModel):
     enabled: Optional[bool] = None
     symbols: Optional[List[str]] = None
+    muted: Optional[List[str]] = None
 
 
 @api.get("/breakouts/config")
@@ -565,8 +570,9 @@ async def breakout_config():
 @api.put("/breakouts/config")
 async def breakout_config_save(body: BreakoutConfig):
     patch = body.model_dump(exclude_none=True)
-    if "symbols" in patch:
-        patch["symbols"] = list(dict.fromkeys(x.strip().upper() for x in patch["symbols"] if x.strip()))
+    for k in ("symbols", "muted"):
+        if k in patch:
+            patch[k] = list(dict.fromkeys(x.strip().upper() for x in patch[k] if x.strip()))
     return await bo.save_config(patch)
 
 
@@ -595,8 +601,25 @@ async def breakout_stats(source: Literal["all", "live", "history"] = "all"):
     return await bo.stats(source)
 
 
+@api.post("/breakouts/mute-bad")
+async def breakout_mute_bad():
+    bad = await bo.bad_symbols()
+    cfg = await bo.config()
+    return await bo.save_config({"muted": sorted(set(cfg["muted"]) | set(bad))})
+
+
+@api.get("/breakouts/weekly")
+async def breakout_weekly_preview():
+    return {"text": await bo.weekly_text()}
+
+
+@api.post("/breakouts/weekly")
+async def breakout_weekly_send():
+    return {"text": await bo.send_weekly()}
+
+
 @api.post("/breakouts/rebuild")
-async def breakout_rebuild(bg: BackgroundTasks, bars: int = Query(1500, ge=200, le=5000)):
+async def breakout_rebuild(bg: BackgroundTasks, bars: int = Query(3000, ge=200, le=5000)):
     if bo.status().get("rebuilding"):
         raise HTTPException(409, "история уже пересчитывается")
     bo._state["rebuilding"] = True

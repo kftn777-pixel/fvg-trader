@@ -45,7 +45,7 @@ def _dt(t):
 
 async def config():
     s = await get_settings()
-    return {"enabled": True, "symbols": DEFAULT_WATCH, **s.get("breakout", {})}
+    return {"enabled": True, "symbols": DEFAULT_WATCH, "muted": [], **s.get("breakout", {})}
 
 
 async def save_config(patch):
@@ -348,7 +348,7 @@ async def backfill(sym, h4, d, w, P, bars=84):
     return len(evs)
 
 
-async def rebuild(bars=1500):
+async def rebuild(bars=3000):
     """Recomputes the statistical history for all instruments (backfill events only)."""
     _state.update(rebuilding=True, rb_done=0, rb_total=0)
     try:
@@ -370,6 +370,8 @@ async def rebuild(bars=1500):
 
 async def _notify(ev, notes, h4, d, w):
     from charts import render_breakout
+    if ev["symbol"] in (await config())["muted"]:
+        return
     tr = ev.get("trade") or {}
     for nt in notes:
         if nt == "fvg":
@@ -407,6 +409,8 @@ async def scan_symbol(sym, P):
                 continue
             ev.update(status="watching", created_at=now_iso(), id=ev["_id"], cb=_cb(ev["_id"]))
             await db.breakouts.insert_one(dict(ev))
+            if sym in (await config())["muted"]:
+                continue
             img = await asyncio.to_thread(render_breakout, sym, ev["name"], h4, d, w, ev)
             mid = await _send(img, caption(ev) + "\n\n" + await history_note(sym, ev["_id"]))
             await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"tg_message_id": mid}})
@@ -495,6 +499,43 @@ async def scan(run_id=None):
         await db.breakout_runs.insert_one(dict(doc))
         doc.pop("_id", None)
         return doc
+
+
+async def bad_symbols():
+    return [r["symbol"] for r in (await stats())["by_symbol"] if r["quality"] == "bad"]
+
+
+async def weekly_text():
+    since = time.time() - 7 * 86400
+    evs = await db.breakouts.find({"$or": [{"bar_t": {"$gte": since}}, {"trade.exit_t": {"$gte": since}}]}, {"_id": 0}).to_list(5000)
+    new = [e for e in evs if e["bar_t"] >= since]
+    closed = [e for e in evs if (e.get("trade") or {}).get("exit_t") and e["trade"]["exit_t"] >= since and e["trade"]["status"] in ("tp", "sl", "timeout")]
+    a, me = _agg(closed), _agg([e for e in closed if e.get("user") == "entered"])
+    open_ = await db.breakouts.count_documents({"trade.status": "open"})
+    per = {}
+    for e in closed:
+        per[e["name"]] = per.get(e["name"], 0) + e["trade"]["result_r"]
+    best = sorted(per.items(), key=lambda x: -x[1])
+    cfg = await config()
+    lines = ["<b>📅 Пробои W фракталов · итог недели</b>", "",
+             f"Новых пробоев: {len(new)} (продолжение {sum(1 for e in new if e['kind'] == 'continuation')}, ложный {sum(1 for e in new if e['kind'] == 'false_break')})",
+             f"С первым H4 FVG: {sum(1 for e in new if e.get('fvg'))}",
+             f"Закрыто сделок: {a['trades']} · тейк {a['tp']} ({a['tp_rate']}%) · стоп {a['sl']} · итог <b>{a['r']['total_r']:+.2f}R</b>",
+             f"Вы вошли: {me['trades']} · тейк {me['tp']} · стоп {me['sl']} · итог <b>{me['r']['total_r']:+.2f}R</b>",
+             f"Открыто сейчас: {open_}"]
+    if best:
+        top = ", ".join(f"{n} {r:+.1f}R" for n, r in best[:3] if r > 0) or "—"
+        low = ", ".join(f"{n} {r:+.1f}R" for n, r in best[::-1][:3] if r < 0) or "—"
+        lines += ["", f"Лучшие: {top}", f"Худшие: {low}"]
+    if cfg["muted"]:
+        lines += ["", f"🔇 Без сигналов (плохая история): {', '.join(label(x) for x in cfg['muted'])}"]
+    return "\n".join(lines)
+
+
+async def send_weekly():
+    text = await weekly_text()
+    await _send_text(text)
+    return text
 
 
 def status():
