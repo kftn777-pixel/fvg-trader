@@ -122,7 +122,7 @@ def first_fvg(h4, ev, min_size):
         return None, 0
     for i in range(max(idx, 1) + 1, min(len(h4), idx + FOLLOW_BARS + 1)):
         a, m, b = h4[i - 2], h4[i - 1], h4[i]
-        if m["t"] < ev["bar_t"]:
+        if a["t"] < ev["bar_t"]:
             continue
         if b["l"] > a["h"] and b["l"] - a["h"] > min_size:
             return {"dir": "bull", "top": b["l"], "bottom": a["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
@@ -341,7 +341,7 @@ def _cb(i):
 
 async def backfill(sym, h4, d, w, P, bars=84):
     """Silent history (no Telegram). Live events are never overwritten."""
-    evs = await asyncio.to_thread(_history, sym, h4, d, w, P["min_fvg_atr"] * atr(h4), bars)
+    evs = await asyncio.to_thread(_history, sym, h4, d, w, 0, bars)
     for ev in evs:
         await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
         await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
@@ -398,7 +398,7 @@ async def scan_symbol(sym, P):
         await db.breakout_state.update_one({"_id": sym}, {"$set": {"idle_until": now + 1800}}, upsert=True)
         return 0
     sent = 0
-    min_size = P["min_fvg_atr"] * atr(h4)
+    min_size = 0
     if not st.get("last_t"):
         await backfill(sym, h4, d, w, P)
     else:

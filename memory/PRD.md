@@ -86,3 +86,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - history_note(): break & FVG Telegram captions show instrument breakout history; ⚠ ПЛОХАЯ ИСТОРИЯ when ≥10 closed trades & expectancy < 0, «мало данных» if <10; per-instrument quality badge in stats table
 - Equity curve (all signals vs «Вошёл» trades) on /breakouts (stats.equity, equity_entered)
 - Self-tested (curl + screenshots)
+
+## Iteration 19 (2026-06) — H4 FVG strictly after break
+- first_fvg: any H4 FVG (no size filter) whose first candle is the break bar or later; breakout screenshots draw only D and W FVG (no H4 box); strategy charts unchanged
+- History rebuilt: 360 trades, +39.1R, PF 1.17 (continuation +15.3R, false break +23.8R)

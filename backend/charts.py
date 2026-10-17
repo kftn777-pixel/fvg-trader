@@ -320,8 +320,6 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
     _zones(ax, fw, times, COL["w"], "W FVG", 0.16)
     _zones(ax, fd, times, COL["d"], "D FVG", 0.2)
-    if fvg:
-        _zones(ax, [fvg], times, COL["h4"], "H4 FVG · первый после пробоя", 0.4)
     bi = _xi(times, ev["bar_t"])
     if ev["bar_t"] >= times[0]:
         y = ev["bar"]["h"] if up else ev["bar"]["l"]
