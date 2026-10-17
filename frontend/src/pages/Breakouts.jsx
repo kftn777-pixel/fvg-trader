@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from "react";
+import { Radar } from "lucide-react";
+import { toast } from "sonner";
+import { api, errMsg, fmtDate } from "@/lib/api";
+import { Switch } from "@/components/ui/switch";
+import { Watchlist } from "@/components/breakouts/Watchlist";
+import { BreakoutTable } from "@/components/breakouts/BreakoutTable";
+
+export default function Breakouts() {
+  const [cfg, setCfg] = useState(null);
+  const [items, setItems] = useState([]);
+  const [st, setSt] = useState(null);
+  const load = useCallback(() => Promise.all([api.get("/breakouts/config"), api.get("/breakouts"), api.get("/breakouts/status")])
+    .then(([a, b, c]) => { setCfg(a.data); setItems(b.data); setSt(c.data); }), []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!st?.running) return undefined;
+    const id = setInterval(load, 3000);
+    return () => clearInterval(id);
+  }, [st?.running, load]);
+  const save = async (patch) => {
+    try { await api.put("/breakouts/config", patch); await load(); } catch (e) { toast.error(errMsg(e)); throw e; }
+  };
+  const scan = async () => {
+    try { await api.post("/breakouts/scan"); toast("Сканирование запущено"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
+  };
+  if (!cfg) return null;
+  return (
+    <div className="space-y-6">
+      <div className="flex items-end justify-between flex-wrap gap-4">
+        <div>
+          <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Пробои</h1>
+          <p className="text-neutral-500 text-sm mt-2 max-w-3xl">На закрытии каждой H4 свечи сканер проверяет все инструменты TradingView: если фитиль проколол неснятый недельный фрактал (Williams, период 2), в Telegram уходит H4 график с W/D имбалансами, фракталом, фазой рынка и сценарием. Второе фото — при первом подтверждённом H4 FVG после пробоя.</p>
+        </div>
+        <div className="flex items-center gap-4">
+          <label className="flex items-center gap-2 text-sm text-neutral-300">
+            <Switch data-testid="breakout-enabled-switch" checked={cfg.enabled} onCheckedChange={(v) => save({ enabled: v })} />Сканер включён
+          </label>
+          <button data-testid="breakout-scan-button" disabled={st?.running} onClick={scan} className="flex items-center gap-2 h-9 px-4 text-sm rounded-sm bg-[#3b82f6] hover:bg-blue-500 text-white disabled:opacity-50">
+            <Radar className="w-4 h-4" />{st?.running ? `Скан ${st.done}/${st.total}` : "Сканировать сейчас"}
+          </button>
+        </div>
+      </div>
+      <div data-testid="breakout-last-run" className="font-mono text-[11px] text-neutral-500">
+        {st?.last ? `Последний скан: ${fmtDate(st.last.at)} · инструментов ${st.last.symbols} · отправлено ${st.last.sent}${Object.keys(st.last.errors || {}).length ? ` · ошибок ${Object.keys(st.last.errors).length}: ${Object.keys(st.last.errors).join(", ")}` : ""}` : "Сканер ещё не запускался"}
+      </div>
+      <BreakoutTable items={items} />
+      <Watchlist cfg={cfg} onSave={save} />
+    </div>
+  );
+}

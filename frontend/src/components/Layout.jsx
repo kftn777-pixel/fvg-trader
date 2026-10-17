@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, OctagonPause, Play } from "lucide-react";
+import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 
@@ -8,6 +8,7 @@ const NAV = [
   { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
   { to: "/journal", label: "Журнал", icon: BookOpen, id: "nav-journal" },
   { to: "/stats", label: "Статистика", icon: BarChart3, id: "nav-stats" },
+  { to: "/breakouts", label: "Пробои", icon: Radar, id: "nav-breakouts" },
   { to: "/self", label: "Самоанализ", icon: Brain, id: "nav-self" },
   { to: "/import", label: "Импорт CSV", icon: Upload, id: "nav-import" },
   { to: "/pine", label: "Pine Script", icon: Code2, id: "nav-pine" },

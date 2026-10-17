@@ -27,6 +27,8 @@ from stats import compute, parse_strategy_csv
 import telegram_client as tg
 import selfanalysis as sa
 import selfimprove as si
+import breakout as bo
+from charts import render_breakout
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 log = logging.getLogger("server")
@@ -449,6 +451,7 @@ async def cron_engine_scan(request: Request, bg: BackgroundTasks, authorization:
     await db.cron_runs.insert_one({"run_id": rid or new_id(), "job": "engine-scan", "at": now_iso()})
     if (await get_settings())["signal_source"] == "backend":
         bg.add_task(engine_scan, rid)
+    bg.add_task(bo.scan, rid)
     return {"status": "accepted"}
 
 
@@ -547,6 +550,65 @@ async def self_package_action(pid: str, action: Literal["apply", "rollback", "re
     if not res:
         raise HTTPException(409, "действие недоступно для пакета в текущем статусе")
     return {"status": "ok", "package": res if isinstance(res, dict) else None}
+
+
+class BreakoutConfig(BaseModel):
+    enabled: Optional[bool] = None
+    symbols: Optional[List[str]] = None
+
+
+@api.get("/breakouts/config")
+async def breakout_config():
+    return {**(await bo.config()), "names": {s: bo.label(s) for s in (await bo.config())["symbols"]}, "defaults": bo.DEFAULT_WATCH}
+
+
+@api.put("/breakouts/config")
+async def breakout_config_save(body: BreakoutConfig):
+    patch = body.model_dump(exclude_none=True)
+    if "symbols" in patch:
+        patch["symbols"] = list(dict.fromkeys(x.strip().upper() for x in patch["symbols"] if x.strip()))
+    return await bo.save_config(patch)
+
+
+@api.post("/breakouts/check")
+async def breakout_check(ticker: str = Query(..., min_length=2)):
+    try:
+        return await bo.check_symbol(ticker.strip().upper())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e))
+
+
+@api.get("/breakouts")
+async def breakout_list(limit: int = Query(100, le=500), symbol: Optional[str] = None):
+    q = {"symbol": symbol} if symbol else {}
+    return await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(limit)
+
+
+@api.get("/breakouts/status")
+async def breakout_status():
+    last = await db.breakout_runs.find_one({}, {"_id": 0}, sort=[("at", -1)])
+    return {**bo.status(), "last": last}
+
+
+@api.post("/breakouts/scan")
+async def breakout_scan(bg: BackgroundTasks):
+    if bo.status().get("running"):
+        raise HTTPException(409, "сканирование уже идёт")
+    bg.add_task(bo.scan, "manual")
+    return {"status": "started"}
+
+
+@api.get("/breakouts/{bid}/chart.png")
+async def breakout_chart(bid: str, stage: Literal["break", "fvg"] = "break"):
+    ev = await db.breakouts.find_one({"id": bid}, {"_id": 0})
+    if not ev:
+        raise HTTPException(404, "нет такого пробоя")
+    try:
+        h4, d, w = await bo._candles(ev["symbol"])
+    except CandlesUnavailable as e:
+        raise HTTPException(503, str(e))
+    img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev.get("fvg") if stage == "fvg" else None)
+    return Response(img, media_type="image/png")
 
 
 @api.post("/engine/scan")

@@ -262,3 +262,45 @@ def render_w1(ctx, trades=None):
     title = f"{ctx['symbol']} · W1" + ("   [DEMO DATA]" if ctx["source"] == "demo" else "")
     ax.set_title(title, color=FG, loc="left", fontsize=11)
     return _png(fig)
+
+
+def render_breakout(sym, name, h4, d, w, ev, fvg=None):
+    from analysis import fvgs, fractals
+    view = h4[-120:]
+    times = [x["t"] for x in view]
+    lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
+    rng = hi - lo
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
+                         datetime_format="%d.%m", xrotation=0, ylabel="")
+    ax = axes[0]
+    up = ev["side"] == "up"
+    levels = [lo, hi, ev["level"]]
+    highs, lows = fractals(w, 2)
+    cur = [b for b in h4 if b["t"] >= w[-1]["t"] + 604800]
+    live_h = [f for f in highs if not f["swept"] and not any(b["h"] > f["price"] for b in cur)]
+    live_l = [f for f in lows if not f["swept"] and not any(b["l"] < f["price"] for b in cur)]
+    for f, nm in [(f, "W фрактал ↑") for f in live_h] + [(f, "W фрактал ↓") for f in live_l]:
+        if f["t"] != ev["frac_t"] and lo - rng * 0.6 < f["price"] < hi + rng * 0.6:
+            _hline(ax, len(view), f["price"], COL["frac"], nm, ":")
+            levels.append(f["price"])
+    _hline(ax, len(view), ev["level"], COL["frac"], f"W фрактал p2 {'↑' if up else '↓'} пробит", "-")
+    t = ev.get("target")
+    if t and lo - rng * 1.5 < t["price"] < hi + rng * 1.5:
+        _hline(ax, len(view), t["price"], UP, f"Цель · {t['label']}", "--")
+        levels.append(t["price"])
+    pad = (max(levels) - min(levels)) * 0.05
+    ax.set_ylim(min(levels) - pad, max(levels) + pad)
+    _zones(ax, fvgs(w), times, COL["w"], "W FVG", 0.16)
+    _zones(ax, fvgs(d), times, COL["d"], "D FVG", 0.2)
+    if fvg:
+        _zones(ax, [fvg], times, COL["h4"], "H4 FVG · первый после пробоя", 0.4)
+    bi = _xi(times, ev["bar_t"])
+    if ev["bar_t"] >= times[0]:
+        y = ev["bar"]["h"] if up else ev["bar"]["l"]
+        ax.annotate("пробой", (bi, y), xytext=(bi, y + (rng * 0.08 if up else -rng * 0.08)), ha="center", fontsize=8, color=COL["frac"],
+                    arrowprops={"arrowstyle": "->", "color": COL["frac"]})
+    ph = ev["phase"]
+    ax.text(0.01, 0.97, f"{PHASE_NAMES.get(ph['phase'], ph['phase'])}{' ↑' if ph.get('bias') == 'up' else ' ↓' if ph.get('bias') == 'down' else ''} · сценарий {ev['arrow']}",
+            transform=ax.transAxes, va="top", fontsize=10, color=FG, bbox={"facecolor": "#ffffff", "edgecolor": "#D1D4DC"})
+    ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала", color=FG, loc="left", fontsize=11)
+    return _png(fig)
