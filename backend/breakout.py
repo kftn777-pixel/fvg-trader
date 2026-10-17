@@ -224,7 +224,10 @@ async def scan_symbol(sym, P):
 
 async def scan(run_id=None):
     cfg = await config()
-    if not cfg["enabled"] or _lock.locked():
+    if not cfg["enabled"]:
+        _state["running"] = False
+        return {"status": "disabled"}
+    if _lock.locked():
         return {"status": "skipped"}
     async with _lock:
         P = engine_params(await get_settings())

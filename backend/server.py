@@ -592,8 +592,9 @@ async def breakout_status():
 
 @api.post("/breakouts/scan")
 async def breakout_scan(bg: BackgroundTasks):
-    if bo.status().get("running"):
+    if bo.status().get("running") or bo._lock.locked():
         raise HTTPException(409, "сканирование уже идёт")
+    bo._state["running"] = True
     bg.add_task(bo.scan, "manual")
     return {"status": "started"}
 

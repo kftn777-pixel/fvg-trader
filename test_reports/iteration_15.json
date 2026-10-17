@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the Weekly W-fractal breakout scanner end to end: backend (12/12 pytest pass) and UI on /breakouts. The nav link, the config GET/PUT (48 defaults = 29 FX + 19 OANDA, dedup and uppercase), the ticker check (valid 200 with price, invalid 400 'символ не найден', missing 422), the events list (34 backfilled rows, sorted by bar_t desc, no _id), the symbol filter, chart.png (break and fvg return 200 image/png, unknown id 404, bad stage 422), scan and status, the enabled switch, and the watchlist add/duplicate/invalid/remove/reset all work. The engine-scan cron still returns 401 without auth. At the end the config is back to enabled=true with the 48 defaults.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/breakouts/scan", "issue": "I could not see the 409 in practice. All symbols are inside the last_t+2*H4 / idle_until gate, so a scan finishes in under 300ms and two calls 0.3s apart both returned 200 'started'. There is also a race: _state.running is only set after `await config()` inside the background task, so a second call made in that window gets 'started' and is then silently skipped by the lock (status 'skipped', no run doc). Suggestion: set _state['running']=True (or check _lock.locked()) synchronously in the endpoint before add_task."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Breakout chart PNG (render_breakout)", "issues": ["The top-left phase/scenario box ('Боковик · сценарий вниз ↓') overlaps the W fractal level label ('W фрактал ↑ 111.4') near the top of the chart, so the label can't be read (seen on the Brent chart). Move the phase box lower, or place the level label on the right next to the price axis."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_breakouts.py", "/app/test_reports/pytest/breakouts.xml"],
+  "action_items": [
+    "Make the 409 guard on POST /api/breakouts/scan deterministic: mark the scan as running synchronously before scheduling the background task",
+    "In charts.render_breakout, stop the phase/scenario annotation box from overlapping the W fractal level label",
+    "Optional: all 34 backfilled events are 'confirmed', none 'watching' or 'expired'. first_fvg accepts an FVG whose middle candle is the breakout bar itself, so the breakout candle's own displacement counts as the 'first FVG after the break'. Check this is intended (the second Telegram photo may come almost at once)."
+  ],
+  "critical_code_review_comments": [
+    "breakout.config(): once the user saves symbols, new DEFAULT_WATCH additions in later releases will never reach saved configs (expected, but note it)",
+    "PUT /breakouts/config accepts symbols=[] with no validation (scanner then silently has nothing to scan); there is also no ticker format validation on PUT (only the UI calls /check first)",
+    "/breakouts/{bid}/chart.png fetches H4/D/W candles live on every request, so it is slow and adds TradingView load; consider caching or storing the PNG",
+    "Adding test files under /app/backend/tests triggers a uvicorn WatchFiles reload (harmless, FYI)"
+  ],
+  "updated_files": ["/app/backend/tests/test_breakouts.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100%"},
+  "seed_data_creation": "None. BINANCE:BTCUSDT was added and then removed; the config was reset to defaults with enabled=true.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest backend/tests/test_breakouts.py. I ran 3 manual scans; all returned sent=0, errors={} (48 symbols). Breakout ids must be URL-encoded (quote(id, safe='')). The test module fixture restores the default symbols and enabled=true at teardown."
+}

@@ -300,7 +300,7 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
         ax.annotate("пробой", (bi, y), xytext=(bi, y + (rng * 0.08 if up else -rng * 0.08)), ha="center", fontsize=8, color=COL["frac"],
                     arrowprops={"arrowstyle": "->", "color": COL["frac"]})
     ph = ev["phase"]
-    ax.text(0.01, 0.97, f"{PHASE_NAMES.get(ph['phase'], ph['phase'])}{' ↑' if ph.get('bias') == 'up' else ' ↓' if ph.get('bias') == 'down' else ''} · сценарий {ev['arrow']}",
-            transform=ax.transAxes, va="top", fontsize=10, color=FG, bbox={"facecolor": "#ffffff", "edgecolor": "#D1D4DC"})
-    ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала", color=FG, loc="left", fontsize=11)
+    bias = " ↑" if ph.get("bias") == "up" else " ↓" if ph.get("bias") == "down" else ""
+    ax.set_title(f"{name} ({sym.split(':')[-1]}) · H4 · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",
+                 color=FG, loc="left", fontsize=11)
     return _png(fig)

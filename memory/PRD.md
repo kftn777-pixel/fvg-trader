@@ -65,3 +65,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Iteration 15 (2026-06) — Breakeven trades separated
 - stats.metrics: BE = |R| ≤ 0.05 counted separately (`be`, `wins`, `losses`); winrate = wins/(wins+losses); expectancy/total over all trades
 - UI: Statistics/Self-analysis winrate «(без БУ)» with W/L/БУ sub, БУ column in slices/leaks, heatmap tooltip; daily Telegram report shows плюс/минус/БУ
+
+## Iteration 16 (2026-06) — Weekly fractal breakout scanner
+- breakout.py: on each closed H4 bar (hooked into engine-scan cron, every 15 min, gated to new bars) scans 48 TradingView instruments (29 FX/XAU + 19 OANDA commodities/indices) + any user-added TV ticker; signal when H4 wick pierces an unswept W fractal (Williams p2)
+- Telegram photo: H4 chart with W/D FVG, broken fractal, other live W fractals, target; caption with phase + theoretical direction (trend/correction same bias → continuation; else false break → return); target = nearest unswept W fractal or W/D FVG
+- Follow-up: second photo on first confirmed H4 FVG after the break (≤30 bars, else expired); first scan silently backfills last ~2 weeks
+- API: /api/breakouts, /breakouts/config (GET/PUT), /breakouts/check, /breakouts/scan, /breakouts/status, /breakouts/{id}/chart.png?stage=break|fvg; UI page «Пробои» (/breakouts)
+- Existing strategy signals/reports unchanged. Tested: iteration_15 100%
