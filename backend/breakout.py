@@ -1,7 +1,9 @@
 """Weekly fractal breakout scanner: wick through an unswept W fractal (Williams p2) -> Telegram chart; then first confirmed H4 FVG."""
 import asyncio
+import hashlib
 import logging
 import time
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
 from core import db, get_settings, save_settings, now_iso, PAIRS, PHASE_NAMES
 from candles import get_candles
@@ -9,6 +11,7 @@ from analysis import fractals, fvgs, atr, market_phase
 from engine import engine_params, H4, W1
 from tvfeed import fetch_tv
 import telegram_client as tg
+from stats import metrics
 
 log = logging.getLogger("breakout")
 EXTRA = {
@@ -20,6 +23,8 @@ EXTRA = {
 }
 DEFAULT_WATCH = PAIRS + list(EXTRA)
 FOLLOW_BARS = 30
+TRADE_BARS = 180
+SCEN_BARS = 120
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
 
@@ -105,19 +110,112 @@ def detect(sym, h4, d, w, last_t):
     return out
 
 
+def _i(h4, t):
+    return bisect_left(h4, t, key=lambda c: c["t"])
+
+
 def first_fvg(h4, ev, min_size):
-    idx = next((i for i, b in enumerate(h4) if b["t"] >= ev["bar_t"]), None)
-    if idx is None:
+    idx = _i(h4, ev["bar_t"])
+    if idx >= len(h4):
         return None, 0
-    for i in range(max(idx, 1) + 1, len(h4)):
+    for i in range(max(idx, 1) + 1, min(len(h4), idx + FOLLOW_BARS + 1)):
         a, m, b = h4[i - 2], h4[i - 1], h4[i]
         if m["t"] < ev["bar_t"]:
             continue
         if b["l"] > a["h"] and b["l"] - a["h"] > min_size:
-            return {"dir": "bull", "top": b["l"], "bottom": a["h"], "t": a["t"], "confirmed_t": b["t"]}, len(h4) - idx
+            return {"dir": "bull", "top": b["l"], "bottom": a["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
         if b["h"] < a["l"] and a["l"] - b["h"] > min_size:
-            return {"dir": "bear", "top": a["l"], "bottom": b["h"], "t": a["t"], "confirmed_t": b["t"]}, len(h4) - idx
+            return {"dir": "bear", "top": a["l"], "bottom": b["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
     return None, len(h4) - idx
+
+
+def _closed(c, t_end, sec):
+    return c[: bisect_right(c, t_end - sec, key=lambda x: x["t"])]
+
+
+def build_trade(h4, d, w, ev, z):
+    """Market entry at close of the FVG-confirming H4 bar; SL beyond nearest H4 fractal; TP at nearest D/W FVG."""
+    k = _i(h4, z["confirmed_t"])
+    long_ = z["dir"] == "bull"
+    entry = h4[k]["c"]
+    seg = h4[max(0, k - 150): k + 1]
+    highs, lows = fractals(seg, 2)
+    if long_:
+        c = [f["price"] for f in lows if not f["swept"] and f["price"] < entry]
+        sl = max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
+    else:
+        c = [f["price"] for f in highs if not f["swept"] and f["price"] > entry]
+        sl = min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
+    t_end = h4[k]["t"] + H4
+    zones = [(tf, zz) for tf, cc in (("W", _closed(w, t_end, W1)), ("D", _closed(d, t_end, 86400))) for zz in fvgs(cc)]
+    if long_:
+        tz = [(zz["bottom"], tf) for tf, zz in zones if zz["bottom"] > entry]
+        tp = min(tz) if tz else None
+    else:
+        tz = [(zz["top"], tf) for tf, zz in zones if zz["top"] < entry]
+        tp = max(tz) if tz else None
+    tr = {"direction": "long" if long_ else "short", "entry": entry, "sl": sl, "entry_t": h4[k]["t"],
+          "sl_label": "H4 фрактал" if c else "экстремум после пробоя", "status": "open", "result_r": None, "exit_t": None}
+    risk = abs(entry - sl)
+    if not tp or risk <= 0 or (entry - sl) * (1 if long_ else -1) <= 0:
+        return {**tr, "tp": tp[0] if tp else None, "status": "no_target" if not tp else "no_stop", "rr": None}
+    return {**tr, "tp": tp[0], "tp_label": f"{tp[1]} FVG", "rr": round(abs(tp[0] - entry) / risk, 2)}
+
+
+def walk_trade(h4, tr):
+    if tr["status"] != "open":
+        return tr
+    k = _i(h4, tr["entry_t"])
+    long_ = tr["direction"] == "long"
+    for j in range(k + 1, min(len(h4), k + 1 + TRADE_BARS)):
+        b = h4[j]
+        if (b["l"] <= tr["sl"]) if long_ else (b["h"] >= tr["sl"]):
+            return {**tr, "status": "sl", "result_r": -1.0, "exit_t": b["t"]}
+        if (b["h"] >= tr["tp"]) if long_ else (b["l"] <= tr["tp"]):
+            return {**tr, "status": "tp", "result_r": tr["rr"], "exit_t": b["t"]}
+    if len(h4) - k - 1 >= TRADE_BARS:
+        last = h4[k + TRADE_BARS]
+        r = (last["c"] - tr["entry"]) / abs(tr["entry"] - tr["sl"]) * (1 if long_ else -1)
+        return {**tr, "status": "timeout", "result_r": round(r, 2), "exit_t": last["t"]}
+    return tr
+
+
+def walk_scenario(h4, ev):
+    sc = ev.get("scen") or {}
+    if sc.get("result"):
+        return sc
+    k = _i(h4, ev["bar_t"])
+    R = sc.get("r") or atr(h4[: k + 1])
+    base, up = ev["bar"]["c"], ev["direction"] == "up"
+    for j in range(k + 1, min(len(h4), k + 1 + SCEN_BARS)):
+        b = h4[j]
+        fav = (b["h"] - base) if up else (base - b["l"])
+        adv = (base - b["l"]) if up else (b["h"] - base)
+        if adv >= R:
+            return {"r": R, "result": "fail", "t": b["t"]}
+        if fav >= R:
+            return {"r": R, "result": "hit", "t": b["t"]}
+    if len(h4) - k - 1 >= SCEN_BARS:
+        return {"r": R, "result": "none", "t": h4[k + SCEN_BARS]["t"]}
+    return {"r": R, "result": None}
+
+
+def evolve(ev, h4, d, w, min_size):
+    """Advances an event on new candles; returns list of notifications ('fvg', 'tp', 'sl', 'timeout')."""
+    notes = []
+    if ev["status"] == "watching":
+        z, n = first_fvg(h4, ev, min_size)
+        if z:
+            ev.update(status="confirmed", fvg=z, trade=build_trade(h4, d, w, ev, z))
+            notes.append("fvg")
+        elif n > FOLLOW_BARS:
+            ev["status"] = "expired"
+    if ev.get("trade") and ev["trade"]["status"] == "open":
+        ev["trade"] = walk_trade(h4, ev["trade"])
+        if ev["trade"]["status"] != "open":
+            notes.append(ev["trade"]["status"])
+    ev["scen"] = walk_scenario(h4, ev)
+    return notes
 
 
 def caption(ev):
@@ -141,44 +239,135 @@ def caption(ev):
 
 def fvg_caption(ev, z):
     agree = (z["dir"] == "bull") == (ev["direction"] == "up")
-    return "\n".join([
+    lines = [
         f"🧱 <b>{ev['name']} · первый H4 FVG после пробоя</b>",
         f"{'Бычий' if z['dir'] == 'bull' else 'Медвежий'} имбаланс <code>{fp(z['bottom'])}–{fp(z['top'])}</code> · подтверждён {_dt(z['confirmed_t'])} UTC",
-        f"{'✅ Подтверждает' if agree else '⚠ Против'} сценарий: {ev['arrow']}",
-    ])
+        f"{'✅ Подтверждает сценарий' if agree else '⚠ Против сценария'}: {ev['arrow']}",
+    ]
+    tr = ev.get("trade")
+    if tr and tr.get("rr"):
+        lines += ["", f"<b>{'LONG' if tr['direction'] == 'long' else 'SHORT'}</b> по рынку <code>{fp(tr['entry'])}</code>",
+                  f"Стоп <code>{fp(tr['sl'])}</code> ({tr['sl_label']}) · Тейк <code>{fp(tr['tp'])}</code> ({tr['tp_label']})",
+                  f"R:R 1:{tr['rr']}"]
+    elif tr:
+        lines.append("Сделка не построена: " + ("нет D/W имбаланса по направлению" if tr["status"] == "no_target" else "нет стопа"))
+    return "\n".join(lines)
 
 
-async def _send(img, text):
+def keyboard(ev, chosen=None):
+    cb = ev["cb"]
+    return {"inline_keyboard": [[
+        {"text": ("✓ " if chosen == "entered" else "") + "Вошёл", "callback_data": f"b:entered:{cb}"},
+        {"text": ("✓ " if chosen == "skipped" else "") + "Пропустил", "callback_data": f"b:skipped:{cb}"},
+    ]]}
+
+
+async def _chat():
     s = await get_settings()
-    chat = s["telegram_chat_id"] if s.get("telegram_enabled") else None
+    return s["telegram_chat_id"] if s.get("telegram_enabled") else None
+
+
+async def _send(img, text, markup=None, reply_to=None):
+    chat = await _chat()
     if not chat:
         return None
     try:
-        return await tg.send_photo(chat, img, text)
+        return await tg.send_photo(chat, img, text, markup, reply_to)
     except Exception as e:  # noqa: BLE001
         log.warning("breakout telegram: %s", e)
         return None
 
 
-async def _candles(sym, n_h4=300):
+async def _send_text(text, reply_to=None):
+    chat = await _chat()
+    if not chat:
+        return None
+    try:
+        return await tg.send_text(chat, text, reply_to)
+    except Exception as e:  # noqa: BLE001
+        log.warning("breakout telegram: %s", e)
+        return None
+
+
+async def on_callback(cb):
+    _, decision, key = cb["data"].split(":", 2)
+    ev = await db.breakouts.find_one({"cb": key}, {"_id": 0})
+    if ev:
+        await db.breakouts.update_one({"cb": key}, {"$set": {"user": decision, "user_at": now_iso()}})
+    try:
+        await tg.answer_callback(cb["id"], ("Записано: " + ("вошёл" if decision == "entered" else "пропустил")) if ev else "Пробой не найден")
+        msg = cb.get("message") or {}
+        if ev and msg:
+            await tg.edit_markup(msg["chat"]["id"], msg["message_id"], keyboard(ev, decision))
+    except Exception as e:  # noqa: BLE001
+        log.warning("breakout callback: %s", e)
+
+
+async def _candles(sym, n_h4=300, n_d=300, n_w=160):
     h4, _ = await get_candles(sym, "H4", n_h4)
-    d, _ = await get_candles(sym, "D", 300)
-    w, _ = await get_candles(sym, "W", 160)
+    d, _ = await get_candles(sym, "D", n_d)
+    w, _ = await get_candles(sym, "W", n_w)
     return h4, d, w
 
 
-async def backfill(sym, h4, d, w, P, bars=84):
-    """Silent history of the last ~2 weeks of breakouts (no Telegram)."""
-    min_size = P["min_fvg_atr"] * atr(h4)
+def _history(sym, h4, d, w, min_size, bars):
+    out = []
     for i in range(max(len(h4) - bars, 1), len(h4)):
         t = h4[i]["t"]
-        wc = [x for x in w if x["t"] + W1 <= t][-160:]
-        dc = [x for x in d if x["t"] + 86400 <= t + H4]
+        wc = _closed(w, t, W1)[-160:]
+        dc = _closed(d, t + H4, 86400)
         for ev in detect(sym, h4[: i + 1], dc, wc, h4[i - 1]["t"]):
-            z, n = first_fvg(h4, ev, min_size)
-            ev.update(id=ev["_id"], created_at=now_iso(), backfill=True,
-                      status="confirmed" if z else ("expired" if n > FOLLOW_BARS else "watching"), fvg=z)
-            await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
+            ev.update(id=ev["_id"], cb=_cb(ev["_id"]), created_at=now_iso(), backfill=True, status="watching")
+            evolve(ev, h4, d, w, min_size)
+            out.append(ev)
+    return out
+
+
+def _cb(i):
+    return hashlib.sha1(i.encode()).hexdigest()[:12]
+
+
+async def backfill(sym, h4, d, w, P, bars=84):
+    """Silent history (no Telegram). Live events are never overwritten."""
+    evs = await asyncio.to_thread(_history, sym, h4, d, w, P["min_fvg_atr"] * atr(h4), bars)
+    for ev in evs:
+        await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
+        await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
+    return len(evs)
+
+
+async def rebuild(bars=1500):
+    """Recomputes the statistical history for all instruments (backfill events only)."""
+    _state.update(rebuilding=True, rb_done=0, rb_total=0)
+    try:
+        cfg, P = await config(), engine_params(await get_settings())
+        _state["rb_total"] = len(cfg["symbols"])
+        n = 0
+        for sym in cfg["symbols"]:
+            try:
+                h4, d, w = await _candles(sym, bars + 100, 1000, 400)
+                await db.breakouts.delete_many({"symbol": sym, "backfill": True})
+                n += await backfill(sym, h4, d, w, P, bars)
+            except Exception as e:  # noqa: BLE001
+                log.warning("rebuild %s: %s", sym, e)
+            _state["rb_done"] += 1
+        return n
+    finally:
+        _state["rebuilding"] = False
+
+
+async def _notify(ev, notes, h4, d, w):
+    from charts import render_breakout
+    tr = ev.get("trade") or {}
+    for nt in notes:
+        if nt == "fvg":
+            img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev["fvg"])
+            ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]), keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
+        else:
+            head = {"tp": "🎯 Тейк", "sl": "⛔ Стоп", "timeout": "⌛ Закрыто по времени"}[nt]
+            mark = " (вы вошли)" if ev.get("user") == "entered" else ""
+            await _send_text(f"{head} · <b>{ev['name']}</b> {tr['direction'].upper()} после пробоя W фрактала: <b>{tr['result_r']:+.2f}R</b>{mark}",
+                             ev.get("fvg_message_id"))
 
 
 async def scan_symbol(sym, P):
@@ -196,30 +385,60 @@ async def scan_symbol(sym, P):
         await db.breakout_state.update_one({"_id": sym}, {"$set": {"idle_until": now + 1800}}, upsert=True)
         return 0
     sent = 0
+    min_size = P["min_fvg_atr"] * atr(h4)
     if not st.get("last_t"):
         await backfill(sym, h4, d, w, P)
     else:
         for ev in detect(sym, h4, d, w, st["last_t"]):
             if await db.breakouts.find_one({"_id": ev["_id"]}):
                 continue
-            ev.update(status="watching", created_at=now_iso(), id=ev["_id"])
-            await db.breakouts.insert_one(ev)
+            ev.update(status="watching", created_at=now_iso(), id=ev["_id"], cb=_cb(ev["_id"]))
+            await db.breakouts.insert_one(dict(ev))
             img = await asyncio.to_thread(render_breakout, sym, ev["name"], h4, d, w, ev)
-            ev["tg_message_id"] = await _send(img, caption(ev))
-            await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"tg_message_id": ev["tg_message_id"]}})
+            mid = await _send(img, caption(ev))
+            await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"tg_message_id": mid}})
             sent += 1
-    min_size = P["min_fvg_atr"] * atr(h4)
-    async for ev in db.breakouts.find({"symbol": sym, "status": "watching"}):
-        z, bars = first_fvg(h4, ev, min_size)
-        if z:
-            img = await asyncio.to_thread(render_breakout, sym, ev["name"], h4, d, w, ev, z)
-            mid = await _send(img, fvg_caption(ev, z))
-            await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"status": "confirmed", "fvg": z, "fvg_at": now_iso(), "fvg_message_id": mid}})
-            sent += 1
-        elif bars > FOLLOW_BARS:
-            await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"status": "expired"}})
+    q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": "open"}, {"scen.result": None}]}
+    async for ev in db.breakouts.find(q):
+        notes = evolve(ev, h4, d, w, min_size)
+        if notes and not ev.get("backfill"):
+            await _notify(ev, notes, h4, d, w)
+            sent += len(notes)
+        await db.breakouts.replace_one({"_id": ev["_id"]}, ev)
     await db.breakout_state.update_one({"_id": sym}, {"$set": {"last_t": h4[-1]["t"], "checked_at": now_iso(), "idle_until": 0}}, upsert=True)
     return sent
+
+
+def _rate(a, b):
+    return round(a / b * 100, 1) if b else 0
+
+
+def _agg(evs):
+    sc = [e["scen"]["result"] for e in evs if (e.get("scen") or {}).get("result")]
+    trs = [e["trade"] for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")]
+    tp = sum(1 for t in trs if t["status"] == "tp")
+    return {
+        "n": len(evs), "fvg": sum(1 for e in evs if e.get("fvg")),
+        "scen_n": len(sc), "scen_hit": sc.count("hit"), "scen_fail": sc.count("fail"), "scen_none": sc.count("none"),
+        "scen_rate": _rate(sc.count("hit"), sc.count("hit") + sc.count("fail")),
+        "trades": len(trs), "tp": tp, "sl": sum(1 for t in trs if t["status"] == "sl"), "tp_rate": _rate(tp, len(trs)),
+        "open": sum(1 for e in evs if (e.get("trade") or {}).get("status") == "open"),
+        "r": metrics([t["result_r"] for t in trs]),
+    }
+
+
+async def stats(source="all"):
+    q = {} if source == "all" else {"backfill": {"$ne": True}} if source == "live" else {"backfill": True}
+    evs = await db.breakouts.find(q, {"_id": 0, "symbol": 1, "name": 1, "kind": 1, "scen": 1, "trade": 1, "fvg": 1, "user": 1, "bar_t": 1}).to_list(100000)
+    by = {}
+    for e in evs:
+        by.setdefault(e["symbol"], []).append(e)
+    rows = sorted(({"symbol": k, "name": v[0]["name"], **_agg(v)} for k, v in by.items()), key=lambda r: -r["n"])
+    return {
+        "total": _agg(evs), "by_kind": {k: _agg([e for e in evs if e["kind"] == k]) for k in ("continuation", "false_break")},
+        "entered": _agg([e for e in evs if e.get("user") == "entered"]), "by_symbol": rows,
+        "since": min((e["bar_t"] for e in evs), default=None),
+    }
 
 
 async def scan(run_id=None):

@@ -159,6 +159,18 @@ def _mark_trades(ax, trades, times):
             ax.annotate(f"{r:+.1f}R", (xx, exit_p), xytext=(4, 4), textcoords="offset points", fontsize=7, color=rc, fontweight="bold", zorder=7)
 
 
+def _near_levels(zone_sets, price):
+    """Edges of the nearest live zone above and below price for each timeframe — always kept in frame."""
+    out = []
+    for zs in zone_sets:
+        above = [z for z in zs if z["bottom"] > price]
+        below = [z for z in zs if z["top"] < price]
+        inside = [z for z in zs if z["bottom"] <= price <= z["top"]]
+        for z in ([min(above, key=lambda z: z["bottom"])] if above else []) + ([max(below, key=lambda z: z["top"])] if below else []) + inside:
+            out += [z["bottom"], z["top"]]
+    return out
+
+
 def _png(fig):
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=110, facecolor=BG, bbox_inches="tight")
@@ -166,10 +178,10 @@ def _png(fig):
     return buf.getvalue()
 
 
-def _hline(ax, n, price, color, text, ls="--"):
+def _hline(ax, n, price, color, text, ls="--", right=False):
     ax.axhline(price, color=color, linestyle=ls, linewidth=1)
-    ax.text(0, price, f"{text} {price:.5g}", color=color, fontsize=8, va="bottom",
-            bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
+    ax.text(n * 0.82 if right else 0, price, f"{text} {price:.5g}", color=color, fontsize=8, va="top" if right else "bottom",
+            ha="right" if right else "left", bbox={"facecolor": BG, "edgecolor": "none", "pad": 1})
 
 
 def render_h4(ctx, trade=None, trades=None):
@@ -202,6 +214,7 @@ def render_h4(ctx, trade=None, trades=None):
         levels += [trade["entry"], trade["sl"], trade["tp"]]
         ax.text(0.99, 0.97, f"R:R 1:{trade.get('rr', 0):.2f}", transform=ax.transAxes, ha="right", va="top",
                 color=FG, fontsize=11, bbox={"facecolor": "#ffffff", "edgecolor": "#D1D4DC"})
+    levels += _near_levels([ctx["fvg_w"], ctx["fvg_d"]], view[-1]["c"])
     pad = (max(levels) - min(levels)) * 0.05
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
     _cb_plot(ax, ctx, cbv)
@@ -285,13 +298,21 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None):
             levels.append(f["price"])
     _hline(ax, len(view), ev["level"], COL["frac"], f"W фрактал p2 {'↑' if up else '↓'} пробит", "-")
     t = ev.get("target")
-    if t and lo - rng * 1.5 < t["price"] < hi + rng * 1.5:
+    if t and not fvg and lo - rng * 1.5 < t["price"] < hi + rng * 1.5:
         _hline(ax, len(view), t["price"], UP, f"Цель · {t['label']}", "--")
         levels.append(t["price"])
+    tr = ev.get("trade") if fvg else None
+    if tr and tr.get("tp"):
+        _hline(ax, len(view), tr["entry"], FG, f"Вход {tr['direction'].upper()}", "-", right=True)
+        _hline(ax, len(view), tr["sl"], DOWN, f"Стоп · {tr['sl_label']}", "-", right=True)
+        _hline(ax, len(view), tr["tp"], UP, f"Тейк · {tr.get('tp_label', '')}", "-", right=True)
+        levels += [tr["entry"], tr["sl"], tr["tp"]]
+    fw, fd = fvgs(w), fvgs(d)
+    levels += _near_levels([fw, fd], view[-1]["c"])
     pad = (max(levels) - min(levels)) * 0.05
     ax.set_ylim(min(levels) - pad, max(levels) + pad)
-    _zones(ax, fvgs(w), times, COL["w"], "W FVG", 0.16)
-    _zones(ax, fvgs(d), times, COL["d"], "D FVG", 0.2)
+    _zones(ax, fw, times, COL["w"], "W FVG", 0.16)
+    _zones(ax, fd, times, COL["d"], "D FVG", 0.2)
     if fvg:
         _zones(ax, [fvg], times, COL["h4"], "H4 FVG · первый после пробоя", 0.4)
     bi = _xi(times, ev["bar_t"])

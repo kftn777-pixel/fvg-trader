@@ -208,6 +208,9 @@ async def handle_tg_update(u):
     if ch:
         await db.tg_chats.update_one({"id": ch["id"]}, {"$set": ch}, upsert=True)
     cb = u.get("callback_query")
+    if cb and (cb.get("data") or "").startswith("b:"):
+        import breakout
+        return await breakout.on_callback(cb)
     if not cb or not (cb.get("data") or "").startswith("d:"):
         return
     _, decision, tid = cb["data"].split(":", 2)

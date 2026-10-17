@@ -590,6 +590,21 @@ async def breakout_status():
     return {**bo.status(), "last": last}
 
 
+@api.get("/breakouts/stats")
+async def breakout_stats(source: Literal["all", "live", "history"] = "all"):
+    return await bo.stats(source)
+
+
+@api.post("/breakouts/rebuild")
+async def breakout_rebuild(bg: BackgroundTasks, bars: int = Query(1500, ge=200, le=5000)):
+    if bo.status().get("rebuilding"):
+        raise HTTPException(409, "история уже пересчитывается")
+    bo._state["rebuilding"] = True
+    bo._state.update(rb_done=0, rb_total=0)
+    bg.add_task(bo.rebuild, bars)
+    return {"status": "started"}
+
+
 @api.post("/breakouts/scan")
 async def breakout_scan(bg: BackgroundTasks):
     if bo.status().get("running") or bo._lock.locked():

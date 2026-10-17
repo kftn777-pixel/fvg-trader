@@ -55,8 +55,13 @@ async def send_text(chat_id, text, reply_to=None, markup=None):
     return data["result"]["message_id"]
 
 
-async def send_photo(chat_id, img, caption=""):
+async def send_photo(chat_id, img, caption="", markup=None, reply_to=None):
     data = {"chat_id": str(chat_id), "caption": caption[:1000], "parse_mode": "HTML"}
+    if markup:
+        data["reply_markup"] = json.dumps(markup)
+    if reply_to:
+        data["reply_to_message_id"] = str(reply_to)
+        data["allow_sending_without_reply"] = "true"
     async with httpx.AsyncClient(timeout=60) as cl:
         r = await cl.post(f"{_api()}/sendPhoto", data=data, files={"photo": ("chart.png", img, "image/png")})
     res = r.json()

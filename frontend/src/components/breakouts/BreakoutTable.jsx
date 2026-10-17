@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Image } from "lucide-react";
 import { BACKEND_URL, PHASE_RU } from "@/lib/api";
-import { Panel } from "@/components/Primitives";
+import { Panel, RValue } from "@/components/Primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const ST = {
@@ -11,6 +11,19 @@ const ST = {
 };
 const dt = (t) => new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const fp = (p) => p == null ? "—" : Number(p.toPrecision(6));
+
+const TR_ST = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели", no_stop: "нет стопа" };
+const TradeCell = ({ tr, user }) => {
+  if (!tr) return <span className="text-neutral-600">—</span>;
+  if (!tr.rr) return <span className="text-neutral-600">{TR_ST[tr.status]}</span>;
+  return (
+    <span title={`вход ${fp(tr.entry)} · стоп ${fp(tr.sl)} · тейк ${fp(tr.tp)} (${tr.tp_label})`}>
+      <span className={tr.direction === "long" ? "text-emerald-400" : "text-red-400"}>{tr.direction === "long" ? "L" : "S"}</span>
+      {" "}1:{tr.rr} · {TR_ST[tr.status]}{tr.result_r != null && <> <RValue r={tr.result_r} /></>}
+      {user === "entered" && <span className="ml-1 text-[#c084fc]">● вошёл</span>}
+    </span>
+  );
+};
 
 export const BreakoutTable = ({ items }) => {
   const [show, setShow] = useState(null);
@@ -22,7 +35,7 @@ export const BreakoutTable = ({ items }) => {
             <thead><tr className="text-[11px] uppercase tracking-wider text-neutral-500 text-left">
               <th className="py-1 font-normal">Свеча H4</th><th className="font-normal">Инструмент</th><th className="font-normal">Пробой</th>
               <th className="font-normal">Фаза</th><th className="font-normal">Сценарий</th><th className="font-normal">Цель</th>
-              <th className="font-normal">Статус</th><th className="font-normal text-right">График</th>
+              <th className="font-normal">Статус</th><th className="font-normal">Сделка</th><th className="font-normal text-right">График</th>
             </tr></thead>
             <tbody>{items.map((e) => {
               const [l, c] = ST[e.status] || [e.status, ""];
@@ -35,6 +48,7 @@ export const BreakoutTable = ({ items }) => {
                   <td className="text-xs" title={e.why}>{e.kind === "continuation" ? "Продолжение" : "Ложный пробой"} {e.arrow}</td>
                   <td className="font-mono text-xs">{e.target ? `${e.target.label} ${fp(e.target.price)}` : "—"}</td>
                   <td><span className={`font-mono text-[10px] uppercase px-1.5 py-0.5 border ${c}`}>{l}</span></td>
+                  <td className="font-mono text-[11px] whitespace-nowrap" data-testid={`breakout-trade-${e.id}`}><TradeCell tr={e.trade} user={e.user} /></td>
                   <td className="text-right space-x-2 whitespace-nowrap">
                     <button data-testid={`breakout-chart-${e.id}`} onClick={() => setShow({ e, stage: "break" })} className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-white"><Image className="w-3.5 h-3.5" />пробой</button>
                     {e.fvg && <button data-testid={`breakout-fvg-chart-${e.id}`} onClick={() => setShow({ e, stage: "fvg" })} className="text-xs text-[#60a5fa] hover:text-white">FVG</button>}
