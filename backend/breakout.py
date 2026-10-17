@@ -303,7 +303,7 @@ async def on_callback(cb):
         log.warning("breakout callback: %s", e)
 
 
-async def _candles(sym, n_h4=300, n_d=300, n_w=160):
+async def _candles(sym, n_h4=300, n_d=1000, n_w=400):
     h4, _ = await get_candles(sym, "H4", n_h4)
     d, _ = await get_candles(sym, "D", n_d)
     w, _ = await get_candles(sym, "W", n_w)
@@ -345,7 +345,7 @@ async def rebuild(bars=1500):
         n = 0
         for sym in cfg["symbols"]:
             try:
-                h4, d, w = await _candles(sym, bars + 100, 1000, 400)
+                h4, d, w = await _candles(sym, bars + 100)
                 await db.breakouts.delete_many({"symbol": sym, "backfill": True})
                 n += await backfill(sym, h4, d, w, P, bars)
             except Exception as e:  # noqa: BLE001

@@ -279,6 +279,13 @@ def render_w1(ctx, trades=None):
 
 def render_breakout(sym, name, h4, d, w, ev, fvg=None):
     from analysis import fvgs, fractals
+    tr0 = ev.get("trade") if fvg else None
+    focus = (tr0 or {}).get("exit_t") or (fvg or {}).get("confirmed_t") or ev["bar_t"]
+    end = min(len(h4), bisect_left([x["t"] for x in h4], focus) + 25)
+    h4 = h4[:end]
+    t_end = h4[-1]["t"] + 14400
+    w = [x for x in w if x["t"] + 604800 <= t_end]
+    d = [x for x in d if x["t"] + 86400 <= t_end]
     view = h4[-120:]
     times = [x["t"] for x in view]
     lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)

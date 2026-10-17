@@ -1,0 +1,41 @@
+{
+  "summary": "Tested breakout stats, the trade simulation, rebuild and the FVG chart, backend and UI. Backend: 24/24 pytest tests pass. Coverage: stats for all/history/live, how the totals add up, 422 on a bad source, trade geometry and R:R maths on the 500 newest events, scen fields, rebuild (started, then 409 on a second call, progress 0 to 48 in about 25 s, run once) and bars validation (422). The FVG chart returns a 200 PNG. Regression from iteration_15 passes: config, check, events, chart 404/422 and cron 401. UI: all 6 metrics, both kind blocks and 48 per-instrument rows render. The All/History/Live tabs call the API with the right source and update the data. The trade column shows L/S, 1:rr, status and R, with a tooltip for entry, stop and take. The FVG dialog image loads. The rebuild button shows 'История 17/48' and is disabled while rebuilding; this was checked with a mocked status, because the real rebuild finished before the browser connected. The 409 error toast shows. No console errors. Found one functional bug: the take-profit FVG zone is sometimes missing from the screenshot (requirement 3), and history uses different lookbacks from live. There are also several analysis and UX issues.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "breakout.rebuild / scan_symbol / GET /api/breakouts/{id}/chart.png (charts.render_breakout)", "issue": "The candle lookback is not the same everywhere. rebuild loads W=400 and D=1000 bars, so the TP can be a very old W/D FVG; for example, BCOUSD long TP is a 120.582 W FVG from about 2022. Live scan_symbol and the chart endpoint load only W=160 and D=300. Result 1: the TP zone the trade targets is NOT drawn on the screenshot; the line 'Тейк · W FVG' appears with no W FVG zone, which breaks the requirement to always draw D/W FVGs. Result 2: history stats use different TP rules from live trades. Verified with fvgs(W,160)=[] vs fvgs(W,400)=[120.582] for BCOUSD.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/breakouts/{id}/chart.png?stage=fvg (history events)", "issue": "The chart always shows the latest 120 H4 bars. For old backfill events the breakout bar and FVG are outside the view. Entry/SL/TP lines from months ago are drawn across today's candles, and the H4 FVG rectangle stretches across the whole chart. Example: DE30EUR|down|1762236000. The chart should centre on the event's bar_t window."},
+      {"endpoint": "breakout.build_trade", "issue": "There is no minimum R:R and no minimum distance to the TP. Many trades have tiny R:R, such as 1:0.06 (Russell) or NZDJPY with an average R of 0.125. This pushes 'Тейк до стопа' up to 55.9% while the total is -22.96R (PF 0.86). The TP-before-SL rate on its own is misleading. Consider skipping the nearest zone when R:R < 1, or showing the average RR next to tp_rate."},
+      {"endpoint": "breakout.backfill/_history", "issue": "min_fvg_atr * atr(h4) uses today's ATR for all 1500 historical bars, which is mild look-ahead and a regime mismatch."},
+      {"endpoint": "GET /api/breakouts", "issue": "The limit is capped at 500 (the UI uses the default 100), but there are 512 events. Older events and trades can't be reached from the UI."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/breakouts stats, Live tab", "issues": ["With 0 events, 'Итог 0R' is shown in red; it should be neutral", "The per-instrument table shows only headers with no empty-state text", "The events table always shows 100 rows with no pagination, while the stats count 512"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_breakout_stats.py", "/app/backend/tests/test_breakouts.py", "/app/test_reports/pytest/pytest_iter16.xml"],
+  "action_items": [
+    "Use the same W/D lookback in rebuild, scan_symbol and the chart endpoint. Also make render_breakout draw the TP's FVG zone, or at least the zone the TP was taken from (for example, store tp_zone {top,bottom,tf,t} in the trade and draw it).",
+    "For history events, render the chart around ev.bar_t / fvg.confirmed_t, not the latest 120 bars.",
+    "Optional: add a minimum R:R or minimum TP distance, or show the average RR next to the TP rate, so 'Тейк до стопа' is not misleading.",
+    "Minor: neutral colour for 0R, an empty state for the per-instrument table, pagination or more events in the table."
+  ],
+  "critical_code_review_comments": [
+    "breakout.py: walk_trade and walk_scenario resolve a bar that hits both SL and TP (or both directions) as a loss. This is conservative and correct, but it should be documented in the UI note.",
+    "breakout.py: the trade is skipped when the entry is exactly at the stop ('no_stop'), and 105 of 512 events are 'no_target'. These are excluded from the stats correctly.",
+    "breakout.rebuild deletes and re-inserts backfill events. If a live event ever had backfill=True plus a user decision, that decision would be lost. Today, user decisions only exist on live events, so this is safe.",
+    "server.py breakout_rebuild sets _state.rebuilding before the background task starts, so the 409 works correctly."
+  ],
+  "updated_files": ["/app/backend/tests/test_breakout_stats.py"],
+  "success_rate": {"backend": "100% (24/24 tests); 1 HIGH logic/chart issue from code review and data checks", "frontend": "100% of the requested flows work"},
+  "test_credentials": "No app auth",
+  "seed_data_creation": "None. Rebuild was run once (bars=1500): 512 events and 395 closed trades before and after.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=... pytest backend/tests/test_breakout_stats.py -n 0 -k 'not rebuild_409' (the rebuild test takes about 25-90 s, so run it only when needed). TestScan in test_breakouts.py was skipped this time to avoid sending Telegram messages. The system clock is Oct 2026 and the data is real. There are no live events yet (backfill only), so All and History are identical. Breakout ids must be URL-encoded."
+}

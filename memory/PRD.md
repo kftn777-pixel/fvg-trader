@@ -72,3 +72,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Follow-up: second photo on first confirmed H4 FVG after the break (≤30 bars, else expired); first scan silently backfills last ~2 weeks
 - API: /api/breakouts, /breakouts/config (GET/PUT), /breakouts/check, /breakouts/scan, /breakouts/status, /breakouts/{id}/chart.png?stage=break|fvg; UI page «Пробои» (/breakouts)
 - Existing strategy signals/reports unchanged. Tested: iteration_15 100%
+
+## Iteration 17 (2026-06) — Breakout stats + trades after first H4 FVG
+- After first confirmed H4 FVG: virtual trade (market at close of confirming bar, SL beyond nearest unswept H4 fractal p2, TP = nearest D/W FVG in FVG direction); tracked TP/SL/timeout(180 bars); Telegram FVG photo with entry/SL/TP + buttons «Вошёл/Пропустил» (callback b:*), TP/SL replies
+- Scenario check: 1R (=ATR H4) toward scenario before 1R against (120 bars)
+- /api/breakouts/stats (all|history|live) per instrument & by kind; /api/breakouts/rebuild (history ~1500 H4 bars, backfill events only); separate from main stats & risk limits
+- Charts (breakout + strategy H4): nearest D and W FVG above/below always kept in frame; breakout charts centred on event time with D/W as of then; unified lookback W=400/D=1000
+- Tested: iteration_16 (24/24 backend, UI 100%)
+- Note: nearest-FVG TP often gives tiny R:R (history: TP-before-SL 55.9% but −23R, PF 0.86)

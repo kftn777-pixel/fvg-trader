@@ -12,8 +12,9 @@ export default function Breakouts() {
   const [items, setItems] = useState([]);
   const [st, setSt] = useState(null);
   const [tick, setTick] = useState(0);
-  const load = useCallback(() => Promise.all([api.get("/breakouts/config"), api.get("/breakouts"), api.get("/breakouts/status")])
-    .then(([a, b, c]) => { setCfg(a.data); setItems(b.data); setSt(c.data); setTick((x) => x + 1); }), []);
+  const [limit, setLimit] = useState(100);
+  const load = useCallback(() => Promise.all([api.get("/breakouts/config"), api.get("/breakouts", { params: { limit } }), api.get("/breakouts/status")])
+    .then(([a, b, c]) => { setCfg(a.data); setItems(b.data); setSt(c.data); setTick((x) => x + 1); }), [limit]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!st?.running && !st?.rebuilding) return undefined;
@@ -54,6 +55,9 @@ export default function Breakouts() {
       </div>
       <BreakoutStats tick={tick} />
       <BreakoutTable items={items} />
+      {items.length >= limit && limit < 500 && (
+        <button data-testid="breakout-more-button" onClick={() => setLimit((x) => Math.min(x + 200, 500))} className="w-full h-9 border border-[#262626] text-sm text-neutral-400 hover:text-white hover:border-neutral-500 transition-colors">Показать ещё</button>
+      )}
       <Watchlist cfg={cfg} onSave={save} />
     </div>
   );

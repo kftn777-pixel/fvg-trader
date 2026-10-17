@@ -28,7 +28,7 @@ export const BreakoutStats = ({ tick }) => {
         <Metric testId="bs-scen" label="Пошла по сценарию" value={`${t.scen_rate}%`} sub={`${t.scen_hit} / ${t.scen_hit + t.scen_fail} · 1R=ATR H4`} />
         <Metric testId="bs-trades" label="Сделок (закрыто)" value={t.trades} sub={`открыто ${t.open}`} />
         <Metric testId="bs-tp" label="Тейк до стопа" value={`${t.tp_rate}%`} sub={`${t.tp} TP / ${t.sl} SL`} />
-        <Metric testId="bs-total" label="Итог" value={`${t.r.total_r}R`} tone={t.r.total_r > 0 ? "text-emerald-400" : "text-red-400"} sub={`PF ${t.r.pf} · ожид. ${t.r.expectancy}`} />
+        <Metric testId="bs-total" label="Итог" value={`${t.r.total_r}R`} tone={t.r.total_r > 0 ? "text-emerald-400" : t.r.total_r < 0 ? "text-red-400" : ""} sub={`PF ${t.r.pf} · ожид. ${t.r.expectancy}`} />
         <Metric testId="bs-entered" label="Вы вошли" value={d.entered.trades} sub={d.entered.trades ? `${d.entered.r.total_r}R · тейк ${d.entered.tp_rate}%` : "кнопка «Вошёл» в Telegram"} />
       </div>
       <div className="grid md:grid-cols-2 gap-3 mb-4">
@@ -41,7 +41,8 @@ export const BreakoutStats = ({ tick }) => {
             <th className="py-1 font-normal">Инструмент</th><th className="font-normal text-right">Пробоев</th><th className="font-normal text-right">По сценарию</th>
             <th className="font-normal text-right">Сделок</th><th className="font-normal text-right">Тейк до стопа</th><th className="font-normal text-right">Ср. R</th><th className="font-normal text-right">Итог</th>
           </tr></thead>
-          <tbody>{d.by_symbol.map((r) => (
+          <tbody>{d.by_symbol.length === 0 && <tr><td colSpan={7} className="py-4 text-sm text-neutral-500" data-testid="bs-empty">Нет пробоев в этом источнике.</td></tr>}
+            {d.by_symbol.map((r) => (
             <tr key={r.symbol} data-testid={`bs-row-${r.symbol}`} className="border-t border-[#1a1a1a]">
               <td className="py-1.5">{r.name}</td>
               <td className="text-right font-mono text-xs">{r.n}</td>
