@@ -370,7 +370,9 @@ async def rebuild(bars=3000):
 
 async def _notify(ev, notes, h4, d, w):
     from charts import render_breakout
-    if ev["symbol"] in (await config())["muted"]:
+    from bo_analysis import passes, filters
+    cfg = await config()
+    if not passes(ev, filters(cfg), cfg["muted"]) or (notes[0] != "fvg" and not ev.get("fvg_message_id")):
         return
     tr = ev.get("trade") or {}
     for nt in notes:
@@ -409,7 +411,9 @@ async def scan_symbol(sym, P):
                 continue
             ev.update(status="watching", created_at=now_iso(), id=ev["_id"], cb=_cb(ev["_id"]))
             await db.breakouts.insert_one(dict(ev))
-            if sym in (await config())["muted"]:
+            from bo_analysis import passes, filters
+            cfg = await config()
+            if not passes(ev, filters(cfg), cfg["muted"], "break"):
                 continue
             img = await asyncio.to_thread(render_breakout, sym, ev["name"], h4, d, w, ev)
             mid = await _send(img, caption(ev) + "\n\n" + await history_note(sym, ev["_id"]))
@@ -444,16 +448,22 @@ def _agg(evs):
     }
 
 
-async def stats(source="all"):
+async def stats(source="all", raw=False):
+    from bo_analysis import passes, filters, DEFAULT_FILTERS
     q = {} if source == "all" else {"backfill": {"$ne": True}} if source == "live" else {"backfill": True}
-    evs = await db.breakouts.find(q, {"_id": 0, "symbol": 1, "name": 1, "kind": 1, "scen": 1, "trade": 1, "fvg": 1, "user": 1, "bar_t": 1}).to_list(100000)
+    evs = await db.breakouts.find(q, {"_id": 0, "symbol": 1, "name": 1, "kind": 1, "scen": 1, "trade": 1, "fvg": 1, "user": 1, "bar_t": 1,
+                                      "phase": 1, "direction": 1}).to_list(100000)
+    cfg = await config()
+    f, muted = (DEFAULT_FILTERS, []) if raw else (filters(cfg), cfg["muted"])
+    evs = [e for e in evs if passes(e, f)]
     by = {}
     for e in evs:
         by.setdefault(e["symbol"], []).append(e)
-    rows = sorted(({"symbol": k, "name": v[0]["name"], **_agg(v)} for k, v in by.items()), key=lambda r: -r["n"])
+    rows = sorted(({"symbol": k, "name": v[0]["name"], **_agg(v), "muted": k in muted} for k, v in by.items()), key=lambda r: (r["muted"], -r["n"]))
     for r in rows:
         r["quality"] = "few" if r["trades"] < HIST_MIN else ("bad" if r["r"]["expectancy"] < 0 else "good")
-    return {
+    evs = [e for e in evs if e["symbol"] not in muted]
+    return {"filters": f, "muted": muted,
         "total": _agg(evs), "by_kind": {k: _agg([e for e in evs if e["kind"] == k]) for k in ("continuation", "false_break")},
         "entered": _agg([e for e in evs if e.get("user") == "entered"]), "by_symbol": rows,
         "since": min((e["bar_t"] for e in evs), default=None),
@@ -527,6 +537,11 @@ async def weekly_text():
         top = ", ".join(f"{n} {r:+.1f}R" for n, r in best[:3] if r > 0) or "—"
         low = ", ".join(f"{n} {r:+.1f}R" for n, r in best[::-1][:3] if r < 0) or "—"
         lines += ["", f"Лучшие: {top}", f"Худшие: {low}"]
+    pkg = await db.bo_packages.find_one({}, {"_id": 0}, sort=[("created_at", -1)])
+    if pkg and pkg["status"] == "proposed":
+        m = pkg["metrics"]
+        lines += ["", f"<b>🧠 Самоанализ пробоев предлагает:</b> {'; '.join(pkg['steps'])}",
+                  f"Проверка на последних 30%: {m['base']['test']['total_r']:+.1f}R → {m['cand']['test']['total_r']:+.1f}R · применить в разделе «Пробои»"]
     if cfg["muted"]:
         lines += ["", f"🔇 Без сигналов (плохая история): {', '.join(label(x) for x in cfg['muted'])}"]
     return "\n".join(lines)

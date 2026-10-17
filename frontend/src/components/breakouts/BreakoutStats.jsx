@@ -49,7 +49,7 @@ export const BreakoutStats = ({ tick, muted = [], onSave, onReload }) => {
         <button key={k} data-testid={`breakout-stats-src-${k}`} onClick={() => setSrc(k)} className={`px-3 h-7 text-xs transition-colors ${src === k ? "bg-[#3b82f6] text-white" : "text-neutral-400 hover:text-white"}`}>{l}</button>
       ))}</div>}>
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
-        <Metric testId="bs-n" label="Пробоев" value={t.n} sub={d.since ? `с ${new Date(d.since * 1000).toLocaleDateString("ru-RU")}` : ""} />
+        <Metric testId="bs-n" label={muted.length ? `Пробоев · без ${muted.length} откл.` : "Пробоев"} value={t.n} sub={d.since ? `с ${new Date(d.since * 1000).toLocaleDateString("ru-RU")}` : ""} />
         <Metric testId="bs-scen" label="Пошла по сценарию" value={`${t.scen_rate}%`} sub={`${t.scen_hit} / ${t.scen_hit + t.scen_fail} · 1R=ATR H4`} />
         <Metric testId="bs-trades" label="Сделок (закрыто)" value={t.trades} sub={`открыто ${t.open}`} />
         <Metric testId="bs-tp" label="Тейк до стопа" value={`${t.tp_rate}%`} sub={`${t.tp} TP / ${t.sl} SL`} />
@@ -73,7 +73,7 @@ export const BreakoutStats = ({ tick, muted = [], onSave, onReload }) => {
           </tr></thead>
           <tbody>{d.by_symbol.length === 0 && <tr><td colSpan={8} className="py-4 text-sm text-neutral-500" data-testid="bs-empty">Нет пробоев в этом источнике.</td></tr>}
             {d.by_symbol.map((r) => (
-            <tr key={r.symbol} data-testid={`bs-row-${r.symbol}`} className="border-t border-[#1a1a1a]">
+            <tr key={r.symbol} data-testid={`bs-row-${r.symbol}`} className={`border-t border-[#1a1a1a] ${r.muted ? "opacity-40" : ""}`}>
               <td className="py-1.5">{r.name} <span data-testid={`bs-quality-${r.symbol}`} className={`ml-1 font-mono text-[9px] uppercase px-1 py-0.5 border ${Q[r.quality][1]}`}>{Q[r.quality][0]}</span></td>
               <td className="text-right font-mono text-xs">{r.n}</td>
               <td className="text-right"><Pct v={r.scen_rate} n={r.scen_hit + r.scen_fail} /> <span className="text-[10px] text-neutral-600">{r.scen_hit}/{r.scen_hit + r.scen_fail}</span></td>
@@ -91,7 +91,7 @@ export const BreakoutStats = ({ tick, muted = [], onSave, onReload }) => {
           ))}</tbody>
         </table>
       </div>
-      <p className="text-[11px] text-neutral-600 mt-3">«По сценарию» — от закрытия пробойной свечи цена прошла 1R (ATR H4) в сторону сценария раньше, чем 1R против. Сделка: вход по рынку на закрытии свечи, подтвердившей первый H4 FVG; стоп за ближайшим H4 фракталом; тейк — ближайший D/W имбаланс по направлению FVG не ближе 1.5R (ближние пропускаются). Метка «плохая история» — от 10 закрытых сделок с отрицательным матожиданием; она же приходит в Telegram. Отключённые инструменты продолжают считаться в статистике, но сигналы по ним в Telegram не приходят; итог недели — по воскресеньям в 12:00 МСК. Эти сделки считаются отдельно от основной статистики и не влияют на риск-лимиты.</p>
+      <p className="text-[11px] text-neutral-600 mt-3">«По сценарию» — от закрытия пробойной свечи цена прошла 1R (ATR H4) в сторону сценария раньше, чем 1R против. Сделка: вход по рынку на закрытии свечи, подтвердившей первый H4 FVG; стоп за ближайшим H4 фракталом; тейк — ближайший D/W имбаланс по направлению FVG не ближе 1.5R (ближние пропускаются). Метка «плохая история» — от 10 закрытых сделок с отрицательным матожиданием; она же приходит в Telegram. Отключённые инструменты исключаются из итогов, кривой капитала, таблицы пробоев и сигналов Telegram (в списке — серым, можно включить обратно); фильтры самоанализа тоже применяются к статистике; итог недели — по воскресеньям в 12:00 МСК. Эти сделки считаются отдельно от основной статистики и не влияют на риск-лимиты.</p>
     </Panel>
     </>
   );

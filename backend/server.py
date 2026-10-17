@@ -28,6 +28,7 @@ import telegram_client as tg
 import selfanalysis as sa
 import selfimprove as si
 import breakout as bo
+import bo_analysis as boa
 from charts import render_breakout
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -476,6 +477,7 @@ async def _cron_accept(request: Request, job: str):
 
 async def _weekly_self(rid):
     try:
+        await boa.propose("cron")
         await bo.send_weekly()
     except Exception as e:  # noqa: BLE001
         log.warning("weekly breakout summary: %s", e)
@@ -586,7 +588,7 @@ async def breakout_check(ticker: str = Query(..., min_length=2)):
 
 @api.get("/breakouts")
 async def breakout_list(limit: int = Query(100, le=500), symbol: Optional[str] = None):
-    q = {"symbol": symbol} if symbol else {}
+    q = {"symbol": symbol} if symbol else {"symbol": {"$nin": (await bo.config())["muted"]}}
     return await db.breakouts.find(q, {"_id": 0}).sort("bar_t", -1).to_list(limit)
 
 
@@ -616,6 +618,29 @@ async def breakout_weekly_preview():
 @api.post("/breakouts/weekly")
 async def breakout_weekly_send():
     return {"text": await bo.send_weekly()}
+
+
+@api.get("/breakouts/analysis")
+async def breakout_analysis():
+    return await boa.analysis()
+
+
+@api.post("/breakouts/analysis/propose")
+async def breakout_propose():
+    return await boa.propose("manual")
+
+
+@api.get("/breakouts/packages")
+async def breakout_packages():
+    return await db.bo_packages.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+
+
+@api.post("/breakouts/packages/{pid}/{action}")
+async def breakout_package_action(pid: str, action: Literal["apply", "rollback", "reject"]):
+    res = await (boa.apply(pid) if action == "apply" else boa.rollback(pid) if action == "rollback" else boa.reject(pid))
+    if not res:
+        raise HTTPException(409, "действие недоступно для пакета в текущем статусе")
+    return {"status": "ok", "package": res if isinstance(res, dict) else None}
 
 
 @api.post("/breakouts/rebuild")

@@ -1,0 +1,203 @@
+"""Breakout self-analysis: leaks by slice + filter packages (what-if on closed trades, walk-forward check) with apply/rollback."""
+from collections import defaultdict
+from datetime import datetime, timezone
+from core import db, new_id, now_iso, PHASE_NAMES, MIN_SAMPLE
+from stats import metrics
+import breakout as bo
+
+TRAIN = 0.7
+LEAK_MIN = 15
+DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 1.5, "phases_off": []}
+KIND_RU = {"continuation": "Продолжение", "false_break": "Ложный пробой"}
+WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+
+def filters(cfg):
+    return {**DEFAULT_FILTERS, **cfg.get("filters", {})}
+
+
+def agree(e):
+    return bool(e.get("fvg")) and (e["fvg"]["dir"] == "bull") == (e["direction"] == "up")
+
+
+def passes(e, f, muted=(), stage="trade"):
+    if e["symbol"] in muted or e["kind"] not in f["kinds"] or (e.get("phase") or {}).get("phase") in f["phases_off"]:
+        return False
+    if stage == "break":
+        return True
+    tr = e.get("trade") or {}
+    if f["agree_only"] and not agree(e):
+        return False
+    return not tr.get("rr") or tr["rr"] >= f["min_rr"]
+
+
+def _closed(evs):
+    return sorted([e for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")], key=lambda e: e["bar_t"])
+
+
+def _dims(e):
+    tr = e["trade"]
+    rr = tr["rr"]
+    return [("Тип пробоя", KIND_RU[e["kind"]]), ("Фаза", PHASE_NAMES.get(e["phase"]["phase"], e["phase"]["phase"])),
+            ("Пробой", "вверх" if e["side"] == "up" else "вниз"), ("H4 FVG", "по сценарию" if agree(e) else "против сценария"),
+            ("R:R", "1.5–2" if rr < 2 else "2–3" if rr < 3 else "3+"), ("Стоп", tr["sl_label"]),
+            ("День недели", WD[datetime.fromtimestamp(e["bar_t"], timezone.utc).weekday()]), ("Инструмент", e["name"])]
+
+
+def _score(trades, f, muted):
+    return metrics([e["trade"]["result_r"] for e in trades if passes(e, f, muted)])
+
+
+def _split(trades):
+    k = int(len(trades) * TRAIN)
+    return trades[:k], trades[k:]
+
+
+def _candidates(f, muted, train):
+    out = []
+    for k in ("continuation", "false_break"):
+        if f["kinds"] != [k]:
+            out.append(("kinds", [k], f"Только «{KIND_RU[k]}»", None))
+    if not f["agree_only"]:
+        out.append(("agree_only", True, "Только H4 FVG по сценарию", None))
+    for rr in (2.0, 2.5, 3.0):
+        if rr > f["min_rr"]:
+            out.append(("min_rr", rr, f"Мин. R:R сделки {rr}", None))
+    by_ph = defaultdict(list)
+    by_sym = defaultdict(list)
+    for e in train:
+        if passes(e, f, muted):
+            by_ph[e["phase"]["phase"]].append(e["trade"]["result_r"])
+            by_sym[e["symbol"]].append(e["trade"]["result_r"])
+    for ph, rs in by_ph.items():
+        m = metrics(rs)
+        if m["n"] >= 10 and m["expectancy"] < 0 and ph not in f["phases_off"]:
+            out.append(("phases_off", f["phases_off"] + [ph], f"Без фазы «{PHASE_NAMES.get(ph, ph)}»", None))
+    bad = [s for s, rs in by_sym.items() if metrics(rs)["n"] >= 10 and metrics(rs)["expectancy"] < 0 and s not in muted]
+    if bad:
+        out.append(("muted", None, f"Отключить {len(bad)} убыточных инструментов", bad))
+    return out
+
+
+def optimize(trades, f0, muted0):
+    train, test = _split(trades)
+    f, muted, steps = dict(f0), list(muted0), []
+    best = _score(train, f, muted)
+    for _ in range(6):
+        pick = None
+        for key, val, label, add in _candidates(f, muted, train):
+            nf, nm = ({**f, key: val}, muted) if key != "muted" else (f, sorted(set(muted) | set(add)))
+            sc = _score(train, nf, nm)
+            if sc["n"] >= MIN_SAMPLE and sc["total_r"] > best["total_r"] + 1 and (not pick or sc["total_r"] > pick[0]["total_r"]):
+                pick = (sc, nf, nm, label)
+        if not pick:
+            break
+        best, f, muted = pick[0], pick[1], pick[2]
+        steps.append(pick[3])
+    return {"filters": f, "muted": muted, "steps": steps, "split_t": test[0]["bar_t"] if test else None,
+            "base": {"train": _score(train, f0, muted0), "test": _score(test, f0, muted0)},
+            "cand": {"train": _score(train, f, muted), "test": _score(test, f, muted)}}
+
+
+def _leaks(trades):
+    g = defaultdict(list)
+    for e in trades:
+        for d in _dims(e):
+            g[d].append(e["trade"]["result_r"])
+    rows = [{"dim": k[0], "value": k[1], **metrics(v)} for k, v in g.items() if len(v) >= LEAK_MIN]
+    return (sorted([r for r in rows if r["expectancy"] < 0], key=lambda r: r["total_r"])[:12],
+            sorted([r for r in rows if r["expectancy"] > 0], key=lambda r: -r["total_r"])[:12])
+
+
+def _recs(trades, f, muted):
+    base = _score(trades, f, muted)
+    out = []
+    for key, val, label, add in _candidates(f, muted, trades):
+        nf, nm = ({**f, key: val}, muted) if key != "muted" else (f, sorted(set(muted) | set(add)))
+        sc = _score(trades, nf, nm)
+        d = round(sc["total_r"] - base["total_r"], 2)
+        if sc["n"] >= MIN_SAMPLE and d > 0:
+            out.append({"text": f"{label}: {base['total_r']:+.1f}R → {sc['total_r']:+.1f}R ({d:+.1f}R), сделок {base['n']} → {sc['n']}, PF {base['pf']} → {sc['pf']}",
+                        "delta": d, "severity": "high" if d >= 10 else "mid"})
+    return sorted(out, key=lambda r: -r["delta"])[:8]
+
+
+async def _load():
+    cfg = await bo.config()
+    evs = await db.breakouts.find({}, {"_id": 0}).to_list(100000)
+    return cfg, _closed(evs)
+
+
+async def analysis():
+    cfg, trades = await _load()
+    f, muted = filters(cfg), cfg["muted"]
+    active = [e for e in trades if passes(e, f, muted)]
+    leaks, edges = _leaks(active)
+    return {"at": now_iso(), "filters": f, "muted": muted, "total": _score(trades, f, muted), "all": _score(trades, DEFAULT_FILTERS, []),
+            "leaks": leaks, "edges": edges, "recommendations": _recs(trades, f, muted), "leak_min": LEAK_MIN, "min_sample": MIN_SAMPLE}
+
+
+def _fmt(key, v):
+    if key == "kinds":
+        return ", ".join(KIND_RU[k] for k in v)
+    if key == "phases_off":
+        return ", ".join(PHASE_NAMES.get(p, p) for p in v) or "—"
+    if key == "agree_only":
+        return "да" if v else "нет"
+    return v
+
+
+LABELS = {"kinds": "Типы пробоя", "agree_only": "Только FVG по сценарию", "min_rr": "Мин. R:R", "phases_off": "Исключённые фазы"}
+
+
+async def propose(trigger="manual"):
+    cfg, trades = await _load()
+    f0, m0 = filters(cfg), cfg["muted"]
+    res = optimize(trades, f0, m0)
+    changes = [{"key": k, "label": LABELS[k], "from": _fmt(k, f0[k]), "to": _fmt(k, res["filters"][k])} for k in LABELS if res["filters"][k] != f0[k]]
+    added = [x for x in res["muted"] if x not in m0]
+    b, c = res["base"]["test"], res["cand"]["test"]
+    empty = not changes and not added
+    passed = c["n"] >= MIN_SAMPLE and c["total_r"] > b["total_r"]
+    pkg = {"id": new_id(), "created_at": now_iso(), "trigger": trigger, "changes": changes, "steps": res["steps"],
+           "blocked_added": added, "blocked_removed": [], "metrics": {"base": res["base"], "cand": res["cand"]},
+           "split_time": datetime.fromtimestamp(res["split_t"], timezone.utc).isoformat() if res["split_t"] else None,
+           "evals": len(res["steps"]), "params_after": {"filters": res["filters"], "muted": res["muted"]},
+           "status": "rejected_auto" if empty or not passed else "proposed",
+           "reason": "улучшений не найдено" if empty else (None if passed else "не прошёл проверку на последних 30% истории")}
+    if pkg["status"] == "proposed":
+        await db.bo_packages.update_many({"status": "proposed"}, {"$set": {"status": "expired", "reason": "заменён более новым предложением"}})
+    await db.bo_packages.insert_one(dict(pkg))
+    pkg.pop("_id", None)
+    return pkg
+
+
+async def apply(pid):
+    pkg = await db.bo_packages.find_one({"id": pid}, {"_id": 0})
+    if not pkg or pkg["status"] not in ("proposed", "rolled_back"):
+        return None
+    cfg = await bo.config()
+    before = {"filters": filters(cfg), "muted": cfg["muted"]}
+    await bo.save_config(pkg["params_after"])
+    await db.bo_packages.update_many({"status": "applied"}, {"$set": {"status": "superseded"}})
+    await db.bo_packages.update_one({"id": pid}, {"$set": {"status": "applied", "applied_at": now_iso(), "params_before": before}})
+    return await db.bo_packages.find_one({"id": pid}, {"_id": 0})
+
+
+async def rollback(pid):
+    pkg = await db.bo_packages.find_one({"id": pid}, {"_id": 0})
+    if not pkg or pkg["status"] not in ("applied", "superseded") or not pkg.get("applied_at"):
+        return None
+    await bo.save_config(pkg["params_before"])
+    at = now_iso()
+    await db.bo_packages.update_many({"status": {"$in": ["applied", "superseded"]}, "applied_at": {"$gte": pkg["applied_at"]}},
+                                     {"$set": {"status": "rolled_back", "rolled_back_at": at}})
+    prev = await db.bo_packages.find_one({"status": "superseded", "applied_at": {"$lt": pkg["applied_at"]}}, sort=[("applied_at", -1)])
+    if prev:
+        await db.bo_packages.update_one({"id": prev["id"]}, {"$set": {"status": "applied"}})
+    return await db.bo_packages.find_one({"id": pid}, {"_id": 0})
+
+
+async def reject(pid):
+    r = await db.bo_packages.update_one({"id": pid, "status": "proposed"}, {"$set": {"status": "rejected"}})
+    return r.modified_count == 1

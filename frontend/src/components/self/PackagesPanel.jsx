@@ -19,11 +19,11 @@ const M = ({ label, m }) => (
   </div>
 );
 
-const Pkg = ({ p, onDone }) => {
+const Pkg = ({ p, onDone, base }) => {
   const act = async (a) => {
     try {
-      await api.post(`/self/packages/${p.id}/${a}`);
-      toast.success({ apply: "Пакет применён к движку", rollback: "Параметры откачены к состоянию до пакета", reject: "Пакет отклонён" }[a]);
+      await api.post(`${base}/${p.id}/${a}`);
+      toast.success({ apply: "Пакет применён", rollback: "Настройки откачены к состоянию до пакета", reject: "Пакет отклонён" }[a]);
       onDone();
     } catch (e) { toast.error(errMsg(e)); }
   };
@@ -63,10 +63,10 @@ const Pkg = ({ p, onDone }) => {
   );
 };
 
-export const PackagesPanel = ({ items, onDone, right }) => (
-  <Panel title="Пакеты улучшений · история и откат" testId="self-packages" right={right}>
+export const PackagesPanel = ({ items, onDone, right, base = "/self/packages", title = "Пакеты улучшений · история и откат", note }) => (
+  <Panel title={title} testId={base === "/self/packages" ? "self-packages" : "bo-packages"} right={right}>
     {items.length === 0 ? <div className="text-sm text-neutral-500">Пакетов ещё нет — запустите подбор улучшений.</div>
-      : <div className="space-y-3">{items.map((p) => <Pkg key={p.id} p={p} onDone={onDone} />)}</div>}
-    <p className="text-[11px] text-neutral-600 mt-3">Оптимизатор прогоняет движок по истории всех пар, подбирает параметры на первых 70% и принимает пакет, только если он лучше на последних 30% (out-of-sample, ≥30 сделок). Применение — только по вашему подтверждению. Откат возвращает параметры движка к состоянию до выбранного пакета; все более поздние пакеты тоже помечаются откаченными.</p>
+      : <div className="space-y-3">{items.map((p) => <Pkg key={p.id} p={p} onDone={onDone} base={base} />)}</div>}
+    <p className="text-[11px] text-neutral-600 mt-3">{note || "Оптимизатор прогоняет движок по истории всех пар, подбирает параметры на первых 70% и принимает пакет, только если он лучше на последних 30% (out-of-sample, ≥30 сделок). Применение — только по вашему подтверждению. Откат возвращает параметры движка к состоянию до выбранного пакета; все более поздние пакеты тоже помечаются откаченными."}</p>
   </Panel>
 );
