@@ -7,15 +7,15 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа" };
+const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен" };
 
-const Row = ({ k, v, testId }) => (
+export const Row = ({ k, v, testId }) => (
   <div className="flex justify-between gap-4 py-1 border-b border-[#1a1a1a] text-sm">
     <span className="text-neutral-500">{k}</span><span data-testid={testId} className="font-mono text-right">{v}</span>
   </div>
 );
 
-const Block = ({ title, children, testId }) => (
+export const Block = ({ title, children, testId }) => (
   <div className="bg-[#111111] border border-[#262626] p-4" data-testid={testId}>
     <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-2">{title}</div>{children}
   </div>
@@ -85,7 +85,7 @@ const FullChart = ({ ev, onClose, onPrev, onNext }) => {
 };
 
 const VERD = { сильный: "text-emerald-300 border-emerald-500/50", средний: "text-amber-200 border-amber-500/50", слабый: "text-red-300 border-red-500/50" };
-const EntryNote = ({ n }) => (
+export const EntryNote = ({ n }) => (
   <Block title={`Анализ входа ${n.direction}`} testId="bo-card-entry-note">
     <div className="mb-2"><span data-testid="bo-card-verdict" className={`font-mono text-[11px] uppercase px-2 py-0.5 border ${VERD[n.verdict]}`}>вход {n.verdict}</span></div>
     <ul className="space-y-1 text-sm text-neutral-300">{n.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
@@ -141,7 +141,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
                   <Row k="Статус" v={TR[tr.status] || tr.status} testId="bo-card-status" />
                   {tr.rr && <>
                     <Row k="Направление" v={tr.direction.toUpperCase()} />
-                    <Row k="Вход" v={`${fp(tr.entry)} · ${dt(tr.entry_t)}`} />
+                    <Row k="Вход" v={`${fp(tr.entry)} · ${tr.entry_t ? dt(tr.entry_t) : "лимит не исполнен"}${tr.mode && tr.mode !== "market" ? " · лимит" : ""}`} />
                     <Row k="Стоп" v={`${fp(tr.sl)} · ${tr.sl_label}`} />
                     <Row k="Тейк" v={`${fp(tr.tp)} · ${tr.tp_label}`} />
                     <Row k="R:R" v={`1:${tr.rr}`} />

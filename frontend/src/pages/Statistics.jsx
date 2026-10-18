@@ -4,6 +4,7 @@ import { api, STRATEGY_NAMES, PHASE_RU } from "@/lib/api";
 import { Panel, Metric, LowSample } from "@/components/Primitives";
 import { Heatmap } from "@/components/Heatmap";
 import { BacktestPanel } from "@/components/BacktestPanel";
+import { TradeExplorer } from "@/components/stats/TradeExplorer";
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
 
@@ -110,6 +111,7 @@ export default function Statistics() {
             <Slice testId="slice-direction" title="По направлению" data={s.by_direction} label={(k) => (k === "long" ? "Long" : "Short")} />
             <Slice testId="slice-month" title="По месяцу" data={s.by_month} />
           </div>
+          <TradeExplorer source={source} pairs={s.pairs} pair={pair} onPair={setPair} tick={tick} />
         </>
       )}
     </div>

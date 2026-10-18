@@ -216,21 +216,29 @@ async def propose(trigger="manual"):
            "status": "rejected_auto" if empty or not passed else "proposed",
            "reason": "улучшений не найдено" if empty else (None if passed else "не прошёл проверку на последних 30% истории")}
     if pkg["status"] == "proposed":
-        await db.bo_packages.update_many({"status": "proposed"}, {"$set": {"status": "expired", "reason": "заменён более новым предложением"}})
+        await db.bo_packages.update_many({"status": "proposed", "kind": {"$ne": "entry"}}, {"$set": {"status": "expired", "reason": "заменён более новым предложением"}})
     await db.bo_packages.insert_one(dict(pkg))
     pkg.pop("_id", None)
     return pkg
 
 
-async def apply(pid):
+def _kind(pkg):
+    return {"kind": "entry"} if pkg.get("kind") == "entry" else {"kind": {"$ne": "entry"}}
+
+
+def _keys(pkg):
+    return ["entry"] if pkg.get("kind") == "entry" else ["filters", "muted"]
+
+
+async def apply(pid, auto=False):
     pkg = await db.bo_packages.find_one({"id": pid}, {"_id": 0})
     if not pkg or pkg["status"] not in ("proposed", "rolled_back"):
         return None
-    cfg = await bo.config()
-    before = {"filters": filters(cfg), "muted": cfg["muted"]}
-    await bo.save_config(pkg["params_after"])
-    await db.bo_packages.update_many({"status": "applied"}, {"$set": {"status": "superseded"}})
-    await db.bo_packages.update_one({"id": pid}, {"$set": {"status": "applied", "applied_at": now_iso(), "params_before": before}})
+    before = bo.snapshot(await bo.config())
+    what = "входа" if pkg.get("kind") == "entry" else "фильтров"
+    await bo.save_config(pkg["params_after"], reason=f"{'авто-применён' if auto else 'применён'} пакет {what}: {'; '.join(pkg.get('steps') or [])}")
+    await db.bo_packages.update_many({"status": "applied", **_kind(pkg)}, {"$set": {"status": "superseded"}})
+    await db.bo_packages.update_one({"id": pid}, {"$set": {"status": "applied", "applied_at": now_iso(), "params_before": before, "auto": auto}})
     return await db.bo_packages.find_one({"id": pid}, {"_id": 0})
 
 
@@ -238,11 +246,12 @@ async def rollback(pid):
     pkg = await db.bo_packages.find_one({"id": pid}, {"_id": 0})
     if not pkg or pkg["status"] not in ("applied", "superseded") or not pkg.get("applied_at"):
         return None
-    await bo.save_config(pkg["params_before"])
+    pb = pkg["params_before"]
+    await bo.save_config({k: pb[k] for k in _keys(pkg) if k in pb}, reason=f"откат пакета {'входа' if pkg.get('kind') == 'entry' else 'фильтров'} от {pkg['applied_at'][:10]}")
     at = now_iso()
-    await db.bo_packages.update_many({"status": {"$in": ["applied", "superseded"]}, "applied_at": {"$gte": pkg["applied_at"]}},
+    await db.bo_packages.update_many({"status": {"$in": ["applied", "superseded"]}, "applied_at": {"$gte": pkg["applied_at"]}, **_kind(pkg)},
                                      {"$set": {"status": "rolled_back", "rolled_back_at": at}})
-    prev = await db.bo_packages.find_one({"status": "superseded", "applied_at": {"$lt": pkg["applied_at"]}}, sort=[("applied_at", -1)])
+    prev = await db.bo_packages.find_one({"status": "superseded", "applied_at": {"$lt": pkg["applied_at"]}, **_kind(pkg)}, sort=[("applied_at", -1)])
     if prev:
         await db.bo_packages.update_one({"id": prev["id"]}, {"$set": {"status": "applied"}})
     return await db.bo_packages.find_one({"id": pid}, {"_id": 0})

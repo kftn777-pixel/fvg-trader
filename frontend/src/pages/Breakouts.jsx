@@ -9,6 +9,8 @@ import { BreakoutStats } from "@/components/breakouts/BreakoutStats";
 import { BreakoutAnalysis } from "@/components/breakouts/BreakoutAnalysis";
 import { ThresholdCompare } from "@/components/breakouts/ThresholdCompare";
 import { Mt5Report } from "@/components/breakouts/Mt5Report";
+import { EntryAnalysis } from "@/components/breakouts/EntryAnalysis";
+import { ConfigTimeline } from "@/components/breakouts/ConfigTimeline";
 
 export default function Breakouts() {
   const [cfg, setCfg] = useState(null);
@@ -61,6 +63,8 @@ export default function Breakouts() {
       </div>
       <BreakoutStats tick={tick} muted={cfg.muted || []} onSave={save} onReload={load} />
       <BreakoutAnalysis onChanged={load} />
+      <EntryAnalysis onChanged={load} tick={tick} />
+      <ConfigTimeline onChanged={load} tick={tick} />
       <ThresholdCompare status={st} onApplied={load} />
       <Mt5Report symbols={cfg.symbols.map((x) => ({ symbol: x, name: cfg.names?.[x] || x }))} />
       <BreakoutTrades tick={tick} />

@@ -24,7 +24,7 @@ export const BreakoutAnalysis = ({ onChanged }) => {
   const [d, setD] = useState(null);
   const [pkgs, setPkgs] = useState([]);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => Promise.all([api.get("/breakouts/analysis"), api.get("/breakouts/packages")]).then(([a, b]) => { setD(a.data); setPkgs(b.data); }), []);
+  const load = useCallback(() => Promise.all([api.get("/breakouts/analysis"), api.get("/breakouts/packages", { params: { kind: "filters" } })]).then(([a, b]) => { setD(a.data); setPkgs(b.data); }), []);
   useEffect(() => { load(); }, [load]);
   const propose = async () => {
     setBusy(true);

@@ -29,6 +29,7 @@ SCEN_BARS = 120
 MIN_RR = 2.0
 FVG_MIN_ATR = 0.3
 HIST_MIN = 10
+DEFAULT_ENTRY = {"entry_mode": "market", "fvg_min_atr": FVG_MIN_ATR, "fvg_index": 1, "sl_buffer_atr": 0.0, "max_wait": FOLLOW_BARS}
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
 
@@ -50,9 +51,25 @@ async def config():
     return {"enabled": True, "symbols": DEFAULT_WATCH, "muted": [], "fvg_min_atr": FVG_MIN_ATR, **s.get("breakout", {})}
 
 
-async def save_config(patch):
-    cfg = {**(await config()), **patch}
+def entry_params(cfg):
+    return {**DEFAULT_ENTRY, "fvg_min_atr": cfg["fvg_min_atr"], **cfg.get("entry", {})}
+
+
+def snapshot(cfg):
+    from bo_analysis import filters
+    return {"filters": filters(cfg), "muted": list(cfg["muted"]), "entry": entry_params(cfg)}
+
+
+async def save_config(patch, reason="ручное изменение"):
+    if "entry" in patch:
+        patch = {**patch, "fvg_min_atr": patch["entry"]["fvg_min_atr"]}
+    elif "fvg_min_atr" in patch:
+        patch = {**patch, "entry": {**entry_params(await config()), "fvg_min_atr": patch["fvg_min_atr"]}}
+    old = await config()
+    cfg = {**old, **patch}
     await save_settings({"breakout": cfg})
+    if snapshot(cfg) != snapshot(old):
+        await db.bo_config_history.insert_one({"at": now_iso(), "reason": reason, "params": snapshot(cfg)})
     return cfg
 
 
@@ -118,20 +135,26 @@ def _i(h4, t):
     return bisect_left(h4, t, key=lambda c: c["t"])
 
 
-def first_fvg(h4, ev, mult=None):
+def first_fvg(h4, ev, mult=None, nth=1, wait=FOLLOW_BARS):
     mult = FVG_MIN_ATR if mult is None else mult
     idx = _i(h4, ev["bar_t"])
     if idx >= len(h4):
         return None, 0
-    for i in range(max(idx, 1) + 1, min(len(h4), idx + FOLLOW_BARS + 1)):
+    seen = 0
+    for i in range(max(idx, 1) + 1, min(len(h4), idx + wait + 1)):
         a, m, b = h4[i - 2], h4[i - 1], h4[i]
         if a["t"] < ev["bar_t"]:
             continue
         min_size = mult * atr(h4[max(0, i - 15): i + 1])
+        z = None
         if b["l"] > a["h"] and b["l"] - a["h"] >= min_size:
-            return {"dir": "bull", "top": b["l"], "bottom": a["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
-        if b["h"] < a["l"] and a["l"] - b["h"] >= min_size:
-            return {"dir": "bear", "top": a["l"], "bottom": b["h"], "t": a["t"], "confirmed_t": b["t"]}, i - idx
+            z = {"dir": "bull", "top": b["l"], "bottom": a["h"], "t": a["t"], "confirmed_t": b["t"]}
+        elif b["h"] < a["l"] and a["l"] - b["h"] >= min_size:
+            z = {"dir": "bear", "top": a["l"], "bottom": b["h"], "t": a["t"], "confirmed_t": b["t"]}
+        if z:
+            seen += 1
+            if seen >= nth:
+                return z, i - idx
     return None, len(h4) - idx
 
 
@@ -139,19 +162,36 @@ def _closed(c, t_end, sec):
     return c[: bisect_right(c, t_end - sec, key=lambda x: x["t"])]
 
 
-def build_trade(h4, d, w, ev, z):
-    """Market entry at close of the FVG-confirming H4 bar; SL beyond nearest H4 fractal; TP at nearest D/W FVG."""
+ENTRY_MODES = {"market": "по рынку", "near": "лимит · ближний край FVG", "mid": "лимит · середина FVG", "far": "лимит · дальний край FVG"}
+
+
+def _entry_price(h4, k, z, mode):
+    long_ = z["dir"] == "bull"
+    if mode == "near":
+        return z["top"] if long_ else z["bottom"]
+    if mode == "mid":
+        return (z["top"] + z["bottom"]) / 2
+    if mode == "far":
+        return z["bottom"] if long_ else z["top"]
+    return h4[k]["c"]
+
+
+def build_trade(h4, d, w, ev, z, E=None):
+    """Entry (market at FVG-confirm close or limit inside the FVG); SL beyond nearest H4 fractal (+buffer); TP at nearest D/W FVG >= MIN_RR."""
+    E = E or DEFAULT_ENTRY
     k = _i(h4, z["confirmed_t"])
     long_ = z["dir"] == "bull"
-    entry = h4[k]["c"]
+    mode = E["entry_mode"]
+    entry = _entry_price(h4, k, z, mode)
     seg = h4[max(0, k - 150): k + 1]
     highs, lows = fractals(seg, 2)
+    buf = E["sl_buffer_atr"] * atr(h4[max(0, k - 15): k + 1]) if E["sl_buffer_atr"] else 0
     if long_:
         c = [f["price"] for f in lows if not f["swept"] and f["price"] < entry]
-        sl = max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
+        sl = (max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])) - buf
     else:
         c = [f["price"] for f in highs if not f["swept"] and f["price"] > entry]
-        sl = min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
+        sl = (min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])) + buf
     t_end = h4[k]["t"] + H4
     zones = [(tf, zz) for tf, cc in (("W", _closed(w, t_end, W1)), ("D", _closed(d, t_end, 86400))) for zz in fvgs(cc)]
     risk = abs(entry - sl)
@@ -160,14 +200,33 @@ def build_trade(h4, d, w, ev, z):
     else:
         tz = sorted(((zz["top"], tf) for tf, zz in zones if entry - zz["top"] >= MIN_RR * risk), reverse=True)
     tp = tz[0] if tz and risk > 0 else None
-    tr = {"direction": "long" if long_ else "short", "entry": entry, "sl": sl, "entry_t": h4[k]["t"],
-          "sl_label": "H4 фрактал" if c else "экстремум после пробоя", "status": "open", "result_r": None, "exit_t": None}
+    tr = {"direction": "long" if long_ else "short", "entry": entry, "sl": sl, "entry_t": h4[k]["t"] if mode == "market" else None,
+          "order_t": h4[k]["t"], "mode": mode, "break_t": ev["bar_t"], "max_wait": E["max_wait"],
+          "sl_label": ("H4 фрактал" if c else "экстремум после пробоя") + (f" + {E['sl_buffer_atr']} ATR" if buf else ""),
+          "status": "open" if mode == "market" else "pending", "result_r": None, "exit_t": None}
     if not tp or risk <= 0 or (entry - sl) * (1 if long_ else -1) <= 0:
         return {**tr, "tp": tp[0] if tp else None, "status": "no_target" if not tp else "no_stop", "rr": None}
     return {**tr, "tp": tp[0], "tp_label": f"{tp[1]} FVG", "rr": round(abs(tp[0] - entry) / risk, 2)}
 
 
+def _fill(h4, tr):
+    long_ = tr["direction"] == "long"
+    k = _i(h4, tr["order_t"])
+    last = _i(h4, tr["break_t"]) + tr["max_wait"]
+    for j in range(k + 1, len(h4)):
+        b = h4[j]
+        if j > last:
+            return {**tr, "status": "no_fill"}
+        if (b["l"] <= tr["entry"]) if long_ else (b["h"] >= tr["entry"]):
+            if (b["l"] <= tr["sl"]) if long_ else (b["h"] >= tr["sl"]):
+                return {**tr, "entry_t": b["t"], "status": "sl", "result_r": -1.0, "exit_t": b["t"]}
+            return {**tr, "entry_t": b["t"], "status": "open"}
+    return tr
+
+
 def walk_trade(h4, tr):
+    if tr["status"] == "pending":
+        tr = _fill(h4, tr)
     if tr["status"] != "open":
         return tr
     k = _i(h4, tr["entry_t"])
@@ -244,21 +303,33 @@ def walk_scenario(h4, ev):
     return {"r": R, "result": None}
 
 
-def evolve(ev, h4, d, w, min_size=None):
-    """Advances an event on new candles; returns list of notifications ('fvg', 'tp', 'sl', 'timeout')."""
+def replay(ev, h4, d, w, E):
+    """Entry + trade for an event with entry params E (no scenario/analysis) — used by evolve and what-if."""
     notes = []
     if ev["status"] == "watching":
-        z, n = first_fvg(h4, ev, min_size)
+        z, n = first_fvg(h4, ev, E["fvg_min_atr"], E["fvg_index"], E["max_wait"])
         if z:
-            ev.update(status="confirmed", fvg=z, trade=build_trade(h4, d, w, ev, z))
+            ev.update(status="confirmed", fvg=z, trade=build_trade(h4, d, w, ev, z, E))
             notes.append("fvg")
-        elif n > FOLLOW_BARS:
+        elif n > E["max_wait"]:
             ev["status"] = "expired"
-    if ev.get("trade") and ev["trade"]["status"] == "open":
-        ev["trade"] = walk_trade(h4, ev["trade"])
-        if ev["trade"]["status"] != "open":
-            notes.append(ev["trade"]["status"])
-            ev["analysis"] = trade_analysis(h4, d, w, ev)
+    tr = ev.get("trade")
+    if tr and tr["status"] in ("open", "pending") and tr.get("rr"):
+        was = tr["status"]
+        ev["trade"] = walk_trade(h4, tr)
+        st = ev["trade"]["status"]
+        if was == "pending" and st != "pending":
+            notes.append("fill" if ev["trade"].get("entry_t") else "no_fill")
+        if st in ("tp", "sl", "timeout"):
+            notes.append(st)
+    return notes
+
+
+def evolve(ev, h4, d, w, E=None):
+    """Advances an event on new candles; returns notifications ('fvg', 'fill', 'no_fill', 'tp', 'sl', 'timeout')."""
+    notes = replay(ev, h4, d, w, E or DEFAULT_ENTRY)
+    if any(n in ("tp", "sl", "timeout") for n in notes):
+        ev["analysis"] = trade_analysis(h4, d, w, ev)
     ev["scen"] = walk_scenario(h4, ev)
     return notes
 
@@ -291,7 +362,7 @@ def fvg_caption(ev, z):
     ]
     tr = ev.get("trade")
     if tr and tr.get("rr"):
-        lines += ["", f"<b>{'LONG' if tr['direction'] == 'long' else 'SHORT'}</b> по рынку <code>{fp(tr['entry'])}</code>",
+        lines += ["", f"<b>{'LONG' if tr['direction'] == 'long' else 'SHORT'}</b> {ENTRY_MODES.get(tr.get('mode', 'market'))} <code>{fp(tr['entry'])}</code>",
                   f"Стоп <code>{fp(tr['sl'])}</code> ({tr['sl_label']}) · Тейк <code>{fp(tr['tp'])}</code> ({tr['tp_label']})",
                   f"R:R 1:{tr['rr']}"]
     elif tr:
@@ -366,7 +437,7 @@ async def _candles(sym, n_h4=300, n_d=1000, n_w=400):
     return h4, d, w
 
 
-def _history(sym, h4, d, w, min_size, bars):
+def _history(sym, h4, d, w, E, bars):
     out = []
     for i in range(max(len(h4) - bars, 1), len(h4)):
         t = h4[i]["t"]
@@ -374,7 +445,7 @@ def _history(sym, h4, d, w, min_size, bars):
         dc = _closed(d, t + H4, 86400)
         for ev in detect(sym, h4[: i + 1], dc, wc, h4[i - 1]["t"]):
             ev.update(id=ev["_id"], cb=_cb(ev["_id"]), created_at=now_iso(), backfill=True, status="watching")
-            evolve(ev, h4, d, w, min_size)
+            evolve(ev, h4, d, w, E)
             out.append(ev)
     return out
 
@@ -385,9 +456,9 @@ def _cb(i):
 
 async def backfill(sym, h4, d, w, P, bars=84):
     """Silent history (no Telegram). Live events are never overwritten."""
-    mult = (await config())["fvg_min_atr"]
+    E = entry_params(await config())
     with ProcessPoolExecutor(max_workers=1) as pool:
-        evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, mult, bars)
+        evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, E, bars)
     for ev in evs:
         await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
         await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
@@ -430,6 +501,9 @@ async def _notify(ev, notes, h4, d, w):
             ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]) + "\n\n" + note, keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
             if en:
                 await _send_text(en, ev["fvg_message_id"])
+        elif nt in ("fill", "no_fill"):
+            await _send_text(f"{'✅ Лимитка исполнена' if nt == 'fill' else '⌛ Лимитка не исполнена — сделки нет'} · <b>{ev['name']}</b> "
+                             f"{tr['direction'].upper()} <code>{fp(tr['entry'])}</code>", ev.get("fvg_message_id"))
         else:
             head = {"tp": "🎯 Тейк", "sl": "⛔ Стоп", "timeout": "⌛ Закрыто по времени"}[nt]
             mark = " (вы вошли)" if ev.get("user") == "entered" else ""
@@ -452,7 +526,7 @@ async def scan_symbol(sym, P):
         await db.breakout_state.update_one({"_id": sym}, {"$set": {"idle_until": now + 1800}}, upsert=True)
         return 0
     sent = 0
-    min_size = (await config())["fvg_min_atr"]
+    E = entry_params(await config())
     if not st.get("last_t"):
         await backfill(sym, h4, d, w, P)
     else:
@@ -469,9 +543,9 @@ async def scan_symbol(sym, P):
             mid = await _send(img, caption(ev) + "\n\n" + await history_note(sym, ev["_id"]))
             await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"tg_message_id": mid}})
             sent += 1
-    q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": "open"}, {"scen.result": None}]}
+    q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": {"$in": ["open", "pending"]}}, {"scen.result": None}]}
     async for ev in db.breakouts.find(q):
-        notes = evolve(ev, h4, d, w, min_size)
+        notes = evolve(ev, h4, d, w, E)
         tr = ev.get("trade") or {}
         if notes and tr.get("entry_t") and await db.breakouts.find_one(
                 {"symbol": sym, "_id": {"$ne": ev["_id"]}, "trade.entry_t": tr["entry_t"], "trade.direction": tr["direction"], "bar_t": {"$lt": ev["bar_t"]}}):
@@ -622,9 +696,9 @@ async def send_weekly():
 
 
 def _variant(args):
-    sym, h4, d, w, mult, bars = args
+    sym, h4, d, w, E, bars = args
     return [{"symbol": e["symbol"], "kind": e["kind"], "phase": e["phase"], "direction": e["direction"], "fvg": e.get("fvg"),
-             "trade": e.get("trade"), "bar_t": e["bar_t"], "id": e["id"]} for e in _history(sym, h4, d, w, mult, bars)]
+             "trade": e.get("trade"), "bar_t": e["bar_t"], "id": e["id"]} for e in _history(sym, h4, d, w, E, bars)]
 
 
 async def compare_thresholds(values=(0.0, 0.1, 0.2, 0.3, 0.5), bars=3000):
@@ -633,7 +707,7 @@ async def compare_thresholds(values=(0.0, 0.1, 0.2, 0.3, 0.5), bars=3000):
     _state.update(thr_running=True, thr_done=0, thr_total=0)
     try:
         cfg = await config()
-        f, muted = filters(cfg), cfg["muted"]
+        f, muted, E0 = filters(cfg), cfg["muted"], entry_params(cfg)
         _state["thr_total"] = len(cfg["symbols"])
         res = {v: [] for v in values}
         loop = asyncio.get_running_loop()
@@ -641,7 +715,7 @@ async def compare_thresholds(values=(0.0, 0.1, 0.2, 0.3, 0.5), bars=3000):
             for sym in cfg["symbols"]:
                 try:
                     h4, d, w = await _candles(sym, bars + 100)
-                    outs = await asyncio.gather(*(loop.run_in_executor(pool, _variant, (sym, h4, d, w, v, bars)) for v in values))
+                    outs = await asyncio.gather(*(loop.run_in_executor(pool, _variant, (sym, h4, d, w, {**E0, "fvg_min_atr": v}, bars)) for v in values))
                     for v, evs in zip(values, outs):
                         res[v] += evs
                 except Exception as e:  # noqa: BLE001

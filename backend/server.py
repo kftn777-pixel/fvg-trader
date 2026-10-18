@@ -31,8 +31,10 @@ import selfanalysis as sa
 import selfimprove as si
 import breakout as bo
 import bo_analysis as boa
+import bo_entry as boe
+import trade_review as trv
 import mt5report
-from charts import render_breakout
+from charts import render_breakout, render_trade
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 log = logging.getLogger("server")
@@ -481,6 +483,7 @@ async def _cron_accept(request: Request, job: str):
 async def _weekly_self(rid):
     try:
         await boa.propose("cron")
+        await boe.run("cron")
         await bo.send_weekly()
     except Exception as e:  # noqa: BLE001
         log.warning("weekly breakout summary: %s", e)
@@ -566,6 +569,7 @@ class BreakoutConfig(BaseModel):
     fvg_min_atr: Optional[float] = Field(None, ge=0, le=2)
     symbols: Optional[List[str]] = None
     muted: Optional[List[str]] = None
+    entry_auto: Optional[bool] = None
 
 
 @api.get("/breakouts/config")
@@ -700,16 +704,82 @@ async def breakout_propose():
 
 
 @api.get("/breakouts/packages")
-async def breakout_packages():
-    return await db.bo_packages.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+async def breakout_packages(kind: Literal["all", "filters", "entry"] = "all"):
+    q = {} if kind == "all" else {"kind": "entry"} if kind == "entry" else {"kind": {"$ne": "entry"}}
+    return await db.bo_packages.find(q, {"_id": 0}).sort("created_at", -1).to_list(100)
 
 
 @api.post("/breakouts/packages/{pid}/{action}")
-async def breakout_package_action(pid: str, action: Literal["apply", "rollback", "reject"]):
+async def breakout_package_action(pid: str, action: Literal["apply", "rollback", "reject"], bg: BackgroundTasks):
     res = await (boa.apply(pid) if action == "apply" else boa.rollback(pid) if action == "rollback" else boa.reject(pid))
     if not res:
         raise HTTPException(409, "действие недоступно для пакета в текущем статусе")
+    if isinstance(res, dict) and res.get("kind") == "entry" and action != "reject":
+        bg.add_task(boe.reapply)
     return {"status": "ok", "package": res if isinstance(res, dict) else None}
+
+
+@api.get("/breakouts/entry")
+async def breakout_entry():
+    cfg = await bo.config()
+    return {"last": await db.bo_entry_runs.find_one({}, {"_id": 0}, sort=[("at", -1)]), "status": boe.status(),
+            "current": bo.entry_params(cfg), "entry_auto": bool(cfg.get("entry_auto")),
+            "params": {k: {"label": lbl, "values": [{"value": v, "label": boe.fmt(k, v)} for v in vals]} for k, (lbl, vals) in boe.PARAMS.items()}}
+
+
+@api.post("/breakouts/entry/run")
+async def breakout_entry_run(bg: BackgroundTasks):
+    if boe.status()["running"]:
+        raise HTTPException(409, "самоанализ входа уже идёт")
+    boe._state["running"] = True
+    boe._state.update(done=0, total=0)
+
+    async def go():
+        boe._state["running"] = False
+        await boe.run("manual")
+    bg.add_task(go)
+    return {"status": "started"}
+
+
+@api.get("/breakouts/config-history")
+async def breakout_config_history():
+    return await boe.history()
+
+
+@api.post("/breakouts/restore")
+async def breakout_restore(bg: BackgroundTasks, date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$")):
+    res = await boe.restore(date)
+    if not res:
+        raise HTTPException(404, "нет сохранённых состояний настроек")
+    if res["entry_changed"]:
+        bg.add_task(boe.reapply)
+    return res
+
+
+@api.get("/stats/trades")
+async def stats_trades(source: Literal["all", "live", "backtest", "demo"] = "all", symbol: Optional[str] = None, strategy: Optional[str] = None,
+                       result: Literal["all", "win", "loss", "be"] = "all", page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200)):
+    return await trv.page(source, symbol or None, strategy or None, result, page, size)
+
+
+@api.get("/trades/{tid}/review")
+async def trade_review(tid: str):
+    return await trv.review(await get_trade(tid))
+
+
+@api.get("/trades/{tid}/review.png")
+async def trade_review_png(tid: str, hd: bool = False, download: bool = False):
+    t = await get_trade(tid)
+    if not trv.chartable(t):
+        raise HTTPException(422, "для этой сделки нет данных для графика (демо или импорт CSV)")
+    try:
+        h4, d, w = await trv.candles_for(t)
+    except CandlesUnavailable as e:
+        raise HTTPException(503, str(e))
+    img = await asyncio.to_thread(render_trade, t["symbol"], h4, d, w, trv.view(t, h4), hd)
+    fn = f"{t['symbol']}_{t['strategy']}_{t['setup_time'][:16].replace(':', '').replace('-', '')}.png"
+    hdr = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}"} if download else {}
+    return Response(img, media_type="image/png", headers=hdr)
 
 
 @api.post("/mt5/reports")
@@ -1011,4 +1081,5 @@ async def startup():
     await db.trades.create_index("key", unique=True)
     await db.trades.create_index("id", unique=True)
     await db.trades.create_index([("setup_time", -1)])
+    await boe.seed()
     asyncio.create_task(housekeeping_loop())
