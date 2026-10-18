@@ -26,9 +26,11 @@ def resolve(tr, h4, P, cancel_bars):
             res["final"], res["fill_t"] = "open", bt
         elif ev == "breakeven":
             res["be"] = True
+        elif ev == "trail":
+            res["trailed"] = True
         elif ev in ("tp", "sl"):
             risk = abs(tr["entry"] - tr["sl"])
-            exit_p = price if not (ev == "sl" and res["be"]) else tr["entry"]
+            exit_p = price
             r = round((exit_p - tr["entry"]) / risk * (1 if tr["direction"] == "long" else -1), 3)
             res.update(final="closed", end=bt, exit_price=exit_p, result_r=r, outcome=ev)
         elif ev in ("cancel", "gap_skip"):

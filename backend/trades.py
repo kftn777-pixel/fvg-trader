@@ -11,6 +11,7 @@ ACTIVE = ["pending", "open"]
 EVENT_TITLES = {
     "fill": "✅ Лимит исполнен", "breakeven": "🛡 Стоп в безубыток", "tp": "🎯 Тейк-профит",
     "sl": "⛔ Стоп-лосс", "cancel": "✖ Ордер отменён", "gap_skip": "⚠ Gap-skip: отмена",
+    "trail": "🔒 Стоп подтянут за H4 фрактал", "be_close": "🛡 Закрыта в безубыток",
 }
 STATUS_RU = {"skipped_risk": "пропущено по риску", "paused": "аварийная пауза", "rejected_phase": "фаза не определена"}
 
@@ -100,6 +101,14 @@ async def deliver_charts(trade_id):
         await db.trades.update_one({"id": trade_id}, {"$set": {"charts_status": "failed", "tg_error": str(e)}})
 
 
+async def totals_text(tr):
+    from stats import metrics
+    ts = await db.trades.find({"source": "live", "status": "closed", "result_r": {"$ne": None}}, {"_id": 0, "symbol": 1, "strategy": 1, "result_r": 1}).to_list(50000)
+    line = lambda t, xs: (lambda m: f"{t}: {m['n']} сд · WR {m['winrate']}% · <b>{m['total_r']:+.2f}R</b>")(metrics([x["result_r"] for x in xs]))  # noqa: E731
+    return ("📊 <b>Итог форварда</b>\n" + line("• Все сделки", ts) + "\n" + line(f"• {tr['symbol']}", [x for x in ts if x["symbol"] == tr["symbol"]])
+            + "\n" + line(f"• {STRATEGY_NAMES.get(tr['strategy'], tr['strategy'])}", [x for x in ts if x["strategy"] == tr["strategy"]]))
+
+
 async def notify(text, reply_to=None, markup=None):
     chat = await _chat()
     if not chat:
@@ -163,6 +172,11 @@ async def process_event(p: dict):
         upd["status"] = "open"
     elif ev == "breakeven":
         upd["be"] = True
+    elif ev == "trail_on":
+        await db.trades.update_one({"id": tr["id"]}, {"$set": {"trail_on": True}})
+        return {"status": "ok", "trade_id": tr["id"], "event": ev}
+    elif ev == "trail":
+        upd.update({"sl": price, "sl_initial": tr.get("sl_initial", tr["sl"])})
     elif ev in ("tp", "sl"):
         exit_price = price or (tr["tp"] if ev == "tp" else (tr["entry"] if tr["be"] else tr["sl"]))
         upd.update({"status": "closed", "exit_price": exit_price, "result_r": result_r(tr, exit_price),
@@ -171,9 +185,15 @@ async def process_event(p: dict):
         upd.update({"status": "cancelled", "cancel_reason": p.get("reason") or ev, "closed_time": _t(p["bar_time"])})
     await db.trades.update_one({"id": tr["id"]}, {"$set": upd, "$push": {"events": {"event": ev, "time": _t(p["bar_time"]), "price": price}}})
     if tr["status"] in ACTIVE and not s["paused"]:
-        extra = f"\nРезультат: <b>{upd['result_r']:+.2f}R</b>" if "result_r" in upd else ""
+        extra = f"\nРезультат: <b>{upd['result_r']:+.2f}R</b>" if "result_r" in upd else (f"\nНовый стоп: <b>{fmt(price, tr['symbol'])}</b>" if ev == "trail" else "")
         if ev in ("cancel", "gap_skip"):
             extra = f"\nПричина: {upd['cancel_reason']}"
+        if ev in ("tp", "sl"):
+            if not tr.get("tg_message_id"):
+                extra += f"\nВход: {tr['direction'].upper()} {fmt(tr['entry'], tr['symbol'])} · {tr['setup_time'][:16].replace('T', ' ')} UTC"
+            extra += "\n\n" + await totals_text(tr)
+            if ev == "sl" and abs(upd["result_r"]) < 0.05:
+                ev = "be_close"
         await notify(f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}", tr.get("tg_message_id"))
     return {"status": "ok", "trade_id": tr["id"], "event": ev}
 

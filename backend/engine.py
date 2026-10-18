@@ -74,7 +74,7 @@ def evaluate(sym, h4, d, w, P, history, cache=None):
     def setup(st, direction, e, sl, tp, market, checks, tgt="fixed", tight=False, **extra):
         if not P["enabled"].get(st) or f"{sym}|{st}" in P["blocked"] or _active(history, st) or abs(e - sl) <= 0:
             return
-        sp = (P.get("stop") or {}).get(st)
+        sp = (P.get("stop_pair") or {}).get(f"{sym}|{st}") or (P.get("stop") or {}).get(st)
         if sp and (sp.get("buf") or sp.get("mult", 1) != 1):
             r0, rr0 = abs(e - sl), abs(tp - e) / abs(e - sl)
             r1 = r0 * sp.get("mult", 1) + sp.get("buf", 0) * a
@@ -175,8 +175,18 @@ def walk(tr, h4, P, cancel_bars):
     last = tr.get("last_bar") or setup_t
     st, e, tp, be = tr["status"], tr["entry"], tr["tp"], tr.get("be", False)
     sl0 = tr.get("sl_initial", tr["sl"])
-    sl = e if be else tr["sl"]
-    for c in h4:
+    sl = tr["sl"] if not be or (tr["sl"] - e) * sign > 0 else e
+    sp = (P.get("stop_pair") or {}).get(f"{tr['symbol']}|{tr['strategy']}") or (P.get("stop") or {}).get(tr["strategy"]) or {}
+    trail_at, t_on, frac, rng = sp.get("trail"), tr.get("trail_on", False), None, []
+    for i, c in enumerate(h4):
+        if trail_at:
+            rng = (rng + [c["h"] - c["l"]])[-14:]
+            if i >= 4:
+                m = h4[i - 2]
+                if long_ and m["l"] < min(h4[i - 4]["l"], h4[i - 3]["l"], h4[i - 1]["l"], c["l"]):
+                    frac = m["l"]
+                if not long_ and m["h"] > max(h4[i - 4]["h"], h4[i - 3]["h"], h4[i - 1]["h"], c["h"]):
+                    frac = m["h"]
         if c["t"] <= last:
             continue
         ev = None
@@ -195,11 +205,18 @@ def walk(tr, h4, P, cancel_bars):
                 ev = ("sl", sl, None)
             elif (c["h"] >= tp) if long_ else (c["l"] <= tp):
                 ev = ("tp", tp, None)
+            elif trail_at and not t_on and ((c["h"] if long_ else c["l"]) - e) * sign >= trail_at * abs(e - sl0):
+                ev, t_on = ("trail_on", None, None), True
+            elif t_on and frac is not None and (frac - 0.1 * sum(rng) / len(rng) * sign - sl) * sign > 0 \
+                    and (c["c"] - (frac - 0.1 * sum(rng) / len(rng) * sign)) * sign > 0:
+                sl = frac - 0.1 * sum(rng) / len(rng) * sign
+                ev = ("trail", sl, None)
             elif not be and ((c["h"] if long_ else c["l"]) - e) * sign >= P["be_at_r"] * abs(e - sl0):
-                ev, be, sl = ("breakeven", e, None), True, e
+                ev, be = ("breakeven", e, None), True
+                sl = e if (e - sl) * sign > 0 else sl
         if ev:
             yield c["t"], ev[0], ev[1], ev[2]
-            if ev[0] not in ("fill", "breakeven"):
+            if ev[0] not in ("fill", "breakeven", "trail", "trail_on"):
                 return
         else:
             yield c["t"], None, None, None

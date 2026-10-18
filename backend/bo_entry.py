@@ -16,6 +16,7 @@ PARAMS = {
     "sl_buffer_atr": ("Буфер стопа, ATR", [0.0, 0.1, 0.25, 0.5, 0.75, 1.0]),
     "sl_mult": ("Множитель стопа", [1.0, 1.25, 1.5, 2.0]),
     "tp_mode": ("Тейк при шире стопе", ["same", "rr"]),
+    "trail_at": ("Трейлинг за H4 фракталом с", [None, 1.0, 1.5, 2.0]),
     "max_wait": ("Макс. ожидание входа, свечей H4", [10, 20, 30]),
 }
 BASE_FIELDS = ("id", "symbol", "name", "side", "bar_t", "bar", "level", "frac_t", "kind", "phase", "direction", "arrow", "count")
@@ -26,6 +27,8 @@ _state = {"running": False, "done": 0, "total": 0, "reapplying": False, "stage":
 def fmt(key, v):
     if key == "entry_mode":
         return bo.ENTRY_MODES[v]
+    if key == "trail_at":
+        return "выкл" if not v else f"+{v:g}R"
     if key == "tp_mode":
         return "на той же цене" if v == "same" else "R:R сохраняется"
     if key == "fvg_index":

@@ -31,7 +31,7 @@ FVG_MIN_ATR = 0.3
 HIST_MIN = 10
 CLOSED = ("tp", "sl", "timeout", "rule_exit")
 DEFAULT_ENTRY = {"entry_mode": "market", "fvg_min_atr": FVG_MIN_ATR, "fvg_index": 1, "sl_buffer_atr": 0.0, "max_wait": FOLLOW_BARS,
-                 "sl_mult": 1.0, "tp_mode": "same"}
+                 "sl_mult": 1.0, "tp_mode": "same", "trail_at": None}
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
 
@@ -205,7 +205,7 @@ def build_trade(h4, d, w, ev, z, E=None):
     mult = E.get("sl_mult", 1.0)
     wide = mult != 1 or buf
     tr = {"direction": "long" if long_ else "short", "entry": entry, "sl": sl, "entry_t": h4[k]["t"] if mode == "market" else None,
-          "order_t": h4[k]["t"], "mode": mode, "break_t": ev["bar_t"], "max_wait": E["max_wait"],
+          "order_t": h4[k]["t"], "mode": mode, "break_t": ev["bar_t"], "max_wait": E["max_wait"], "trail_at": E.get("trail_at"),
           "sl_label": ("H4 фрактал" if c else "экстремум после пробоя") + (f" ×{mult:g}" if mult != 1 else "") + (f" + {E['sl_buffer_atr']} ATR" if buf else ""),
           "status": "open" if mode == "market" else "pending", "result_r": None, "exit_t": None}
     if not tp or risk <= 0 or (entry - sl) * (1 if long_ else -1) <= 0:
@@ -243,15 +243,30 @@ def walk_trade(h4, tr):
         return tr
     k = _i(h4, tr["entry_t"])
     long_ = tr["direction"] == "long"
+    sg = 1 if long_ else -1
+    risk, sl, at = abs(tr["entry"] - tr["sl"]), tr["sl"], tr.get("trail_at")
+    on, frac = False, None
     for j in range(k + 1, min(len(h4), k + 1 + TRADE_BARS)):
         b = h4[j]
-        if (b["l"] <= tr["sl"]) if long_ else (b["h"] >= tr["sl"]):
-            return {**tr, "status": "sl", "result_r": -1.0, "exit_t": b["t"]}
+        if (b["l"] <= sl) if long_ else (b["h"] >= sl):
+            r = round((sl - tr["entry"]) / risk * sg, 2) if sl != tr["sl"] else -1.0
+            return {**tr, "status": "sl", "result_r": r, "exit_t": b["t"], **({"sl_final": sl} if sl != tr["sl"] else {})}
         if (b["h"] >= tr["tp"]) if long_ else (b["l"] <= tr["tp"]):
-            return {**tr, "status": "tp", "result_r": tr["rr"], "exit_t": b["t"]}
+            return {**tr, "status": "tp", "result_r": tr["rr"], "exit_t": b["t"], **({"sl_final": sl} if sl != tr["sl"] else {})}
+        if at and j >= 4:
+            m = h4[j - 2]
+            if long_ and m["l"] < min(h4[j - 4]["l"], h4[j - 3]["l"], h4[j - 1]["l"], b["l"]):
+                frac = m["l"]
+            if not long_ and m["h"] > max(h4[j - 4]["h"], h4[j - 3]["h"], h4[j - 1]["h"], b["h"]):
+                frac = m["h"]
+            on = on or ((b["h"] if long_ else b["l"]) - tr["entry"]) * sg >= at * risk
+            if on and frac is not None:
+                new = frac - 0.1 * atr(h4[max(0, j - 15): j + 1]) * sg
+                if (new - sl) * sg > 0 and (b["c"] - new) * sg > 0:
+                    sl = new
     if len(h4) - k - 1 >= TRADE_BARS:
         last = h4[k + TRADE_BARS]
-        r = (last["c"] - tr["entry"]) / abs(tr["entry"] - tr["sl"]) * (1 if long_ else -1)
+        r = (last["c"] - tr["entry"]) / risk * sg
         return {**tr, "status": "timeout", "result_r": round(r, 2), "exit_t": last["t"]}
     return tr
 
@@ -512,13 +527,22 @@ async def rebuild(bars=3000):
         _state["rebuilding"] = False
 
 
+async def bo_totals(sym):
+    from stats import metrics
+    evs = dedupe(await db.breakouts.find({"backfill": {"$ne": True}, "trade.status": {"$in": list(CLOSED)}}, {"_id": 0, "symbol": 1, "trade": 1, "bar_t": 1}).to_list(20000))
+    line = lambda t, xs: (lambda m: f"{t}: {m['n']} сд · WR {m['winrate']}% · <b>{m['total_r']:+.2f}R</b>")(metrics([e["trade"]["result_r"] for e in xs]))  # noqa: E731
+    return "📊 <b>Итог форварда</b>\n" + line("• Все пробои", evs) + "\n" + line(f"• Пробои {label(sym)}", [e for e in evs if e["symbol"] == sym])
+
+
 async def _notify(ev, notes, h4, d, w):
     from charts import render_breakout
     from bo_analysis import passes, filters
     cfg = await config()
-    if not passes(ev, filters(cfg), cfg["muted"]) or (notes[0] != "fvg" and not ev.get("fvg_message_id")):
+    if not passes(ev, filters(cfg), cfg["muted"]) or ev.get("backfill"):
         return
     tr = ev.get("trade") or {}
+    ref = "" if ev.get("fvg_message_id") or not tr.get("entry_t") else \
+        f"\nВход: {tr['direction'].upper()} <code>{fp(tr['entry'])}</code> · {datetime.fromtimestamp(tr['entry_t'], timezone.utc).strftime('%d.%m %H:%M')} UTC"
     for nt in notes:
         if nt == "fvg":
             img = await asyncio.to_thread(render_breakout, ev["symbol"], ev["name"], h4, d, w, ev, ev["fvg"])
@@ -535,15 +559,19 @@ async def _notify(ev, notes, h4, d, w):
             if t2:
                 txt += (f"\nОткрыть <b>{t2['direction'].upper()}</b> по 2-му FVG {'по рынку' if t2.get('mode', 'market') == 'market' else 'лимит'} <code>{fp(t2['entry'])}</code>"
                         f" · SL <code>{fp(t2['sl'])}</code> · TP <code>{fp(t2['tp'])}</code> (1:{t2['rr']})")
-            await _send_text(txt, ev.get("fvg_message_id"))
+            if tr["status"] == "rule_exit":
+                txt += "\n\n" + await bo_totals(ev["symbol"])
+            await _send_text(txt + ref, ev.get("fvg_message_id"))
         elif nt in ("fill", "no_fill"):
             await _send_text(f"{'✅ Лимитка исполнена' if nt == 'fill' else '⌛ Лимитка не исполнена — сделки нет'} · <b>{ev['name']}</b> "
                              f"{tr['direction'].upper()} <code>{fp(tr['entry'])}</code>", ev.get("fvg_message_id"))
         else:
             head = {"tp": "🎯 Тейк", "sl": "⛔ Стоп", "timeout": "⌛ Закрыто по времени"}[nt]
             mark = " (вы вошли)" if ev.get("user") == "entered" else ""
-            await _send_text(f"{head} · <b>{ev['name']}</b> {tr['direction'].upper()} после пробоя W фрактала: <b>{tr['result_r']:+.2f}R</b>{mark}",
-                             ev.get("fvg_message_id"))
+            if nt == "sl" and abs(tr["result_r"]) < 0.05:
+                head = "🛡 Безубыток"
+            await _send_text(f"{head} · <b>{ev['name']}</b> {tr['direction'].upper()} после пробоя W фрактала: <b>{tr['result_r']:+.2f}R</b>{mark}{ref}"
+                             f"\n\n{await bo_totals(ev['symbol'])}", ev.get("fvg_message_id"))
 
 
 async def scan_symbol(sym, P):
