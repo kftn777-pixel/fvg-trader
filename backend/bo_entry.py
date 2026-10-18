@@ -170,22 +170,25 @@ async def reapply():
         return
     _state["reapplying"] = True
     try:
+        import bo_rules
         cfg = await bo.config()
         E = bo.entry_params(cfg)
-        for sym in await db.breakouts.distinct("symbol", {"backfill": True}):
+        for sym in await db.breakouts.distinct("symbol"):
+            rules = bo_rules.active(cfg, sym)
             try:
                 h4, d, w = await bo._candles(sym, 3100)
             except Exception as e:  # noqa: BLE001
                 log.warning("reapply %s: %s", sym, e)
                 continue
-            evs = await db.breakouts.find({"symbol": sym, "backfill": True}).to_list(10000)
+            evs = await db.breakouts.find({"symbol": sym}).to_list(10000)
 
             def work():
                 for ev in evs:
-                    for k in ("fvg", "trade", "analysis"):
-                        ev.pop(k, None)
-                    ev["status"] = "watching"
-                    bo.evolve(ev, h4, d, w, E)
+                    if ev.get("backfill"):
+                        for k in ("fvg", "trade", "analysis", "base"):
+                            ev.pop(k, None)
+                        ev["status"] = "watching"
+                    bo.evolve(ev, h4, d, w, E, rules)
                 return evs
             for ev in await asyncio.to_thread(work):
                 await db.breakouts.replace_one({"_id": ev["_id"]}, ev)

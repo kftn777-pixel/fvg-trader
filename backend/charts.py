@@ -278,7 +278,7 @@ def render_w1(ctx, trades=None):
     return _png(fig)
 
 
-BO_EXIT = {"tp": "TP", "sl": "SL", "timeout": "ТАЙМАУТ", "open": "ОТКРЫТА", "pending": "ЛИМИТ ЖДЁТ", "no_fill": "НЕ ИСПОЛНЕНА"}
+BO_EXIT = {"tp": "TP", "sl": "SL", "timeout": "ТАЙМАУТ", "open": "ОТКРЫТА", "pending": "ЛИМИТ ЖДЁТ", "no_fill": "НЕ ИСПОЛНЕНА", "rule": "ПО ПРАВИЛУ", "rule_exit": "ПО ПРАВИЛУ"}
 
 
 def _merge(bars, k):
@@ -291,6 +291,13 @@ def _merge(bars, k):
 
 def _dt(t):
     return pd.Timestamp(t, unit="s").strftime("%d.%m.%y %H:%M")
+
+
+def _info_cols(info):
+    half = (len(info) + 1) // 2
+    left, right = info[:half], info[half:]
+    wd = max(len(x) for x in left) + 4
+    return "\n".join(left[i].ljust(wd) + (right[i] if i < len(right) else "") for i in range(half))
 
 
 def _vmark(ax, x, y, col, text, up_side, span, placed):
@@ -333,6 +340,39 @@ def _bo_exit_price(tr, view, xe):
     return view[min(xe, len(view) - 1)]["c"]
 
 
+def _bo_trade(ax, times, view, n, tr, span, placed, e_pref, tag, ec):
+    lg = tr["direction"] == "long"
+    xi = _xi(times, tr["entry_t"])
+    xe = _xi(times, tr["exit_t"]) if tr.get("exit_t") else n - 1
+    ye = tr["exit_px"] if tr.get("exit_px") is not None else _bo_exit_price(tr, view, xe)
+    wd = max(xe - xi, 1)
+    ax.add_patch(Rectangle((xi, min(tr["entry"], tr["tp"])), wd, abs(tr["tp"] - tr["entry"]), facecolor=UP, alpha=0.16, linewidth=0, zorder=1))
+    ax.add_patch(Rectangle((xi, min(tr["entry"], tr["sl"])), wd, abs(tr["sl"] - tr["entry"]), facecolor=DOWN, alpha=0.16, linewidth=0, zorder=1))
+    _rlabel(ax, n, tr["tp"], UP, f"TP{tag} · {tr.get('tp_label', '')}")
+    _rlabel(ax, n, tr["entry"], ec, f"Вход{tag}")
+    _rlabel(ax, n, tr["sl"], DOWN, f"SL{tag} · {tr['sl_label']}")
+    ax.plot([xi], [tr["entry"]], marker="^" if lg else "v", color=ec, markersize=13, markeredgecolor="#ffffff", zorder=8)
+    etext = f"ВХОД{tag} {'LONG' if lg else 'SHORT'}\n{_dt(tr['entry_t'])}\n{tr['entry']:.5g}"
+    r = tr.get("result_r")
+    rc = UP if (r or 0) > 0 else DOWN if (r or 0) < 0 else "#787B86"
+    ax.plot([xi, xe], [tr["entry"], ye], color=rc, linestyle=":", linewidth=1.6, zorder=6)
+    st = BO_EXIT.get(tr["status"], tr["status"])
+    ax.plot([xe], [ye], marker="X", color=rc, markersize=12, markeredgecolor="#ffffff", zorder=8)
+    et = _dt(tr["exit_t"]) if tr.get("exit_t") else "сейчас"
+    if r is None:
+        rt = f"{(ye - tr['entry']) / abs(tr['entry'] - tr['sl']) * (1 if lg else -1):+.2f}R (плав.)"
+    else:
+        rt = f"{r:+.2f}R"
+    if xe - xi < 1:
+        _vmark(ax, xi, tr["entry"], rc, f"{etext}\nВЫХОД{tag} {st} {rt} @ {ye:.5g}", e_pref, span, placed)
+    else:
+        _vmark(ax, xi, tr["entry"], ec, etext, e_pref, span, placed)
+        _vmark(ax, xe, ye, rc, f"ВЫХОД{tag} {st} {rt}\n{et}\n{ye:.5g}", ye >= tr["entry"], span, placed)
+    return [f"Вход{tag} {'LONG' if lg else 'SHORT'}: {_dt(tr['entry_t'])} @ {tr['entry']:.5g}",
+            f"SL {tr['sl']:.5g} · TP {tr['tp']:.5g} · R:R {tr['rr']:.2f}",
+            f"Выход{tag} {st}: {et} @ {ye:.5g} · {rt}"]
+
+
 def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
     from analysis import fvgs
     tr = ev.get("trade") if fvg else None
@@ -355,6 +395,9 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
     levels = [min(x["l"] for x in view), max(x["h"] for x in view), ev["level"]]
     if tr:
         levels += [tr["entry"], tr["sl"], tr["tp"]]
+        t2 = (tr.get("rule") or {}).get("trade2")
+        if t2 and t2.get("entry_t"):
+            levels += [t2["sl"], t2["tp"]]
     elif ev.get("target"):
         levels.append(ev["target"]["price"])
     if mt5 and mt5.get("found"):
@@ -395,39 +438,22 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
         info.append(f"Лимит {tr['entry']:.5g} · {'не исполнен' if tr['status'] == 'no_fill' else 'ждёт исполнения'}")
         tr = None
     if tr:
-        lg = tr["direction"] == "long"
-        xi = _xi(times, tr["entry_t"])
-        xe = _xi(times, tr["exit_t"]) if tr.get("exit_t") else n - 1
-        ye = _bo_exit_price(tr, view, xe)
-        wd = max(xe - xi, 1)
-        ax.add_patch(Rectangle((xi, min(tr["entry"], tr["tp"])), wd, abs(tr["tp"] - tr["entry"]), facecolor=UP, alpha=0.16, linewidth=0, zorder=1))
-        ax.add_patch(Rectangle((xi, min(tr["entry"], tr["sl"])), wd, abs(tr["sl"] - tr["entry"]), facecolor=DOWN, alpha=0.16, linewidth=0, zorder=1))
-        _rlabel(ax, n, tr["tp"], UP, f"TP · {tr.get('tp_label', '')}")
-        _rlabel(ax, n, tr["entry"], "#2962FF", "Вход")
-        _rlabel(ax, n, tr["sl"], DOWN, f"SL · {tr['sl_label']}")
-        ec = "#2962FF"
-        ax.plot([xi], [tr["entry"]], marker="^" if lg else "v", color=ec, markersize=13, markeredgecolor="#ffffff", zorder=8)
-        etext = f"ВХОД {'LONG' if lg else 'SHORT'}\n{_dt(tr['entry_t'])}\n{tr['entry']:.5g}"
-        e_pref = not b_side if abs(xi - bi) < 12 else not lg
-        r = tr.get("result_r")
-        rc = UP if (r or 0) > 0 else DOWN if (r or 0) < 0 else "#787B86"
-        ax.plot([xi, xe], [tr["entry"], ye], color=rc, linestyle=":", linewidth=1.6, zorder=6)
-        st = BO_EXIT.get(tr["status"], tr["status"])
-        ax.plot([xe], [ye], marker="X", color=rc, markersize=12, markeredgecolor="#ffffff", zorder=8)
-        et = _dt(tr["exit_t"]) if tr.get("exit_t") else "сейчас"
-        if r is None:
-            r_open = (ye - tr["entry"]) / abs(tr["entry"] - tr["sl"]) * (1 if lg else -1)
-            rt = f"{r_open:+.2f}R (плав.)"
+        ru = tr.get("rule")
+        e_pref = not b_side if abs(_xi(times, tr["entry_t"]) - bi) < 12 else tr["direction"] != "long"
+        if ru:
+            t1 = {**tr, "status": "rule", "exit_t": ru["exit_t"], "result_r": ru["exit_r"], "exit_px": ru["exit_price"]}
+            info += _bo_trade(ax, times, view, n, t1, span, placed, e_pref, "", "#2962FF")
+            for z, lbl, c in ((fvg, "1-й FVG", "#2962FF"), (ru["z2"], "2-й FVG", "#9c27b0")):
+                x0 = _xi(times, z["t"])
+                ax.add_patch(Rectangle((x0 - 0.4, z["bottom"]), 3.8, z["top"] - z["bottom"], facecolor=c, alpha=0.28, edgecolor=c, linewidth=1, zorder=4))
+                ax.text(x0 + 3.5, z["top"], lbl, color=c, fontsize=8, fontweight="bold", va="bottom", zorder=9)
+            info.append(f"Правило: {ru['label']} → {('перезаход' if ru['features']['same'] else 'переворот') if ru['action'] == 'switch' else 'выход'} ({ru['exit_r']:+.2f}R)")
+            t2 = ru.get("trade2")
+            if t2 and t2.get("entry_t"):
+                info += _bo_trade(ax, times, view, n, t2, span, placed, t2["direction"] == "long", " 2", "#9c27b0")
+            info.append(f"Итог с правилом: {tr['result_r']:+.2f}R" if tr.get("result_r") is not None else "Итог: сделка 2 открыта")
         else:
-            rt = f"{r:+.2f}R"
-        if xe - xi < 1:
-            _vmark(ax, xi, tr["entry"], rc, f"{etext}\nВЫХОД {st} {rt} @ {ye:.5g}", e_pref, span, placed)
-        else:
-            _vmark(ax, xi, tr["entry"], ec, etext, e_pref, span, placed)
-            _vmark(ax, xe, ye, rc, f"ВЫХОД {st} {rt}\n{et}\n{ye:.5g}", ye >= tr["entry"], span, placed)
-        info += [f"Вход {'LONG' if lg else 'SHORT'}: {_dt(tr['entry_t'])} @ {tr['entry']:.5g}",
-                 f"SL {tr['sl']:.5g} · TP {tr['tp']:.5g} · R:R {tr['rr']:.2f}",
-                 f"Выход {st}: {et} @ {ye:.5g} · {rt}"]
+            info += _bo_trade(ax, times, view, n, tr, span, placed, e_pref, "", "#2962FF")
     if mt5 and mt5.get("found"):
         mc = "#f97316"
         for key, lbl in (("sl", "MT5 SL"), ("tp", "MT5 TP")):
@@ -447,8 +473,8 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
             ax.annotate(f"выход MT5{mr}", (xx, mt5["exit"]), xytext=(xx + 2, mt5["exit"]), fontsize=8, color=mc, va="center",
                         bbox={"facecolor": BG, "edgecolor": mc, "pad": 1}, zorder=9)
             info.append(f"MT5 выход: {_dt(mt5['exit_t'])} @ {mt5['exit']:.5g}{mr}")
-    ax.text(0.005, 0.99, "\n".join(info), transform=ax.transAxes, va="top", ha="left", fontsize=8.5, color=FG, family="monospace",
-            bbox={"facecolor": "#ffffff", "edgecolor": "#9ca3af", "pad": 4, "alpha": 0.92}, zorder=10)
+    ax.text(0.0, -0.09, _info_cols(info), transform=ax.transAxes,
+            va="top", ha="left", fontsize=8.5, color=FG, family="monospace", bbox={"facecolor": "#ffffff", "edgecolor": "#9ca3af", "pad": 4}, zorder=10)
     ph = ev["phase"]
     bias = " ↑" if ph.get("bias") == "up" else " ↓" if ph.get("bias") == "down" else ""
     ax.set_title(f"{name} ({sym.split(':')[-1]}) · {tf} · пробой W фрактала · фаза {PHASE_NAMES.get(ph['phase'], ph['phase'])}{bias} · сценарий {ev['arrow']}",
@@ -523,7 +549,7 @@ def render_trade(name, h4, d, w, tv, hd=False):
         info += [f"Вход: {_dt(tv['entry_t'])} @ {tv['entry']:.5g}", f"Выход {tv['outcome']}: {et} @ {ye:.5g} · {rt}"]
     else:
         info.append("Лимитный ордер не исполнен")
-    ax.text(0.005, 0.99, "\n".join(info), transform=ax.transAxes, va="top", ha="left", fontsize=8.5, color=FG, family="monospace",
-            bbox={"facecolor": "#ffffff", "edgecolor": "#9ca3af", "pad": 4, "alpha": 0.92}, zorder=10)
+    ax.text(0.0, -0.09, _info_cols(info), transform=ax.transAxes,
+            va="top", ha="left", fontsize=8.5, color=FG, family="monospace", bbox={"facecolor": "#ffffff", "edgecolor": "#9ca3af", "pad": 4}, zorder=10)
     ax.set_title(f"{name} · {tf} · {STRATEGY_NAMES.get(tv['strategy'], tv['strategy'])} · {'LONG' if lg else 'SHORT'}", color=FG, loc="left", fontsize=11)
     return _png(fig, 200 if hd else 110)

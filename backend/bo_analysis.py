@@ -7,7 +7,7 @@ import breakout as bo
 
 TRAIN = 0.7
 LEAK_MIN = 15
-DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": [], "beyond_only": False}
+DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": [], "beyond_only": False, "beyond_pairs": None}
 KIND_RU = {"continuation": "Продолжение", "false_break": "Ложный пробой"}
 WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
@@ -36,13 +36,13 @@ def passes(e, f, muted=(), stage="trade"):
     tr = e.get("trade") or {}
     if f["agree_only"] and not agree(e):
         return False
-    if f.get("beyond_only") and e.get("fvg") and not beyond(e):
+    if f.get("beyond_only") and e.get("fvg") and not beyond(e) and (f.get("beyond_pairs") is None or e["symbol"] in f["beyond_pairs"]):
         return False
     return not tr.get("rr") or tr["rr"] >= f["min_rr"]
 
 
 def _closed(evs):
-    return sorted([e for e in bo.dedupe(evs) if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")], key=lambda e: e["bar_t"])
+    return sorted([e for e in bo.dedupe(evs) if (e.get("trade") or {}).get("status") in bo.CLOSED], key=lambda e: e["bar_t"])
 
 
 def _dims(e):

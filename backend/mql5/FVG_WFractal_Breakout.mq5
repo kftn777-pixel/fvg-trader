@@ -28,6 +28,7 @@ input bool   InpTradeContinuation = {{CONT}};     // Trade "continuation" breako
 input bool   InpTradeFalseBreak   = {{FALSE}};     // Trade "false break" breakouts
 input bool   InpAgreeOnly         = {{AGREE}};    // Only H4 FVG in scenario direction
 input bool   InpBeyondOnly        = {{BEYOND}};    // Only FVG entirely beyond the broken W level (bear below low / bull above high)
+input string InpBeyondPairs       = "{{BEYOND_PAIRS}}";    // Pairs where the beyond rule applies (comma list, empty = all)
 input bool   InpSkipTrend         = {{SKIP_TREND}};    // Skip phase: trend
 input bool   InpSkipCorrection    = {{SKIP_CORR}};    // Skip phase: correction
 input bool   InpSkipRange         = {{SKIP_RANGE}};    // Skip phase: range
@@ -183,6 +184,14 @@ double LotsFor(double risk)
    return MathMax(mn, MathMin(mx, lots));
 }
 
+bool BeyondPair()
+{
+   if(StringLen(InpBeyondPairs) == 0) return true;
+   string p[]; int n = StringSplit(InpBeyondPairs, ',', p);
+   for(int k = 0; k < n; k++) if(StringLen(p[k]) > 0 && StringFind(_Symbol, p[k]) == 0) return true;
+   return false;
+}
+
 void TryEntry(Ev &e, const MqlRates &h[], int nh)
 {
    int bi = BarIndex(h, nh, e.t);
@@ -197,7 +206,7 @@ void TryEntry(Ev &e, const MqlRates &h[], int nh)
    e.done = true;                                   // first qualifying FVG decides the event
    if((e.cont && !InpTradeContinuation) || (!e.cont && !InpTradeFalseBreak) || !PhaseAllowed(e.phase)) return;
    if(InpAgreeOnly && dir != e.sdir) return;
-   if(InpBeyondOnly && !((e.side < 0 && dir == -1 && h[i - 2].low < e.level) || (e.side > 0 && dir == 1 && h[i - 2].high > e.level))) return;
+   if(InpBeyondOnly && BeyondPair() && !((e.side < 0 && dir == -1 && h[i - 2].low < e.level) || (e.side > 0 && dir == 1 && h[i - 2].high > e.level))) return;
    bool lg = dir == 1;
    double entry = h[i].close;
    //--- stop: nearest unswept H4 fractal beyond entry (last 151 bars), else extreme since the break

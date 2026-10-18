@@ -29,6 +29,7 @@ SCEN_BARS = 120
 MIN_RR = 2.0
 FVG_MIN_ATR = 0.3
 HIST_MIN = 10
+CLOSED = ("tp", "sl", "timeout", "rule_exit")
 DEFAULT_ENTRY = {"entry_mode": "market", "fvg_min_atr": FVG_MIN_ATR, "fvg_index": 1, "sl_buffer_atr": 0.0, "max_wait": FOLLOW_BARS}
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
@@ -57,7 +58,7 @@ def entry_params(cfg):
 
 def snapshot(cfg):
     from bo_analysis import filters
-    return {"filters": filters(cfg), "muted": list(cfg["muted"]), "entry": entry_params(cfg)}
+    return {"filters": filters(cfg), "muted": list(cfg["muted"]), "entry": entry_params(cfg), "rules": cfg.get("rules") or {}}
 
 
 async def save_config(patch, reason="ручное изменение"):
@@ -325,11 +326,24 @@ def replay(ev, h4, d, w, E):
     return notes
 
 
-def evolve(ev, h4, d, w, E=None):
-    """Advances an event on new candles; returns notifications ('fvg', 'fill', 'no_fill', 'tp', 'sl', 'timeout')."""
-    notes = replay(ev, h4, d, w, E or DEFAULT_ENTRY)
+def evolve(ev, h4, d, w, E=None, rules=None):
+    """Advances an event on new candles (base 1st-FVG trade, then two-FVG rules); returns notifications."""
+    import bo_rules
+    E = E or DEFAULT_ENTRY
+    prev = ev.get("trade")
+    if "base" in ev:
+        ev["trade"] = ev.pop("base")
+    notes = replay(ev, h4, d, w, E)
     if any(n in ("tp", "sl", "timeout") for n in notes):
         ev["analysis"] = trade_analysis(h4, d, w, ev)
+    eff = bo_rules.effective(ev, h4, d, w, E, rules)
+    if eff:
+        ev["base"], ev["trade"] = ev["trade"], eff
+        notes = [n for n in notes if n in ("fvg", "fill", "no_fill")]
+        if not (prev or {}).get("rule"):
+            notes.append("rule")
+        if eff["status"] in ("tp", "sl", "timeout") and (prev or {}).get("status") != eff["status"]:
+            notes.append(eff["status"])
     ev["scen"] = walk_scenario(h4, ev)
     return notes
 
@@ -371,7 +385,7 @@ def fvg_caption(ev, z):
 
 
 async def history_note(sym, exclude=None):
-    evs = await db.breakouts.find({"symbol": sym, "_id": {"$ne": exclude}, "trade.status": {"$in": ["tp", "sl", "timeout"]}},
+    evs = await db.breakouts.find({"symbol": sym, "_id": {"$ne": exclude}, "trade.status": {"$in": list(CLOSED)}},
                                   {"_id": 0, "trade": 1, "scen": 1, "kind": 1}).to_list(5000)
     a = _agg(evs)
     if a["trades"] < HIST_MIN:
@@ -437,7 +451,7 @@ async def _candles(sym, n_h4=300, n_d=1000, n_w=400):
     return h4, d, w
 
 
-def _history(sym, h4, d, w, E, bars):
+def _history(sym, h4, d, w, E, bars, rules=None):
     out = []
     for i in range(max(len(h4) - bars, 1), len(h4)):
         t = h4[i]["t"]
@@ -445,7 +459,7 @@ def _history(sym, h4, d, w, E, bars):
         dc = _closed(d, t + H4, 86400)
         for ev in detect(sym, h4[: i + 1], dc, wc, h4[i - 1]["t"]):
             ev.update(id=ev["_id"], cb=_cb(ev["_id"]), created_at=now_iso(), backfill=True, status="watching")
-            evolve(ev, h4, d, w, E)
+            evolve(ev, h4, d, w, E, rules)
             out.append(ev)
     return out
 
@@ -456,9 +470,11 @@ def _cb(i):
 
 async def backfill(sym, h4, d, w, P, bars=84):
     """Silent history (no Telegram). Live events are never overwritten."""
-    E = entry_params(await config())
+    import bo_rules
+    cfg = await config()
+    E = entry_params(cfg)
     with ProcessPoolExecutor(max_workers=1) as pool:
-        evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, E, bars)
+        evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, E, bars, bo_rules.active(cfg, sym))
     for ev in evs:
         await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
         await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
@@ -501,6 +517,14 @@ async def _notify(ev, notes, h4, d, w):
             ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]) + "\n\n" + note, keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
             if en:
                 await _send_text(en, ev["fvg_message_id"])
+        elif nt == "rule":
+            ru = tr["rule"]
+            t2 = ru.get("trade2")
+            txt = (f"🔁 <b>{ev['name']}</b> · правило «{ru['label']}»\nЗакрыть {tr['direction'].upper()} по рынку ≈ <code>{fp(ru['exit_price'])}</code> ({ru['exit_r']:+.2f}R)")
+            if t2:
+                txt += (f"\nОткрыть <b>{t2['direction'].upper()}</b> по 2-му FVG {'по рынку' if t2.get('mode', 'market') == 'market' else 'лимит'} <code>{fp(t2['entry'])}</code>"
+                        f" · SL <code>{fp(t2['sl'])}</code> · TP <code>{fp(t2['tp'])}</code> (1:{t2['rr']})")
+            await _send_text(txt, ev.get("fvg_message_id"))
         elif nt in ("fill", "no_fill"):
             await _send_text(f"{'✅ Лимитка исполнена' if nt == 'fill' else '⌛ Лимитка не исполнена — сделки нет'} · <b>{ev['name']}</b> "
                              f"{tr['direction'].upper()} <code>{fp(tr['entry'])}</code>", ev.get("fvg_message_id"))
@@ -525,8 +549,10 @@ async def scan_symbol(sym, P):
     if st.get("last_t") == h4[-1]["t"]:
         await db.breakout_state.update_one({"_id": sym}, {"$set": {"idle_until": now + 1800}}, upsert=True)
         return 0
+    import bo_rules
     sent = 0
     E = entry_params(await config())
+    rules = bo_rules.active(await config(), sym)
     if not st.get("last_t"):
         await backfill(sym, h4, d, w, P)
     else:
@@ -545,7 +571,7 @@ async def scan_symbol(sym, P):
             sent += 1
     q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": {"$in": ["open", "pending"]}}, {"scen.result": None}]}
     async for ev in db.breakouts.find(q):
-        notes = evolve(ev, h4, d, w, E)
+        notes = evolve(ev, h4, d, w, E, rules)
         tr = ev.get("trade") or {}
         if notes and tr.get("entry_t") and await db.breakouts.find_one(
                 {"symbol": sym, "_id": {"$ne": ev["_id"]}, "trade.entry_t": tr["entry_t"], "trade.direction": tr["direction"], "bar_t": {"$lt": ev["bar_t"]}}):
@@ -578,7 +604,7 @@ def _rate(a, b):
 
 def _agg(evs):
     sc = [e["scen"]["result"] for e in evs if (e.get("scen") or {}).get("result")]
-    trs = [e["trade"] for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")]
+    trs = [e["trade"] for e in evs if (e.get("trade") or {}).get("status") in CLOSED]
     tp = sum(1 for t in trs if t["status"] == "tp")
     return {
         "n": len(evs), "fvg": sum(1 for e in evs if e.get("fvg")),
@@ -594,7 +620,7 @@ async def stats(source="all", raw=False):
     from bo_analysis import passes, filters, DEFAULT_FILTERS
     q = {} if source == "all" else {"backfill": {"$ne": True}} if source == "live" else {"backfill": True}
     evs = await db.breakouts.find(q, {"_id": 0, "symbol": 1, "name": 1, "kind": 1, "scen": 1, "trade": 1, "fvg": 1, "user": 1, "bar_t": 1,
-                                      "phase": 1, "direction": 1}).to_list(100000)
+                                      "phase": 1, "direction": 1, "side": 1, "level": 1}).to_list(100000)
     cfg = await config()
     f, muted = (DEFAULT_FILTERS, []) if raw else (filters(cfg), cfg["muted"])
     evs = [e for e in dedupe(evs) if passes(e, f)]
@@ -614,7 +640,7 @@ async def stats(source="all", raw=False):
 
 
 def _equity(evs):
-    trs = sorted((e["trade"] for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")), key=lambda t: t["exit_t"])
+    trs = sorted((e["trade"] for e in evs if (e.get("trade") or {}).get("status") in CLOSED), key=lambda t: t["exit_t"])
     eq, out = 0.0, []
     for t in trs:
         eq += t["result_r"]
@@ -661,7 +687,7 @@ async def weekly_text():
     since = time.time() - 7 * 86400
     evs = await db.breakouts.find({"$or": [{"bar_t": {"$gte": since}}, {"trade.exit_t": {"$gte": since}}]}, {"_id": 0}).to_list(5000)
     new = [e for e in evs if e["bar_t"] >= since]
-    closed = [e for e in evs if (e.get("trade") or {}).get("exit_t") and e["trade"]["exit_t"] >= since and e["trade"]["status"] in ("tp", "sl", "timeout")]
+    closed = [e for e in evs if (e.get("trade") or {}).get("exit_t") and e["trade"]["exit_t"] >= since and e["trade"]["status"] in CLOSED]
     a, me = _agg(closed), _agg([e for e in closed if e.get("user") == "entered"])
     open_ = await db.breakouts.count_documents({"trade.status": "open"})
     per = {}
@@ -723,7 +749,7 @@ async def compare_thresholds(values=(0.0, 0.1, 0.2, 0.3, 0.5), bars=3000):
                 _state["thr_done"] += 1
         rows = []
         for v, evs in res.items():
-            closed = sorted([e for e in evs if (e.get("trade") or {}).get("status") in ("tp", "sl", "timeout")], key=lambda e: e["bar_t"])
+            closed = sorted([e for e in evs if (e.get("trade") or {}).get("status") in CLOSED], key=lambda e: e["bar_t"])
             act = [e for e in closed if passes(e, f, muted)]
             _, test = _split(closed)
             rows.append({"mult": v, "events": len(evs), "fvg": sum(1 for e in evs if e.get("fvg")),

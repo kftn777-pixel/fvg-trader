@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен" };
+const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен", rule_exit: "закрыта по правилу" };
 
 export const Row = ({ k, v, testId }) => (
   <div className="flex justify-between gap-4 py-1 border-b border-[#1a1a1a] text-sm">
@@ -147,6 +147,12 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
                     <Row k="Тейк" v={`${fp(tr.tp)} · ${tr.tp_label}`} />
                     <Row k="R:R" v={`1:${tr.rr}`} />
                     <Row k="Выход" v={dt(tr.exit_t)} />
+                    {tr.rule && <>
+                      <Row k="Правило 2-го FVG" v={`${tr.rule.label} → ${tr.rule.action === "switch" ? (tr.rule.features?.same ? "перезаход" : "переворот") : "выход"}`} testId="bo-card-rule" />
+                      <Row k="Выход по правилу" v={`${fp(tr.rule.exit_price)} · ${dt(tr.rule.exit_t)} · ${tr.rule.exit_r > 0 ? "+" : ""}${tr.rule.exit_r}R`} />
+                      {tr.rule.trade2 && <Row k="Сделка 2" v={`${tr.rule.trade2.direction.toUpperCase()} ${fp(tr.rule.trade2.entry)} · SL ${fp(tr.rule.trade2.sl)} · TP ${fp(tr.rule.trade2.tp)} · ${TR[tr.rule.trade2.status] || tr.rule.trade2.status}${tr.rule.trade2.result_r != null ? ` ${tr.rule.trade2.result_r}R` : ""}`} testId="bo-card-trade2" />}
+                      {ev.base && <Row k="Без правила было бы" v={<RValue r={ev.base.result_r} />} />}
+                    </>}
                     <Row k="Результат" v={<RValue r={tr.result_r} />} testId="bo-card-result" />
                   </>}
                   <Row k="Ваше решение" v={ev.user === "entered" ? "вошёл" : ev.user === "skipped" ? "пропустил" : "—"} testId="bo-card-user" />

@@ -32,6 +32,7 @@ import selfimprove as si
 import breakout as bo
 import bo_analysis as boa
 import bo_entry as boe
+import bo_rules as bor
 import trade_review as trv
 import mt5report
 from charts import render_breakout, render_trade
@@ -484,6 +485,8 @@ async def _weekly_self(rid):
     try:
         await boa.propose("cron")
         await boe.run("cron")
+        await bor.run("cron")
+        await _refresh_rule_pairs()
         await bo.send_weekly()
     except Exception as e:  # noqa: BLE001
         log.warning("weekly breakout summary: %s", e)
@@ -585,10 +588,53 @@ async def breakout_config_save(body: BreakoutConfig):
         if k in patch:
             patch[k] = list(dict.fromkeys(x.strip().upper() for x in patch[k] if x.strip()))
     if "beyond_only" in patch:
-        v = patch.pop("beyond_only")
-        patch["filters"] = {**boa.filters(await bo.config()), "beyond_only": v}
-        return await bo.save_config(patch, reason=f"правило «FVG за уровнем пробоя»: {'вкл' if v else 'выкл'}")
-    return await bo.save_config(patch)
+        await bor.set_rule("beyond", on=patch.pop("beyond_only"))
+        asyncio.create_task(boe.reapply())
+    return await bo.save_config(patch) if patch else await bo.config()
+
+
+class RulePatch(BaseModel):
+    on: Optional[bool] = None
+    pairs: Optional[List[str]] = None
+
+
+async def _refresh_rule_pairs():
+    """Weekly: enabled rules get their pair lists from the newest analysis."""
+    lr, cfg = await bor.last(), await bo.config()
+    if not lr:
+        return
+    f = boa.filters(cfg)
+    if f.get("beyond_only"):
+        await bor.set_rule("beyond", pairs=lr["beyond"]["pairs"])
+    for rid, r in (cfg.get("rules") or {}).items():
+        if r.get("on") and rid in lr["rules"]:
+            await bor.set_rule(rid, pairs=lr["rules"][rid]["pairs"])
+    await boe.reapply()
+
+
+@api.get("/breakouts/rules")
+async def breakout_rules():
+    cfg = await bo.config()
+    f = boa.filters(cfg)
+    return {"last": await bor.last(), "status": bor.status(), "reapplying": boe.status()["reapplying"], "config": cfg.get("rules") or {},
+            "beyond": {"on": bool(f.get("beyond_only")), "pairs": f.get("beyond_pairs")}}
+
+
+@api.post("/breakouts/rules/run")
+async def breakout_rules_run(bg: BackgroundTasks):
+    if bor.status()["running"]:
+        raise HTTPException(409, "анализ правил уже идёт")
+    bg.add_task(bor.run, "manual")
+    return {"status": "started"}
+
+
+@api.put("/breakouts/rules/{rid}")
+async def breakout_rule_set(rid: str, body: RulePatch, bg: BackgroundTasks):
+    res = await bor.set_rule(rid, body.on, [p.strip().upper() for p in body.pairs] if body.pairs is not None else None)
+    if res is None:
+        raise HTTPException(404, "нет такого правила")
+    bg.add_task(boe.reapply)
+    return {"ok": True}
 
 
 @api.get("/breakouts/beyond-rule")
@@ -596,8 +642,8 @@ async def breakout_beyond_rule():
     cfg = await bo.config()
     f = boa.filters(cfg)
     base = {**f, "beyond_only": False}
-    evs = [e for e in boa._closed(await db.breakouts.find({"trade.status": {"$in": ["tp", "sl", "timeout"]}}, {"_id": 0}).to_list(100000))
-           if boa.passes(e, base, cfg["muted"])]
+    raw = await db.breakouts.find({"$or": [{"trade.status": {"$in": list(bo.CLOSED)}}, {"base.status": {"$in": ["tp", "sl", "timeout"]}}]}, {"_id": 0}).to_list(100000)
+    evs = [e for e in boa._closed([{**e, "trade": e.get("base") or e["trade"]} for e in raw]) if boa.passes(e, base, cfg["muted"])]
     rs = lambda xs: metrics([e["trade"]["result_r"] for e in xs])  # noqa: E731
     keep = [e for e in evs if boa.beyond(e)]
     drop = [e for e in evs if not boa.beyond(e)]
@@ -667,7 +713,7 @@ async def breakout_item(bid: str):
         why.append("фаза исключена фильтром")
     if f["agree_only"] and not boa.agree(ev):
         why.append("H4 FVG против сценария")
-    if f.get("beyond_only") and ev.get("fvg") and not boa.beyond(ev):
+    if f.get("beyond_only") and ev.get("fvg") and not boa.beyond(ev) and (f.get("beyond_pairs") is None or ev["symbol"] in f["beyond_pairs"]):
         why.append("FVG не целиком за уровнем пробоя")
     if (ev.get("trade") or {}).get("rr") and ev["trade"]["rr"] < f["min_rr"]:
         why.append(f"R:R ниже {f['min_rr']}")
@@ -681,7 +727,7 @@ async def breakout_mt5():
     b = lambda v: "true" if v else "false"  # noqa: E731
     src = (ROOT / "mql5" / "FVG_WFractal_Breakout.mq5").read_text(encoding="utf-8")
     for k, v in {"GENERATED": now_iso()[:16], "MIN_RR": f"{max(f['min_rr'], bo.MIN_RR):.1f}", "FVG_ATR": f"{cfg['fvg_min_atr']:.2f}",
-                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]), "BEYOND": b(f.get("beyond_only")),
+                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]), "BEYOND": b(f.get("beyond_only")), "BEYOND_PAIRS": ",".join(s.split(":")[-1] for s in (f.get("beyond_pairs") or [])),
                  "SKIP_TREND": b("trend" in f["phases_off"]), "SKIP_CORR": b("correction" in f["phases_off"]),
                  "SKIP_RANGE": b("range" in f["phases_off"]), "SKIP_UNDEF": b("undefined" in f["phases_off"])}.items():
         src = src.replace("{{" + k + "}}", v)

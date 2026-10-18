@@ -10,6 +10,7 @@ import { BreakoutAnalysis } from "@/components/breakouts/BreakoutAnalysis";
 import { ThresholdCompare } from "@/components/breakouts/ThresholdCompare";
 import { Mt5Report } from "@/components/breakouts/Mt5Report";
 import { BeyondRule } from "@/components/breakouts/BeyondRule";
+import { TwoFvgRules } from "@/components/breakouts/TwoFvgRules";
 import { EntryAnalysis } from "@/components/breakouts/EntryAnalysis";
 import { ConfigTimeline } from "@/components/breakouts/ConfigTimeline";
 
@@ -64,6 +65,7 @@ export default function Breakouts() {
       </div>
       <BreakoutStats tick={tick} muted={cfg.muted || []} onSave={save} onReload={load} />
       <BeyondRule onChanged={load} tick={tick} />
+      <TwoFvgRules onChanged={load} tick={tick} />
       <BreakoutAnalysis onChanged={load} />
       <EntryAnalysis onChanged={load} tick={tick} />
       <ConfigTimeline onChanged={load} tick={tick} />
