@@ -3,7 +3,7 @@ import { api, PHASE_RU } from "@/lib/api";
 import { Panel, RValue } from "@/components/Primitives";
 import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 
-const RES = [["all", "Все пробои"], ["trades", "Все сделки"], ["tp", "Тейк"], ["sl", "Стоп"], ["open", "Открыта"], ["timeout", "По времени"], ["no_trade", "Без сделки"]];
+const RES = [["all", "Все пробои"], ["trades", "Все сделки"], ["tp", "Тейк"], ["sl", "Стоп"], ["open", "Открыта"], ["timeout", "По времени"], ["rule_exit", "Закрыта по правилу"], ["rule", "Изменена правилом"], ["no_trade", "Без сделки"]];
 const KINDS = [["all", "Любой тип"], ["continuation", "Продолжение"], ["false_break", "Ложный пробой"]];
 const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "не исполнен", rule_exit: "по правилу" };
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));

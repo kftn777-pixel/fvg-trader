@@ -671,7 +671,7 @@ async def breakout_list(limit: int = Query(100, le=500), symbol: Optional[str] =
 
 
 @api.get("/breakouts/list")
-async def breakout_page(symbol: Optional[str] = None, result: Literal["all", "trades", "tp", "sl", "open", "timeout", "no_trade"] = "all",
+async def breakout_page(symbol: Optional[str] = None, result: Literal["all", "trades", "tp", "sl", "open", "timeout", "rule_exit", "rule", "no_trade"] = "all",
                         kind: Literal["all", "continuation", "false_break"] = "all", include_muted: bool = False,
                         page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200)):
     cfg = await bo.config()
@@ -683,8 +683,10 @@ async def breakout_page(symbol: Optional[str] = None, result: Literal["all", "tr
         q["symbol"] = {"$nin": cfg["muted"]}
     if kind != "all":
         q["kind"] = kind
-    if result in ("tp", "sl", "open", "timeout"):
+    if result in ("tp", "sl", "open", "timeout", "rule_exit"):
         q["trade.status"] = result
+    elif result == "rule":
+        q["trade.rule"] = {"$exists": True}
     elif result == "trades":
         q["trade.rr"] = {"$ne": None}
     elif result == "no_trade":
@@ -727,7 +729,7 @@ async def breakout_mt5():
     b = lambda v: "true" if v else "false"  # noqa: E731
     src = (ROOT / "mql5" / "FVG_WFractal_Breakout.mq5").read_text(encoding="utf-8")
     for k, v in {"GENERATED": now_iso()[:16], "MIN_RR": f"{max(f['min_rr'], bo.MIN_RR):.1f}", "FVG_ATR": f"{cfg['fvg_min_atr']:.2f}",
-                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]), "BEYOND": b(f.get("beyond_only")), "BEYOND_PAIRS": ",".join(s.split(":")[-1] for s in (f.get("beyond_pairs") or [])),
+                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]), "BEYOND": b(f.get("beyond_only") and f.get("beyond_pairs") != []), "BEYOND_PAIRS": ",".join(s.split(":")[-1] for s in (f.get("beyond_pairs") or [])),
                  "SKIP_TREND": b("trend" in f["phases_off"]), "SKIP_CORR": b("correction" in f["phases_off"]),
                  "SKIP_RANGE": b("range" in f["phases_off"]), "SKIP_UNDEF": b("undefined" in f["phases_off"])}.items():
         src = src.replace("{{" + k + "}}", v)

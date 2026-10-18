@@ -18,7 +18,7 @@ PARAMS = {
 }
 BASE_FIELDS = ("id", "symbol", "name", "side", "bar_t", "bar", "level", "frac_t", "kind", "phase", "direction", "arrow", "count")
 CLOSED = ("tp", "sl", "timeout")
-_state = {"running": False, "done": 0, "total": 0, "reapplying": False, "stage": None, "evals": 0}
+_state = {"running": False, "done": 0, "total": 0, "reapplying": False, "stage": None, "evals": 0, "dirty": False}
 
 
 def fmt(key, v):
@@ -167,8 +167,9 @@ async def _save_pkg(trigger, E0, E, steps, m, split, evals, reason, cfg):
 async def reapply():
     """Recomputes entries/trades of history (backfill) events with the current entry params."""
     if _state["reapplying"]:
+        _state["dirty"] = True
         return
-    _state["reapplying"] = True
+    _state.update(reapplying=True, dirty=False)
     try:
         import bo_rules
         cfg = await bo.config()
@@ -194,6 +195,8 @@ async def reapply():
                 await db.breakouts.replace_one({"_id": ev["_id"]}, ev)
     finally:
         _state["reapplying"] = False
+    if _state["dirty"]:
+        await reapply()
 
 
 async def history():

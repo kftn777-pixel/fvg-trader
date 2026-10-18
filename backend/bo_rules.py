@@ -40,7 +40,8 @@ CATALOG = _catalog()
 
 def active(cfg, sym):
     rs = cfg.get("rules") or {}
-    return [rid for rid, r in rs.items() if r.get("on") and rid in CATALOG and sym in (r.get("pairs") or [])]
+    on = [(rid, r) for rid, r in rs.items() if r.get("on") and rid in CATALOG and sym in (r.get("pairs") or [])]
+    return [rid for rid, r in sorted(on, key=lambda x: -(x[1].get("score") or 0))]
 
 
 def second_fvg(h4, ev, E, base):
@@ -205,9 +206,11 @@ async def set_rule(rid, on=None, pairs=None):
         return None
     rs = dict(cfg.get("rules") or {})
     cur = dict(rs.get(rid) or {"on": False, "pairs": []})
+    lr = await last()
     if pairs is None and on and not cur["pairs"]:
-        lr = await last()
         cur["pairs"] = (lr["rules"][rid]["pairs"] if lr else [])
+    if lr and rid in lr["rules"]:
+        cur["score"] = lr["rules"][rid]["delta_all"]
     if on is not None:
         cur["on"] = on
     if pairs is not None:

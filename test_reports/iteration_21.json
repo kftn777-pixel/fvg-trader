@@ -1,0 +1,40 @@
+{
+  "summary": "Tested the breakout rules: the per-pair 'first H4 FVG beyond the broken W level' rule, the two-FVG rules (rev_1.5/2/3 + 24 combos), reapply, MT5, the breakout item/chart and the UI. Backend: 12/12 pytest pass, 1 test skipped on purpose (KEEP_RULES=1, cleanup done by hand afterwards) in /app/backend/tests/test_bo_rules.py. GET /breakouts/rules has the full shape: 27 rules, beyond{pairs, per_pair, test_selected, delta_selected}, names, best_reverse=rev_3. Pair-selection invariants hold: beyond pairs have n>=5 and delta>0 with with.total_r > without.total_r; combo pairs have n>=3 and delta>0. POST /rules/run → started; a second POST → 409. The run finished in ~9 s and last.at was updated (trigger=manual). PUT unknown rid → 404. Beyond rule: {on:true} kept the existing pair list (6 pairs); config.filters has beyond_only=true and beyond_pairs; the MT5 code has InpBeyondOnly=true and InpBeyondPairs with the prefix-stripped list. {pairs} manual edit works; {on:false} → MT5 false. Two-FVG rules: same_beyond_yes_exit and same_agree_no_switch were enabled one after the other. Each reapply took ~4-20 s. Afterwards 40 breakouts had trade.rule (35 switch, 5 exit), all on the configured pairs. Sanity checks on Mongo: 2nd FVG confirmed after base entry and before base exit; trade2 entry not before z2; same-direction rules have the same FVG direction; for switch, result_r = exit_r + trade2.result_r. /breakouts/analysis total_r went from 88.27 to 99.24. /breakouts/item returns trade.rule and base. chart.png (fvg/break) renders and shows exit by rule, entry 2, exit 2 and the total with the rule. Editing pairs on a rule works. Cleanup verified: totals are back to 88.27 and 0 docs have trade.rule or base. UI (1920): beyond panel summary, 'не подтвердилось' walk-forward note, 22-row pair table with 6 checked. Toggling the EURUSD checkbox sent the correct PUTs and updated 'Сейчас отмечено' 6→7→6. The two-FVG panel shows the summary, the 3 reverse cards (best highlighted) and 7 rows by default; show-all → 27 rows. rule-expand shows 22 chips (8 checked) and the switch states are correct. Breakout card (EURUSD 04.03.25) shows bo-card-rule '…→ перезаход', bo-card-trade2 'LONG 1.07158 · SL · TP · по времени 1.94R', 'без правила было бы +2.10R' and result +2.40R; the chart loads. Regression: Statistics trade-explorer has 50 rows; the entry-analysis panel has 15 variants. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/breakouts/rules/beyond + GET /api/breakouts/mt5", "issue": "beyond_pairs=[] means different things in different places. The backend passes() applies the rule to NO pairs, but MT5 treats InpBeyondPairs empty as ALL pairs. If the user unchecks every pair (or the weekly refresh returns an empty recommendation) while beyond_only=true, MT5 filters every pair but the app filters none. Suggested fix: emit InpBeyondOnly=false when pairs==[], or use a sentinel."},
+      {"endpoint": "weekly _refresh_rule_pairs / any rule PUT", "issue": "boe.reapply() returns immediately if a reapply is already running, so a config change made during a running reapply is never applied (stale trades until the next change). In the weekly job, boe.run may start its own reapply first, and then _refresh_rule_pairs' reapply gets skipped. Suggested fix: add a 'dirty' flag and rerun the reapply after the current one finishes."},
+      {"endpoint": "weekly _refresh_rule_pairs", "issue": "It silently overwrites manual pair edits for enabled rules every Sunday. This may be intended, but it is not shown in the UI."},
+      {"endpoint": "bo_rules.effective", "issue": "When several rules are enabled on one pair, the first one in config-dict insertion order wins (not the best one), and this priority is not shown in the UI. Observed: GBPUSD|up|1741154400 was taken by same_agree_no_switch instead of same_beyond_yes_exit."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Breakout trades filter", "issue": "bo-f-result has no 'по правилу' (rule_exit) option, and /breakouts/list result Literal does not accept rule_exit, so rule exits can't be filtered.", "affected_selectors": ["[data-testid='bo-f-result']"]}
+    ],
+    "design_issues": [
+      {"screen": "Mobile 390px (all pages)", "issues": ["documentElement.scrollWidth is 544-589 px because the top nav links (nav-journal…nav-import) overflow. Not new, but it causes page-level horizontal scroll. The two-fvg-table is inside overflow-x-auto, which is fine."]},
+      {"screen": "Breakout card Сделка block", "issues": ["When a rule switched the trade, Вход/Стоп/Тейк/R:R still show the 1st trade while Выход/Результат show the combined result. Consider labelling them 'Сделка 1'."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_bo_rules.py", "/app/test_reports/pytest/pytest_bo_rules.xml"],
+  "action_items": [
+    "Make the MT5 InpBeyondPairs empty case match the backend (beyond_pairs=[] → none), or disable InpBeyondOnly when the list is empty",
+    "Queue/rerun reapply when a config change arrives during a running reapply (stale results risk, especially in the weekly job)",
+    "Optional: add a rule_exit option to the bo-f-result filter and the /breakouts/list result Literal",
+    "Optional: show rule priority when several two-FVG rules are enabled on the same pair"
+  ],
+  "critical_code_review_comments": [
+    "bo_rules.set_rule('beyond', on=True) auto-fills pairs only when beyond_pairs is None, so an old manual list is kept after re-enabling. Fine, but the toast says 'для выбранных пар'.",
+    "The live-scan Telegram 'rule' note only fires if prev had no rule. Reapply evolves live open events too, so an open live trade that a newly enabled rule affects gets the rule silently during reapply and never sends a Telegram close/open message.",
+    "server.py is 1156 lines; consider splitting the breakout routes into their own router"
+  ],
+  "updated_files": ["/app/backend/tests/test_bo_rules.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. A rules analysis run was triggered once (new bo_rules_runs doc, trigger=manual).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_bo_rules.py -n 0 -s (~60 s plus cleanup). Without KEEP_RULES=1 the last test turns both rules off and checks that the totals are restored. Final state: beyond off with pairs [AUDNZD, GBPNZD, OANDA:BCOUSD, OANDA:DE30EUR, OANDA:UK100GBP, OANDA:XPTUSD]; same_agree_no_switch and same_beyond_yes_exit off with their pairs saved; reapplying=false; analysis total_r=88.27 (n=267); muted=26 unchanged. No Telegram was sent and /breakouts/weekly was not POSTed."
+}

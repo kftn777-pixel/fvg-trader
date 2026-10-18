@@ -150,3 +150,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## 2026-06 — Rule "first H4 FVG beyond broken W level" (toggle)
 - Filter `beyond_only` (bo_analysis.beyond/passes): break of W low → only bearish FVG with top < level (short); break of W high → only bullish FVG with bottom > level (long); otherwise no trade. Affects Telegram, stats, self-analysis (also a candidate in filter optimizer), item exclusion reasons, entry note, chart info box, MT5 EA (InpBeyondOnly).
 - UI: BeyondRule.jsx panel (switch + kept/dropped stats + last-30% check). API: PUT /api/breakouts/config {beyond_only}, GET /api/breakouts/beyond-rule. Default OFF.
+
+## 2026-06 — Per-pair rules & two-FVG rules (bo_rules.py)
+- Beyond rule now per pair: filters.beyond_pairs (None=all, []=none). Pair recommended if with-rule R > without and ≥5 trades; walk-forward check (pairs picked on 70%, measured on 30%). Manual edit via checkboxes; weekly refresh for enabled rules. MT5: InpBeyondPairs.
+- Two-FVG rules: after 1st-FVG trade opens, 2nd H4 FVG (≥ATR threshold, ≤30 bars, before exit) → rule actions switch (close at 2nd FVG confirm close + new trade by 2nd FVG) or exit. Catalog: rev_1.5/2/3 (opposite & ≥k×) + 24 combos (same/opp × size/beyond/agree × action). Per-rule switch + pairs (cfg.rules[rid] = {on, pairs, score}); priority by score. Effective trade stored in ev.trade (status may be rule_exit; rule.trade2), original in ev.base. Telegram "rule" message. Charts draw trade 1 + trade 2 and both FVGs; info box moved below the chart.
+- API: GET /api/breakouts/rules, POST /api/breakouts/rules/run, PUT /api/breakouts/rules/{rid|beyond} {on,pairs}. Changes trigger boe.reapply (with dirty-rerun).
+- First analysis (267 trades, 222 with a 2nd FVG): no two-FVG rule confirmed on last 30% with ≥3 cases; reversal ≥3× best but tiny sample. Beyond per-pair: 6 pairs +21.9R on full history, walk-forward −0.6R. All rules OFF by default.
+- Two-FVG rules NOT in MT5 EA.
