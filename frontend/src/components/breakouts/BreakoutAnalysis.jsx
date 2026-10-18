@@ -14,6 +14,7 @@ const Filters = ({ f, muted }) => (
   <div data-testid="bo-current-filters" className="flex flex-wrap gap-2 font-mono text-[11px]">
     <span className="border border-[#262626] px-2 py-1">Типы: {f.kinds.map((k) => KIND[k]).join(", ")}</span>
     <span className="border border-[#262626] px-2 py-1">FVG по сценарию: {f.agree_only ? "только" : "любой"}</span>
+    <span data-testid="filter-beyond" className="border border-[#262626] px-2 py-1">FVG за уровнем пробоя: {f.beyond_only ? "только" : "не важно"}</span>
     <span className="border border-[#262626] px-2 py-1">Мин. R:R: {f.min_rr}</span>
     <span className="border border-[#262626] px-2 py-1">Без фаз: {f.phases_off.map((p) => PH[p] || p).join(", ") || "—"}</span>
     <span className="border border-[#262626] px-2 py-1">Отключено инструментов: {muted.length}</span>

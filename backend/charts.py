@@ -381,6 +381,9 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
     placed = []
     b_side = _vmark(ax, bi, by, COL["frac"], f"ПРОБОЙ\n{_dt(ev['bar_t'])}\n{ev['level']:.5g}", up, span, placed)
     info = [f"Пробой: {_dt(ev['bar_t'])} @ {ev['level']:.5g}"]
+    if fvg:
+        from bo_analysis import beyond
+        info.append(f"FVG {fvg['bottom']:.5g}–{fvg['top']:.5g}: {'целиком за уровнем ✓' if beyond({**ev, 'fvg': fvg}) else 'не за уровнем ✗'}")
     if not tr and ev.get("target"):
         t = ev["target"]
         ax.axhline(t["price"], color=UP, linestyle="--", linewidth=1, zorder=2)

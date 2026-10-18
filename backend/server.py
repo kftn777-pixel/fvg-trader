@@ -25,7 +25,7 @@ from candles import get_candles
 import backtest as bt
 from tvfeed import live_bar
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
-from stats import compute, parse_strategy_csv
+from stats import compute, parse_strategy_csv, metrics
 import telegram_client as tg
 import selfanalysis as sa
 import selfimprove as si
@@ -570,6 +570,7 @@ class BreakoutConfig(BaseModel):
     symbols: Optional[List[str]] = None
     muted: Optional[List[str]] = None
     entry_auto: Optional[bool] = None
+    beyond_only: Optional[bool] = None
 
 
 @api.get("/breakouts/config")
@@ -583,7 +584,28 @@ async def breakout_config_save(body: BreakoutConfig):
     for k in ("symbols", "muted"):
         if k in patch:
             patch[k] = list(dict.fromkeys(x.strip().upper() for x in patch[k] if x.strip()))
+    if "beyond_only" in patch:
+        v = patch.pop("beyond_only")
+        patch["filters"] = {**boa.filters(await bo.config()), "beyond_only": v}
+        return await bo.save_config(patch, reason=f"правило «FVG за уровнем пробоя»: {'вкл' if v else 'выкл'}")
     return await bo.save_config(patch)
+
+
+@api.get("/breakouts/beyond-rule")
+async def breakout_beyond_rule():
+    cfg = await bo.config()
+    f = boa.filters(cfg)
+    base = {**f, "beyond_only": False}
+    evs = [e for e in boa._closed(await db.breakouts.find({"trade.status": {"$in": ["tp", "sl", "timeout"]}}, {"_id": 0}).to_list(100000))
+           if boa.passes(e, base, cfg["muted"])]
+    rs = lambda xs: metrics([e["trade"]["result_r"] for e in xs])  # noqa: E731
+    keep = [e for e in evs if boa.beyond(e)]
+    drop = [e for e in evs if not boa.beyond(e)]
+    tr, te = boa._split(evs)
+    return {"enabled": bool(f.get("beyond_only")), "without_rule": rs(evs), "kept": rs(keep), "dropped": rs(drop),
+            "test_without": rs(te), "test_kept": rs([e for e in te if boa.beyond(e)]),
+            "dropped_reasons": {"against": sum(1 for e in drop if (e["fvg"]["dir"] == "bear") != (e["side"] == "down")),
+                                "overlap": sum(1 for e in drop if (e["fvg"]["dir"] == "bear") == (e["side"] == "down"))}}
 
 
 @api.post("/breakouts/check")
@@ -645,9 +667,11 @@ async def breakout_item(bid: str):
         why.append("фаза исключена фильтром")
     if f["agree_only"] and not boa.agree(ev):
         why.append("H4 FVG против сценария")
+    if f.get("beyond_only") and ev.get("fvg") and not boa.beyond(ev):
+        why.append("FVG не целиком за уровнем пробоя")
     if (ev.get("trade") or {}).get("rr") and ev["trade"]["rr"] < f["min_rr"]:
         why.append(f"R:R ниже {f['min_rr']}")
-    return {**ev, "agree": boa.agree(ev), "excluded": why, "entry_note": await boa.entry_note_for(ev), "tag_label": boa.TAGS.get((ev.get("analysis") or {}).get("tag")), "cf_labels": boa.CF}
+    return {**ev, "agree": boa.agree(ev), "beyond": boa.beyond(ev), "excluded": why, "entry_note": await boa.entry_note_for(ev), "tag_label": boa.TAGS.get((ev.get("analysis") or {}).get("tag")), "cf_labels": boa.CF}
 
 
 @api.get("/breakouts/mt5")
@@ -657,7 +681,7 @@ async def breakout_mt5():
     b = lambda v: "true" if v else "false"  # noqa: E731
     src = (ROOT / "mql5" / "FVG_WFractal_Breakout.mq5").read_text(encoding="utf-8")
     for k, v in {"GENERATED": now_iso()[:16], "MIN_RR": f"{max(f['min_rr'], bo.MIN_RR):.1f}", "FVG_ATR": f"{cfg['fvg_min_atr']:.2f}",
-                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]),
+                 "CONT": b("continuation" in f["kinds"]), "FALSE": b("false_break" in f["kinds"]), "AGREE": b(f["agree_only"]), "BEYOND": b(f.get("beyond_only")),
                  "SKIP_TREND": b("trend" in f["phases_off"]), "SKIP_CORR": b("correction" in f["phases_off"]),
                  "SKIP_RANGE": b("range" in f["phases_off"]), "SKIP_UNDEF": b("undefined" in f["phases_off"])}.items():
         src = src.replace("{{" + k + "}}", v)

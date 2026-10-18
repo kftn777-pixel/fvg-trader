@@ -7,7 +7,7 @@ import breakout as bo
 
 TRAIN = 0.7
 LEAK_MIN = 15
-DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": []}
+DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": [], "beyond_only": False}
 KIND_RU = {"continuation": "Продолжение", "false_break": "Ложный пробой"}
 WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
@@ -20,6 +20,14 @@ def agree(e):
     return bool(e.get("fvg")) and (e["fvg"]["dir"] == "bull") == (e["direction"] == "up")
 
 
+def beyond(e):
+    """First H4 FVG lies entirely beyond the broken W fractal, in the break direction (bear below a low / bull above a high)."""
+    z = e.get("fvg")
+    if not z:
+        return False
+    return z["dir"] == "bear" and z["top"] < e["level"] if e["side"] == "down" else z["dir"] == "bull" and z["bottom"] > e["level"]
+
+
 def passes(e, f, muted=(), stage="trade"):
     if e["symbol"] in muted or e["kind"] not in f["kinds"] or (e.get("phase") or {}).get("phase") in f["phases_off"]:
         return False
@@ -27,6 +35,8 @@ def passes(e, f, muted=(), stage="trade"):
         return True
     tr = e.get("trade") or {}
     if f["agree_only"] and not agree(e):
+        return False
+    if f.get("beyond_only") and e.get("fvg") and not beyond(e):
         return False
     return not tr.get("rr") or tr["rr"] >= f["min_rr"]
 
@@ -60,6 +70,8 @@ def _candidates(f, muted, train):
             out.append(("kinds", [k], f"Только «{KIND_RU[k]}»", None))
     if not f["agree_only"]:
         out.append(("agree_only", True, "Только H4 FVG по сценарию", None))
+    if not f.get("beyond_only"):
+        out.append(("beyond_only", True, "Только FVG целиком за уровнем пробоя", None))
     for rr in (2.5, 3.0, 4.0):
         if rr > f["min_rr"]:
             out.append(("min_rr", rr, f"Мин. R:R сделки {rr}", None))
@@ -190,12 +202,12 @@ def _fmt(key, v):
         return ", ".join(KIND_RU[k] for k in v)
     if key == "phases_off":
         return ", ".join(PHASE_NAMES.get(p, p) for p in v) or "—"
-    if key == "agree_only":
+    if key in ("agree_only", "beyond_only"):
         return "да" if v else "нет"
     return v
 
 
-LABELS = {"kinds": "Типы пробоя", "agree_only": "Только FVG по сценарию", "min_rr": "Мин. R:R", "phases_off": "Исключённые фазы"}
+LABELS = {"kinds": "Типы пробоя", "agree_only": "Только FVG по сценарию", "beyond_only": "FVG за уровнем пробоя", "min_rr": "Мин. R:R", "phases_off": "Исключённые фазы"}
 
 
 async def propose(trigger="manual"):
@@ -286,6 +298,8 @@ def entry_note(ev, trades, f=None):
     back = (ev["side"] == "up") != lg
     lines.append(f"Пробит W фрактал {'↑' if ev['side'] == 'up' else '↓'} {bo.fp(ev['level'])}; {'вход против пробоя — ставка на возврат (ложный пробой)' if back else 'вход по направлению пробоя — ставка на продолжение'}.")
     (pros if agree(ev) else cons).append(f"FVG {'совпадает' if agree(ev) else 'не совпадает'} со сценарием «{KIND_RU[ev['kind']]} {ev['arrow']}»")
+    (pros if beyond(ev) else cons).append(f"FVG {'целиком' if beyond(ev) else 'не целиком'} {'ниже' if ev['side'] == 'down' else 'выше'} пробитого уровня {bo.fp(ev['level'])}"
+                                          + ("" if beyond(ev) or (z["dir"] == "bear") == (ev["side"] == "down") else " (FVG против пробоя)"))
     sim, wb = _similar(ev, trades)
     ph = PHASE_NAMES.get(ev["phase"]["phase"], ev["phase"]["phase"])
     if wb is None:

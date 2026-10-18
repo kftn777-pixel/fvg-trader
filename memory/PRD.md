@@ -146,3 +146,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Config timeline: bo_config_history snapshots on every save_config change; POST /api/breakouts/restore?date= restores state as of end of that day; journal in bo_rollbacks. UI: EntryAnalysis.jsx, ConfigTimeline.jsx (shadcn Calendar, ru).
 - Note: MQL5 EA export still implements market entry only.
 - Cleaned 40 synthetic test "live" trades (no origin) left by earlier test runs.
+
+## 2026-06 — Rule "first H4 FVG beyond broken W level" (toggle)
+- Filter `beyond_only` (bo_analysis.beyond/passes): break of W low → only bearish FVG with top < level (short); break of W high → only bullish FVG with bottom > level (long); otherwise no trade. Affects Telegram, stats, self-analysis (also a candidate in filter optimizer), item exclusion reasons, entry note, chart info box, MT5 EA (InpBeyondOnly).
+- UI: BeyondRule.jsx panel (switch + kept/dropped stats + last-30% check). API: PUT /api/breakouts/config {beyond_only}, GET /api/breakouts/beyond-rule. Default OFF.
