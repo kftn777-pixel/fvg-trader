@@ -163,3 +163,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Losing = ≥10 closed trades & total R < 0 for the selected source. Pairs → settings.disabled_pairs (engine skips new setups, still manages open trades). Strategies: total<0 → engine.enabled[st]=False; for others pair+strategy combos <0 → engine.blocked (tracked in settings.pruned_blocked so "включить всё" doesn't remove self-improvement blocks). History in prune_log.
 - selfimprove.apply now merges existing blocked with package blocked.
 - UI: components/stats/PrunePanel.jsx (preview dialog with effect in R, re-enable chips, history).
+
+## 2026-06 — Stop-loss widening optimiser
+- Engine: P.stop[strategy] = {buf (×ATR added), mult (×distance), tp: same|rr} applied in engine.evaluate setup(). stopopt.py: 17 variants (base, +0.1/0.25/0.5/0.75/1.0 ATR, ×1.25/1.5/2 × tp same/rr) full backtest sim per variant, per-strategy 70/30 walk-forward; per-strategy packages in stop_packages (apply/rollback/reject). API: GET /api/stopopt, POST /api/stopopt/run, POST /api/stopopt/packages/{id}/{apply|rollback|reject}. UI: components/stats/StopOptPanel.jsx (Statistics).
+- Breakouts: DEFAULT_ENTRY gains sl_mult, tp_mode; TP now chosen with the unwidened risk, then stop widened by mult/buffer (tp same price or scaled to keep R:R). bo_entry adds stop grid (stop_table) + candidates in ascent. UI table in EntryAnalysis.
+- First run: R-A +0.1 ATR (TP same) proposed (test +34.5R → +85.0R); S1/S3/R-C no improvement; breakouts: every widening worse (base 110R → ≤91R). S2 has 0 trades in the engine simulation (S2 trades in DB come from CSV import).

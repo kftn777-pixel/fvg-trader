@@ -13,7 +13,9 @@ PARAMS = {
     "entry_mode": ("Точка входа", ["market", "near", "mid", "far"]),
     "fvg_min_atr": ("Порог FVG, ATR", [0.2, 0.3, 0.5]),
     "fvg_index": ("Какой H4 FVG", [1, 2]),
-    "sl_buffer_atr": ("Буфер стопа, ATR", [0.0, 0.1, 0.25]),
+    "sl_buffer_atr": ("Буфер стопа, ATR", [0.0, 0.1, 0.25, 0.5, 0.75, 1.0]),
+    "sl_mult": ("Множитель стопа", [1.0, 1.25, 1.5, 2.0]),
+    "tp_mode": ("Тейк при шире стопе", ["same", "rr"]),
     "max_wait": ("Макс. ожидание входа, свечей H4", [10, 20, 30]),
 }
 BASE_FIELDS = ("id", "symbol", "name", "side", "bar_t", "bar", "level", "frac_t", "kind", "phase", "direction", "arrow", "count")
@@ -24,6 +26,8 @@ _state = {"running": False, "done": 0, "total": 0, "reapplying": False, "stage":
 def fmt(key, v):
     if key == "entry_mode":
         return bo.ENTRY_MODES[v]
+    if key == "tp_mode":
+        return "на той же цене" if v == "same" else "R:R сохраняется"
     if key == "fvg_index":
         return "первый" if v == 1 else "второй"
     return v
@@ -115,20 +119,26 @@ async def run(trigger="manual"):
         single_rows = await ev_many([{**E0, k: v} for k, v in singles])
         table = [{"param": k, "label": PARAMS[k][0], "value": v, "value_label": fmt(k, v), "current": E0[k] == v, **sc(rows)}
                  for (k, v), rows in zip(singles, single_rows)]
+        stop_grid = [(b, 1.0, t) for b in PARAMS["sl_buffer_atr"][1] for t in ("same", "rr")] + \
+                    [(0.0, m, t) for m in PARAMS["sl_mult"][1][1:] for t in ("same", "rr")]
+        stop_E = [{**E0, "sl_buffer_atr": b, "sl_mult": m, "tp_mode": t} for b, m, t in stop_grid]
+        stop_table = [{"buf": E["sl_buffer_atr"], "mult": E["sl_mult"], "tp_mode": E["tp_mode"], "tp_label": fmt("tp_mode", E["tp_mode"]),
+                       "current": all(E[k] == E0[k] for k in ("sl_buffer_atr", "sl_mult", "tp_mode")), **sc(rows)}
+                      for E, rows in zip(stop_E, await ev_many(stop_E))]
         E, best, steps = dict(E0), sc(base_rows), []
         for _ in range(3):
             cands = [{**E, k: v} for k, (_, vals) in PARAMS.items() for v in vals if E[k] != v]
+            cands += [c for c in ({**E, "sl_buffer_atr": b, "sl_mult": m, "tp_mode": t} for b, m, t in stop_grid) if c != E and c not in cands]
             scored = [(c, sc(r)) for c, r in zip(cands, await ev_many(cands))]
             ok = [(c, s) for c, s in scored if s["train"]["n"] >= MIN_SAMPLE and s["train"]["total_r"] > best["train"]["total_r"] + 1]
             if not ok:
                 break
             c, s = max(ok, key=lambda x: x[1]["train"]["total_r"])
-            k = next(k for k in PARAMS if c[k] != E[k])
-            steps.append(f"{PARAMS[k][0]}: {fmt(k, E[k])} → {fmt(k, c[k])}")
+            steps.append("; ".join(f"{PARAMS[k][0]}: {fmt(k, E[k])} → {fmt(k, c[k])}" for k in PARAMS if c[k] != E[k]))
             E, best = c, s
         base = sc(base_rows)
         doc = {"id": new_id(), "at": now_iso(), "trigger": trigger, "current": E0, "split_time": _iso(split), "base": base,
-               "table": table, "best": E, "best_score": best, "steps": steps, "evals": len(cache)}
+               "table": table, "stop_table": stop_table, "best": E, "best_score": best, "steps": steps, "evals": len(cache)}
         await db.bo_entry_runs.insert_one(dict(doc))
         doc.pop("_id", None)
         passed = E != E0 and best["test"]["n"] >= MIN_SAMPLE // 3 and best["test"]["total_r"] > base["test"]["total_r"]

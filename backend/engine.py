@@ -74,6 +74,13 @@ def evaluate(sym, h4, d, w, P, history, cache=None):
     def setup(st, direction, e, sl, tp, market, checks, tgt="fixed", tight=False, **extra):
         if not P["enabled"].get(st) or f"{sym}|{st}" in P["blocked"] or _active(history, st) or abs(e - sl) <= 0:
             return
+        sp = (P.get("stop") or {}).get(st)
+        if sp and (sp.get("buf") or sp.get("mult", 1) != 1):
+            r0, rr0 = abs(e - sl), abs(tp - e) / abs(e - sl)
+            r1 = r0 * sp.get("mult", 1) + sp.get("buf", 0) * a
+            sl = e - direction * r1
+            if sp.get("tp") == "rr":
+                tp = e + direction * rr0 * r1
         out.append({"symbol": sym, "strategy": st, "event": "setup", "bar_time": bar["t"] * 1000,
                     "direction": "long" if direction == 1 else "short", "order_type": "market" if market else "limit",
                     "entry": e, "sl": sl, "tp": tp, "rr": round(abs(tp - e) / abs(e - sl), 3),

@@ -30,7 +30,8 @@ MIN_RR = 2.0
 FVG_MIN_ATR = 0.3
 HIST_MIN = 10
 CLOSED = ("tp", "sl", "timeout", "rule_exit")
-DEFAULT_ENTRY = {"entry_mode": "market", "fvg_min_atr": FVG_MIN_ATR, "fvg_index": 1, "sl_buffer_atr": 0.0, "max_wait": FOLLOW_BARS}
+DEFAULT_ENTRY = {"entry_mode": "market", "fvg_min_atr": FVG_MIN_ATR, "fvg_index": 1, "sl_buffer_atr": 0.0, "max_wait": FOLLOW_BARS,
+                 "sl_mult": 1.0, "tp_mode": "same"}
 _lock = asyncio.Lock()
 _state = {"running": False, "done": 0, "total": 0}
 
@@ -189,10 +190,10 @@ def build_trade(h4, d, w, ev, z, E=None):
     buf = E["sl_buffer_atr"] * atr(h4[max(0, k - 15): k + 1]) if E["sl_buffer_atr"] else 0
     if long_:
         c = [f["price"] for f in lows if not f["swept"] and f["price"] < entry]
-        sl = (max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])) - buf
+        sl = max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
     else:
         c = [f["price"] for f in highs if not f["swept"] and f["price"] > entry]
-        sl = (min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])) + buf
+        sl = min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
     t_end = h4[k]["t"] + H4
     zones = [(tf, zz) for tf, cc in (("W", _closed(w, t_end, W1)), ("D", _closed(d, t_end, 86400))) for zz in fvgs(cc)]
     risk = abs(entry - sl)
@@ -201,13 +202,23 @@ def build_trade(h4, d, w, ev, z, E=None):
     else:
         tz = sorted(((zz["top"], tf) for tf, zz in zones if entry - zz["top"] >= MIN_RR * risk), reverse=True)
     tp = tz[0] if tz and risk > 0 else None
+    mult = E.get("sl_mult", 1.0)
+    wide = mult != 1 or buf
     tr = {"direction": "long" if long_ else "short", "entry": entry, "sl": sl, "entry_t": h4[k]["t"] if mode == "market" else None,
           "order_t": h4[k]["t"], "mode": mode, "break_t": ev["bar_t"], "max_wait": E["max_wait"],
-          "sl_label": ("H4 фрактал" if c else "экстремум после пробоя") + (f" + {E['sl_buffer_atr']} ATR" if buf else ""),
+          "sl_label": ("H4 фрактал" if c else "экстремум после пробоя") + (f" ×{mult:g}" if mult != 1 else "") + (f" + {E['sl_buffer_atr']} ATR" if buf else ""),
           "status": "open" if mode == "market" else "pending", "result_r": None, "exit_t": None}
     if not tp or risk <= 0 or (entry - sl) * (1 if long_ else -1) <= 0:
         return {**tr, "tp": tp[0] if tp else None, "status": "no_target" if not tp else "no_stop", "rr": None}
-    return {**tr, "tp": tp[0], "tp_label": f"{tp[1]} FVG", "rr": round(abs(tp[0] - entry) / risk, 2)}
+    tpx = tp[0]
+    if wide:
+        risk1 = risk * mult + buf
+        tr["sl"] = entry - risk1 if long_ else entry + risk1
+        if E.get("tp_mode") == "rr":
+            tpx = entry + (tpx - entry) * risk1 / risk
+        risk = risk1
+    return {**tr, "tp": tpx, "tp_label": f"{tp[1]} FVG" + (" (R:R сохранён)" if wide and E.get("tp_mode") == "rr" else ""),
+            "rr": round(abs(tpx - entry) / risk, 2)}
 
 
 def _fill(h4, tr):

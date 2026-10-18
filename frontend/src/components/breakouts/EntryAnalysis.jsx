@@ -5,6 +5,7 @@ import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Switch } from "@/components/ui/switch";
 import { PackagesPanel } from "@/components/self/PackagesPanel";
+import { StopTable } from "@/components/stats/StopOptPanel";
 
 const R = ({ m, testId }) => (
   <span data-testid={testId} className={`font-mono text-xs ${m.total_r > 0 ? "text-emerald-400" : m.total_r < 0 ? "text-red-400" : "text-neutral-400"}`}>
@@ -80,6 +81,11 @@ export const EntryAnalysis = ({ onChanged, tick }) => {
               : "Текущие параметры входа лучшие — улучшений не найдено."}
           </div>
           <div className="overflow-x-auto scroll-thin"><VariantTable rows={l.table} /></div>
+          {l.stop_table && <div className="overflow-x-auto scroll-thin">
+            <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-2">Расширение стопа · тейк на той же цене / R:R сохраняется</div>
+            <StopTable testId="entry-stop-table" current={{ buf: cur.sl_buffer_atr, mult: cur.sl_mult, tp: cur.tp_mode }}
+              rows={l.stop_table.map((r) => ({ ...r, tp: r.tp_mode, label: !r.buf && r.mult === 1 ? "без расширения" : `стоп ${r.buf ? `+${r.buf} ATR` : `×${r.mult}`} · ${r.tp_label}` }))} />
+          </div>}
           <p className="text-[11px] text-neutral-600">Каждый параметр меняется по одному от текущих настроек; учитываются текущие фильтры и отключённые инструменты. Лимитные варианты ждут ретеста FVG не дольше «макс. ожидания» после пробоя, иначе сделки нет.</p>
         </div>
       )}

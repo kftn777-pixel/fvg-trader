@@ -6,6 +6,7 @@ import { Heatmap } from "@/components/Heatmap";
 import { BacktestPanel } from "@/components/BacktestPanel";
 import { TradeExplorer } from "@/components/stats/TradeExplorer";
 import { PrunePanel } from "@/components/stats/PrunePanel";
+import { StopOptPanel } from "@/components/stats/StopOptPanel";
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
 
@@ -114,6 +115,7 @@ export default function Statistics() {
             <Slice testId="slice-direction" title="По направлению" data={s.by_direction} label={(k) => (k === "long" ? "Long" : "Short")} />
             <Slice testId="slice-month" title="По месяцу" data={s.by_month} />
           </div>
+          <StopOptPanel />
           <PrunePanel source={source} onChanged={() => setTick((x) => x + 1)} />
           <TradeExplorer source={source} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
         </>

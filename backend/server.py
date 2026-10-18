@@ -34,6 +34,7 @@ import bo_analysis as boa
 import bo_entry as boe
 import bo_rules as bor
 import prune
+import stopopt
 import trade_review as trv
 import mt5report
 from charts import render_breakout, render_trade
@@ -832,6 +833,32 @@ async def breakout_restore(bg: BackgroundTasks, date: str = Query(..., pattern=r
 class PruneEnable(BaseModel):
     kind: Literal["pair", "strategy", "combo"]
     item: Optional[str] = None
+
+
+@api.get("/stopopt")
+async def stopopt_overview():
+    return await stopopt.overview()
+
+
+@api.post("/stopopt/run")
+async def stopopt_run(bg: BackgroundTasks):
+    if stopopt._state["running"]:
+        raise HTTPException(409, "подбор стопа уже идёт")
+    stopopt._state["running"] = True
+
+    async def go():
+        stopopt._state["running"] = False
+        await stopopt.run("manual")
+    bg.add_task(go)
+    return {"status": "started"}
+
+
+@api.post("/stopopt/packages/{pid}/{act}")
+async def stopopt_action(pid: str, act: Literal["apply", "rollback", "reject"]):
+    res = await stopopt.action(pid, act)
+    if not res:
+        raise HTTPException(409, "действие недоступно для пакета в текущем статусе")
+    return res
 
 
 @api.get("/prune/state")
