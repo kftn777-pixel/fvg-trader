@@ -157,3 +157,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - API: GET /api/breakouts/rules, POST /api/breakouts/rules/run, PUT /api/breakouts/rules/{rid|beyond} {on,pairs}. Changes trigger boe.reapply (with dirty-rerun).
 - First analysis (267 trades, 222 with a 2nd FVG): no two-FVG rule confirmed on last 30% with ≥3 cases; reversal ≥3× best but tiny sample. Beyond per-pair: 6 pairs +21.9R on full history, walk-forward −0.6R. All rules OFF by default.
 - Two-FVG rules NOT in MT5 EA.
+
+## 2026-06 — Prune losing pairs/strategies (Statistics, engine strategies)
+- prune.py + API: GET /api/prune/state, GET /api/prune/preview?source=all|live|backtest, POST /api/prune/apply?kind=pairs|strategies&source=, POST /api/prune/enable {kind: pair|strategy|combo, item|null}.
+- Losing = ≥10 closed trades & total R < 0 for the selected source. Pairs → settings.disabled_pairs (engine skips new setups, still manages open trades). Strategies: total<0 → engine.enabled[st]=False; for others pair+strategy combos <0 → engine.blocked (tracked in settings.pruned_blocked so "включить всё" doesn't remove self-improvement blocks). History in prune_log.
+- selfimprove.apply now merges existing blocked with package blocked.
+- UI: components/stats/PrunePanel.jsx (preview dialog with effect in R, re-enable chips, history).

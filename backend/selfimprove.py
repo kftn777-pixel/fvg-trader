@@ -141,6 +141,7 @@ async def apply(pid):
     after = dict(pkg["params_after"])
     if "enabled" in before:
         after["enabled"] = before["enabled"]
+    after["blocked"] = sorted(set(after.get("blocked") or []) | set(before.get("blocked") or []))
     await save_settings({"engine": after})
     await db.improvements.update_many({"status": "applied"}, {"$set": {"status": "superseded"}})
     await db.improvements.update_one({"id": pid}, {"$set": {"status": "applied", "applied_at": now_iso(), "params_before": before},

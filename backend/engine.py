@@ -218,7 +218,7 @@ async def scan_symbol(sym, s, P):
         await manage(tr, h4, P, s["limit_cancel_bars"])
     state = await db.engine_state.find_one({"_id": sym}) or {}
     res = {"symbol": sym, "bar": h4[-1]["t"], "setups": []}
-    if state.get("last_bar") != h4[-1]["t"]:
+    if state.get("last_bar") != h4[-1]["t"] and sym not in (s.get("disabled_pairs") or []):
         history = await db.trades.find({"symbol": sym, "source": "live"}, {"_id": 0}).to_list(2000)
         for p in evaluate(sym, h4, d, w, P, history):
             r = await process_event(p)

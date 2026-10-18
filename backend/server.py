@@ -33,6 +33,7 @@ import breakout as bo
 import bo_analysis as boa
 import bo_entry as boe
 import bo_rules as bor
+import prune
 import trade_review as trv
 import mt5report
 from charts import render_breakout, render_trade
@@ -826,6 +827,31 @@ async def breakout_restore(bg: BackgroundTasks, date: str = Query(..., pattern=r
     if res["entry_changed"]:
         bg.add_task(boe.reapply)
     return res
+
+
+class PruneEnable(BaseModel):
+    kind: Literal["pair", "strategy", "combo"]
+    item: Optional[str] = None
+
+
+@api.get("/prune/state")
+async def prune_state():
+    return await prune.state()
+
+
+@api.get("/prune/preview")
+async def prune_preview(source: Literal["all", "live", "backtest"] = "all"):
+    return await prune.preview(source)
+
+
+@api.post("/prune/apply")
+async def prune_apply(kind: Literal["pairs", "strategies"], source: Literal["all", "live", "backtest"] = "all"):
+    return await prune.apply(kind, source)
+
+
+@api.post("/prune/enable")
+async def prune_enable(body: PruneEnable):
+    return await prune.enable(body.kind, body.item)
 
 
 @api.get("/stats/trades")
