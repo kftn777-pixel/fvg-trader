@@ -56,6 +56,8 @@ def view(t, h4):
     et = h4[i0]["t"] if t.get("order_type") == "market" and i0 < len(h4) else None
     if et is None:
         et = next((h4[j]["t"] for j in range(i0, min(i1 + 1, len(h4))) if (h4[j]["l"] <= e if long_ else h4[j]["h"] >= e)), None)
+    if et and xt and xt < et:
+        xt = et
     sl0 = t.get("sl_initial") or t["sl"]
     r = t.get("result_r")
     ex = t.get("exit_price")
@@ -109,11 +111,13 @@ async def entry_note(t):
         lines.append(f"Похожие сделки ({t['strategy']}, фаза «{ph}», {'по фазе' if wb else 'против фазы' if wb is not None else 'без направления'}): "
                      f"{sim['n']} шт · винрейт {sim['winrate']}% · {sim['total_r']:+.1f}R · PF {sim['pf']}")
         if sim["n"] >= 10:
-            (pros if sim["expectancy"] > 0 else cons).append(f"похожие сделки {'в плюсе' if sim['expectancy'] > 0 else 'в минусе'}")
+            if sim["pf"] >= 1.1 or sim["pf"] <= 0.9:
+                (pros if sim["pf"] >= 1.1 else cons).append(f"похожие сделки {'в плюсе' if sim['pf'] >= 1.1 else 'в минусе'} (PF {sim['pf']})")
     if pair["n"]:
         lines.append(f"{t['symbol']} по этой стратегии: {pair['n']} сделок · {pair['total_r']:+.1f}R · PF {pair['pf']}")
         if pair["n"] >= 10:
-            (pros if pair["expectancy"] > 0 else cons).append(f"{t['symbol']} · {t['strategy']} {'прибыльна' if pair['expectancy'] > 0 else 'убыточна'} по истории")
+            if pair["pf"] >= 1.1 or pair["pf"] <= 0.9:
+                (pros if pair["pf"] >= 1.1 else cons).append(f"{t['symbol']} · {t['strategy']} {'прибыльна' if pair['pf'] >= 1.1 else 'убыточна'} по истории (PF {pair['pf']})")
     score = len(pros) - len(cons)
     return {"direction": "LONG" if lg else "SHORT", "lines": lines, "pros": pros, "cons": cons, "similar": sim, "pair": pair,
             "verdict": "сильный" if score >= 2 else "средний" if score >= 0 else "слабый"}

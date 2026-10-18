@@ -16,7 +16,7 @@ const scale = (metric, v) => {
 
 const fmt = (m, v) => (m === "winrate" ? v.toFixed(0) : m === "n" ? v : v.toFixed(2));
 
-export const Heatmap = ({ matrix, pairs, onSelect, selected }) => {
+export const Heatmap = ({ matrix, pairs, onSelect, selected, onCell }) => {
   const [metric, setMetric] = useState("winrate");
   const rows = pairs.filter((p) => matrix[p]);
   return (
@@ -42,7 +42,8 @@ export const Heatmap = ({ matrix, pairs, onSelect, selected }) => {
                   if (!c) return <div key={s} className="bg-[#0d0d0d] border border-[#1a1a1a]" />;
                   return (
                     <div key={s} data-testid={`heatmap-cell-${p}-${s}`} title={`${p} · ${s}\nсделок ${c.n} · WR ${c.winrate}% · БУ ${c.be ?? 0} · avgR ${c.avg_r} · PF ${c.pf}`}
-                      className={`relative font-mono text-xs text-center py-2 cursor-default hover:brightness-125 transition-[filter] ${c.low_sample ? "border border-dashed border-amber-400/60 opacity-60" : ""}`}
+                      onClick={() => onCell?.(p, s)}
+                      className={`relative font-mono text-xs text-center py-2 ${onCell ? "cursor-pointer" : "cursor-default"} hover:brightness-125 transition-[filter] ${c.low_sample ? "border border-dashed border-amber-400/60 opacity-60" : ""}`}
                       style={{ background: scale(metric, c[metric]) }}>
                       {fmt(metric, c[metric])}
                       <span className="absolute right-1 bottom-0 text-[8px] text-white/60">{c.n}</span>

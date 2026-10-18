@@ -359,7 +359,7 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
         levels.append(ev["target"]["price"])
     if mt5 and mt5.get("found"):
         levels += [v for v in (mt5.get("sl"), mt5.get("tp"), mt5["entry"]) if v]
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m",
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m %H:%M",
                          figsize=(min(max(n * 0.1, 13), 22), 8.6) if hd else (min(max(n * 0.075, 12), 16), 6.6),
                          update_width_config={"candle_linewidth": 0.8, "candle_width": 0.7})
     ax = axes[0]
@@ -404,8 +404,8 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
         _rlabel(ax, n, tr["sl"], DOWN, f"SL · {tr['sl_label']}")
         ec = "#2962FF"
         ax.plot([xi], [tr["entry"]], marker="^" if lg else "v", color=ec, markersize=13, markeredgecolor="#ffffff", zorder=8)
-        _vmark(ax, xi, tr["entry"], ec, f"ВХОД {'LONG' if lg else 'SHORT'}\n{_dt(tr['entry_t'])}\n{tr['entry']:.5g}",
-               not b_side if abs(xi - bi) < 12 else not lg, span, placed)
+        etext = f"ВХОД {'LONG' if lg else 'SHORT'}\n{_dt(tr['entry_t'])}\n{tr['entry']:.5g}"
+        e_pref = not b_side if abs(xi - bi) < 12 else not lg
         r = tr.get("result_r")
         rc = UP if (r or 0) > 0 else DOWN if (r or 0) < 0 else "#787B86"
         ax.plot([xi, xe], [tr["entry"], ye], color=rc, linestyle=":", linewidth=1.6, zorder=6)
@@ -417,7 +417,11 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
             rt = f"{r_open:+.2f}R (плав.)"
         else:
             rt = f"{r:+.2f}R"
-        _vmark(ax, xe, ye, rc, f"ВЫХОД {st} {rt}\n{et}\n{ye:.5g}", ye >= tr["entry"], span, placed)
+        if xe - xi < 1:
+            _vmark(ax, xi, tr["entry"], rc, f"{etext}\nВЫХОД {st} {rt} @ {ye:.5g}", e_pref, span, placed)
+        else:
+            _vmark(ax, xi, tr["entry"], ec, etext, e_pref, span, placed)
+            _vmark(ax, xe, ye, rc, f"ВЫХОД {st} {rt}\n{et}\n{ye:.5g}", ye >= tr["entry"], span, placed)
         info += [f"Вход {'LONG' if lg else 'SHORT'}: {_dt(tr['entry_t'])} @ {tr['entry']:.5g}",
                  f"SL {tr['sl']:.5g} · TP {tr['tp']:.5g} · R:R {tr['rr']:.2f}",
                  f"Выход {st}: {et} @ {ye:.5g} · {rt}"]
@@ -466,7 +470,7 @@ def render_trade(name, h4, d, w, tv, hd=False):
     times = [x["t"] for x in view]
     n = len(view)
     levels = [min(x["l"] for x in view), max(x["h"] for x in view), tv["entry"], tv["sl"], tv["tp"]] + ([tv["exit"]] if tv["exit"] is not None else [])
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m",
+    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m %H:%M",
                          figsize=(min(max(n * 0.1, 13), 22), 8.6) if hd else (min(max(n * 0.075, 12), 16), 6.6),
                          update_width_config={"candle_linewidth": 0.8, "candle_width": 0.7})
     ax = axes[0]
@@ -500,15 +504,19 @@ def render_trade(name, h4, d, w, tv, hd=False):
         ax.add_patch(Rectangle((xi, min(tv["entry"], tv["sl"])), wd, abs(tv["sl"] - tv["entry"]), facecolor=DOWN, alpha=0.16, linewidth=0, zorder=1))
         ax.plot([xi], [tv["entry"]], marker="^" if lg else "v", color="#2962FF", markersize=13, markeredgecolor="#ffffff", zorder=8)
         close = abs(xi - xs) < 12
-        _vmark(ax, xi, tv["entry"], "#2962FF", f"ВХОД {'LONG' if lg else 'SHORT'}\n{_dt(tv['entry_t'])}\n{tv['entry']:.5g}",
-               not s_side if close else not lg, span, placed)
         r = tv["r"]
+        same = xe - xi < 1
         rc = UP if (r or 0) > 0.05 else DOWN if (r or 0) < -0.05 else "#787B86"
         ax.plot([xi, xe], [tv["entry"], ye], color=rc, linestyle=":", linewidth=1.6, zorder=6)
         ax.plot([xe], [ye], marker="X", color=rc, markersize=12, markeredgecolor="#ffffff", zorder=8)
         rt = f"{r:+.2f}R" if r is not None else "—"
         et = _dt(tv["exit_t"]) if tv["exit_t"] else "сейчас"
-        _vmark(ax, xe, ye, rc, f"ВЫХОД {tv['outcome']} {rt}\n{et}\n{ye:.5g}", ye >= tv["entry"], span, placed)
+        etext = f"ВХОД {'LONG' if lg else 'SHORT'}\n{_dt(tv['entry_t'])}\n{tv['entry']:.5g}"
+        if same:
+            _vmark(ax, xi, tv["entry"], rc, f"{etext}\nВЫХОД {tv['outcome']} {rt} @ {ye:.5g}", not s_side if close else not lg, span, placed)
+        else:
+            _vmark(ax, xi, tv["entry"], "#2962FF", etext, not s_side if close else not lg, span, placed)
+            _vmark(ax, xe, ye, rc, f"ВЫХОД {tv['outcome']} {rt}\n{et}\n{ye:.5g}", ye >= tv["entry"], span, placed)
         info += [f"Вход: {_dt(tv['entry_t'])} @ {tv['entry']:.5g}", f"Выход {tv['outcome']}: {et} @ {ye:.5g} · {rt}"]
     else:
         info.append("Лимитный ордер не исполнен")

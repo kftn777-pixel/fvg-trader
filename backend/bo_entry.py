@@ -18,7 +18,7 @@ PARAMS = {
 }
 BASE_FIELDS = ("id", "symbol", "name", "side", "bar_t", "bar", "level", "frac_t", "kind", "phase", "direction", "arrow", "count")
 CLOSED = ("tp", "sl", "timeout")
-_state = {"running": False, "done": 0, "total": 0, "reapplying": False}
+_state = {"running": False, "done": 0, "total": 0, "reapplying": False, "stage": None, "evals": 0}
 
 
 def fmt(key, v):
@@ -80,7 +80,7 @@ def _score(rows, f, muted, split):
 async def run(trigger="manual"):
     if _state["running"]:
         return None
-    _state.update(running=True, done=0, total=0)
+    _state.update(running=True, done=0, total=0, stage="candles", evals=0)
     try:
         cfg, by = await _data()
         f, muted, E0 = boa.filters(cfg), cfg["muted"], bo.entry_params(cfg)
@@ -93,17 +93,22 @@ async def run(trigger="manual"):
                 log.warning("entry analysis candles %s: %s", sym, e)
             _state["done"] += 1
         cache = {}
+        _state["stage"] = "replay"
 
         async def ev_many(Es):
             todo = [E for E in Es if _key(E) not in cache]
             if todo:
                 cache.update(await _evaluate(candles, by, todo))
+                _state["evals"] = len(cache)
             return [cache[_key(E)] for E in Es]
 
         base_rows = (await ev_many([E0]))[0]
         closed = sorted((e for e in _closed(base_rows) if boa.passes(e, f, muted)), key=lambda e: e["bar_t"])
         if len(closed) < 10:
-            return {"at": now_iso(), "error": "мало закрытых сделок для анализа"}
+            doc = {"id": new_id(), "at": now_iso(), "trigger": trigger, "error": "мало закрытых сделок для анализа"}
+            await db.bo_entry_runs.insert_one(dict(doc))
+            doc.pop("_id", None)
+            return doc
         split = closed[int(len(closed) * boa.TRAIN)]["bar_t"]
         sc = lambda rows: _score(rows, f, muted, split)  # noqa: E731
         singles = [(k, v) for k, (_, vals) in PARAMS.items() for v in vals]
@@ -131,8 +136,12 @@ async def run(trigger="manual"):
         doc["package"] = await _save_pkg(trigger, E0, E, steps, {"base": base, "cand": best}, split, len(cache), reason, cfg)
         await db.bo_entry_runs.update_one({"id": doc["id"]}, {"$set": {"package": doc["package"]}})
         return doc
+    except Exception as e:  # noqa: BLE001
+        log.exception("entry analysis failed")
+        await db.bo_entry_runs.insert_one({"id": new_id(), "at": now_iso(), "trigger": trigger, "error": f"ошибка анализа: {e}"})
+        return None
     finally:
-        _state["running"] = False
+        _state.update(running=False, stage=None)
 
 
 def _iso(t):

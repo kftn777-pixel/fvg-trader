@@ -139,3 +139,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - render_breakout rewritten: window = break−15 … exit+10 H4 bars (auto-merge to H8/H12/D if >200 bars), y-scale only candles + trade levels.
 - Marks: ПРОБОЙ (diamond+vline+date/price), ВХОД (arrow+vline), ВЫХОД (X, TP/SL/ТАЙМАУТ/ОТКРЫТА, date, R; floating R for open), dotted entry→exit, TP/SL position zones, info box, MT5 overlay kept.
 - Chart route loads enough H4 history for old trades (was 300 bars → wrong period shown). First load of an old trade per symbol may take ~30-60s (TradingView fetch), then cached.
+
+## 2026-06 — Trade review in Statistics + Breakout ENTRY self-analysis
+- Statistics: TradeExplorer (list under slices, filters pair/strategy/result, heatmap row/cell sync, pagination) → TradeCard (render_trade chart: signal/entry/exit, TP/SL zones, W/D FVG; entry note pros/cons/similar trades; MAE/MFE/tag/what-if; fullscreen FullImage with ←/→, PNG download). API: GET /api/stats/trades, /api/trades/{id}/review, /api/trades/{id}/review.png.
+- Breakouts: entry params (breakout.DEFAULT_ENTRY: entry_mode market|near|mid|far (limit with retest, status pending/no_fill), fvg_min_atr, fvg_index 1|2, sl_buffer_atr, max_wait). bo_entry.py: what-if replay of all events, one-at-a-time table + coordinate ascent on 70% train, check on last 30%; entry packages (bo_packages kind=entry) apply/rollback + optional auto-apply (cfg.entry_auto); weekly cron. Applying entry params recomputes backfill history (bo_entry.reapply).
+- Config timeline: bo_config_history snapshots on every save_config change; POST /api/breakouts/restore?date= restores state as of end of that day; journal in bo_rollbacks. UI: EntryAnalysis.jsx, ConfigTimeline.jsx (shadcn Calendar, ru).
+- Note: MQL5 EA export still implements market entry only.
+- Cleaned 40 synthetic test "live" trades (no origin) left by earlier test runs.

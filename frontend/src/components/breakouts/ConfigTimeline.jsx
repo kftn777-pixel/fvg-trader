@@ -3,11 +3,16 @@ import { CalendarClock } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
+import { ru } from "date-fns/locale";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
 const MODES = { market: "по рынку", near: "лимит·ближний", mid: "лимит·середина", far: "лимит·дальний" };
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
 const sum = (p) => {
   const e = p.entry || {};
   const f = p.filters || {};
@@ -17,7 +22,8 @@ const sum = (p) => {
 
 export const ConfigTimeline = ({ onChanged, tick }) => {
   const [d, setD] = useState(null);
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(iso(new Date()));
+  const [pick, setPick] = useState(false);
   const [ask, setAsk] = useState(false);
   const load = useCallback(() => api.get("/breakouts/config-history").then((r) => setD(r.data)), []);
   useEffect(() => { load(); }, [load, tick]);
@@ -33,8 +39,15 @@ export const ConfigTimeline = ({ onChanged, tick }) => {
   return (
     <Panel title="Таймлайн настроек пробоев · возврат на дату" testId="config-timeline"
       right={<div className="flex items-center gap-2">
-        <input data-testid="restore-date-input" type="date" value={date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)}
-          className="h-8 bg-[#0a0a0a] border border-[#262626] px-2 text-xs text-neutral-200 [color-scheme:dark]" />
+        <Popover open={pick} onOpenChange={setPick}>
+          <PopoverTrigger asChild>
+            <button data-testid="restore-date-input" className="h-8 bg-[#0a0a0a] border border-[#262626] px-3 text-xs font-mono text-neutral-200 hover:border-neutral-500">{date.split("-").reverse().join(".")}</button>
+          </PopoverTrigger>
+          <PopoverContent className="w-auto p-0 bg-[#0a0a0a] border-[#262626]" align="end" data-testid="restore-date-calendar">
+            <Calendar locale={ru} weekStartsOn={1} mode="single" selected={new Date(`${date}T12:00:00`)} disabled={{ after: new Date() }}
+              onSelect={(d) => { if (d) { setDate(iso(d)); setPick(false); } }} />
+          </PopoverContent>
+        </Popover>
         <button data-testid="restore-date-button" disabled={!date} onClick={() => setAsk(true)} className="flex items-center gap-2 h-8 px-3 text-xs rounded-sm border border-amber-500/60 text-amber-200 hover:bg-amber-500/10 disabled:opacity-40">
           <CalendarClock className="w-3.5 h-3.5" />Вернуть настройки на дату…
         </button>

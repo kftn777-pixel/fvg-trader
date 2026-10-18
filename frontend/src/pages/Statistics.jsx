@@ -61,6 +61,7 @@ export default function Statistics() {
   const [source, setSource] = useState("all");
   const [s, setS] = useState(null);
   const [pair, setPair] = useState("");
+  const [strat, setStrat] = useState("");
   const [tick, setTick] = useState(0);
   useEffect(() => { api.get("/stats", { params: { source } }).then((r) => setS(r.data)); }, [source, tick]);
   const tot = s?.total;
@@ -92,7 +93,8 @@ export default function Statistics() {
       {s && (
         <>
           <Panel title="Тепловая карта · пара × стратегия" testId="heatmap-panel">
-            <Heatmap matrix={s.matrix} pairs={s.pairs} onSelect={(p) => setPair(p === pair ? "" : p)} selected={pair} />
+            <Heatmap matrix={s.matrix} pairs={s.pairs} onSelect={(p) => setPair(p === pair ? "" : p)} selected={pair}
+              onCell={(p, st) => { setPair(p); setStrat(st); document.querySelector("[data-testid=trade-explorer]")?.scrollIntoView({ behavior: "smooth" }); }} />
           </Panel>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Panel title="Кривая капитала · портфель" testId="equity-portfolio-panel"><Equity data={s.equity_portfolio} testId="equity-portfolio" /></Panel>
@@ -111,7 +113,7 @@ export default function Statistics() {
             <Slice testId="slice-direction" title="По направлению" data={s.by_direction} label={(k) => (k === "long" ? "Long" : "Short")} />
             <Slice testId="slice-month" title="По месяцу" data={s.by_month} />
           </div>
-          <TradeExplorer source={source} pairs={s.pairs} pair={pair} onPair={setPair} tick={tick} />
+          <TradeExplorer source={source} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
         </>
       )}
     </div>

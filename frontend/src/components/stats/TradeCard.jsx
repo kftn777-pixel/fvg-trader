@@ -50,7 +50,7 @@ export const TradeCard = ({ id, onClose, onPrev, onNext }) => {
                 <img alt="chart" data-testid="tr-card-chart" onClick={() => setFull(true)} className="w-full border border-[#262626] cursor-zoom-in" src={src} />
                 <button data-testid="tr-card-fullscreen" onClick={() => setFull(true)} title="На весь экран"
                   className="absolute top-2 right-2 h-8 px-2 flex items-center gap-1 text-xs bg-black/70 border border-[#333] text-white opacity-80 group-hover:opacity-100 hover:border-neutral-400">
-                  <Maximize2 className="w-3.5 h-3.5" />На весь экран
+                  <Maximize2 className="w-3.5 h-3.5" /><span className="hidden sm:inline">На весь экран</span>
                 </button>
               </div>
             ) : <div data-testid="tr-card-no-chart" className="text-sm text-neutral-500 border border-[#262626] p-4">Для этой сделки нет графика (демо или импорт CSV без свечи сетапа).</div>}

@@ -59,7 +59,7 @@ export const EntryAnalysis = ({ onChanged, tick }) => {
           <Switch data-testid="entry-auto-switch" checked={d.entry_auto} onCheckedChange={auto} />Авто-применение
         </label>
         <button data-testid="entry-run-button" disabled={busy} onClick={run} className="flex items-center gap-2 h-8 px-3 text-xs rounded-sm bg-[#3b82f6] hover:bg-blue-500 text-white disabled:opacity-50">
-          <FlaskConical className="w-3.5 h-3.5" />{d.status.running ? `Анализ ${d.status.done}/${d.status.total}` : d.status.reapplying ? "Пересчёт истории…" : "Запустить анализ"}
+          <FlaskConical className="w-3.5 h-3.5" />{d.status.running ? (d.status.stage === "replay" ? `Расчёт вариантов ${d.status.evals || 0}…` : `Свечи ${d.status.done}/${d.status.total}`) : d.status.reapplying ? "Пересчёт истории…" : "Запустить анализ"}
         </button>
       </div>}>
       <div className="flex flex-wrap gap-2 mb-4" data-testid="entry-current">

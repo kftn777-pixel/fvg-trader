@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 20 covered the Statistics trade explorer and card, plus the breakout ENTRY self-analysis, entry packages and the config timeline/restore. Backend: 23/23 pytest pass in /app/backend/tests/test_trade_review_entry.py. 1 test was first fixed: it picked a CSV-imported trade with setup_bar=0, which correctly returns 422. /stats/trades: shape, total matching the Mongo count, setup_time sort desc, symbol, each of S1/S2/S3/R-C/R-A, win/loss/be (they add up to the total), pagination with no overlap, 422 validation. /trades/{id}/review: entry_note has lines/pros/cons/verdict/similar; tag_label, chartable, analysis; 404 for an unknown id. review.png: works for backtest, live and the oldest trade (Jan 2025, ~1.3 s); hd=true works, download=true sends Content-Disposition attachment *.png. Demo trades return chartable=false and 422. Entry API: current defaults, 15 param values, entry_auto toggle via PUT, kind=entry and kind=filters kept separate (they add up to all), invalid kind → 422. Apply/rollback/restore flow: a Mongo-seeded 'proposed' entry package was applied and current params changed to sl_buffer 0.1, with a snapshot 'применён пакет входа'. Re-apply → 409. Rollback restored the defaults and added the snapshot 'откат пакета входа'. Apply again, then restore?date=2020-01-01 → earliest=true, entry_changed=true, packages_rolled_back=1, journal +1. Background reapply took ~50 s the first time and ~5 s after that. Bad date formats → 422. Regression passed: breakout chart.png?stage=fvg and /breakouts/analysis. UI (1920 + 390): trade-explorer shows 50 rows. Clicking a heatmap pair syncs tx-f-symbol and filters the rows. The strategy and result filters and prev/next pagination work. tr-card opens with the chart (naturalWidth 1023), title, entry note, analysis/tag/MAE/MFE and result. prev/next work, including across the page boundary (row 49 → page 2 row 0 and back). Fullscreen: hd image (2003 px) and download href ok. ArrowRight/ArrowLeft and tr-full-next work. Esc closes only the fullscreen first, then a second Esc closes the card; tr-full-close also works. A demo trade shows tr-card-no-chart. Breakouts: entry-current-* show the defaults. The auto switch toggles (2 PUTs). entry-run-button showed progress 'Анализ 2/48 … 48/48' and finished in ~60 s; entry-last-run updated, entry-best shows the package rejected by the 30% check, 15 variant rows. Timeline: the restore dialog cancel and confirm both work (POST 200), a toast appears and the rollback journal grows. No page errors. Final state: entry_auto=false, entry params at defaults, muted unchanged (26). The test package fd948c93 is back to rejected_auto with the applied_at/params_before fields unset.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "trade_review.view (review.png)", "issue": "Market orders use entry_t = the first H4 bar after setup, while exit_t = closed_time. If closed_time equals the setup time or comes before that next bar, the chart draws EXIT before ENTRY. Seen on EURUSD S3, 14.10.26 06:38: 'Выход БУ 06:38', 'Вход 09:00'. Clamp exit_t to at least entry_t."},
+      {"endpoint": "trade_review.entry_note", "issue": "'похожие сделки в плюсе' counts as a pro whenever expectancy > 0. Example: 2251 similar trades at +1.2R total, PF 1.0 (essentially breakeven) still count as a pro, and the verdict says 'сильный'. Use a margin such as PF > 1.1 or a minimum expectancy."},
+      {"endpoint": "bo_entry.run", "issue": "When there are fewer than 10 closed trades, run returns {error} but never saves it to bo_entry_runs, so the UI's l.error branch can't show it. An exception in the background task is also swallowed silently."},
+      {"endpoint": "data", "issue": "Test-fixture trades left by earlier testing agents pollute stats: all 9 'live' (Форвард) closed trades are synthetic (entry 1.0/1.1, setup 06:38), and 2 CSV-imported backtest trades have setup_bar=0. Consider cleaning them up; prices don't match the candles on the charts."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Heatmap → trade list", "issue": "Only the heatmap row (pair) button filters the explorer. Clicking a pair×strategy cell does not set tx-f-strategy, while the request said 'filtered by pair/strategy from heatmap'.", "affected_selectors": ["[data-testid^='heatmap-cell-']", "[data-testid='tx-f-strategy']"]}
+    ],
+    "design_issues": [
+      {"screen": "Statistics trade explorer table", "issues": ["The R:R and Диагноз columns have no gap: '1:16.36БУ спас от убытка' runs together. Add padding (e.g. pl-3) to the Диагноз td/th."]},
+      {"screen": "Trade chart PNG", "issues": ["When entry and exit fall on the same bar, the 'ВЫХОД SL' and 'ВХОД LONG' label boxes stack and cover the candles (NZDCAD R-A 14.10.26).", "X-axis day labels can repeat, e.g. '20.01' twice around the weekend gap on the CADJPY Jan 2025 chart."]},
+      {"screen": "ConfigTimeline", "issues": ["The restore date uses the native <input type=date> browser picker instead of the shadcn Calendar/Popover."]},
+      {"screen": "EntryAnalysis run button", "issues": ["Progress counts only candle fetching. It sits at 'Анализ 48/48' for most of the run while the replays execute; add a replay stage indicator."]},
+      {"screen": "TradeCard mobile 390", "issues": ["The 'На весь экран' button covers the top-right of the small chart. Consider icon-only on mobile."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_trade_review_entry.py", "/app/test_reports/pytest/pytest_iter20.xml"],
+  "action_items": [
+    "Clamp exit_t >= entry_t in trade_review.view so exit is never drawn before entry",
+    "Make heatmap cells (pair×strategy) set both the symbol and the strategy filter in TradeExplorer",
+    "Add column spacing between the R:R and Диагноз cells in TradeExplorer",
+    "Use a margin (PF/expectancy) before counting 'похожие сделки в плюсе' as a pro in entry_note",
+    "Save run errors to bo_entry_runs (and catch exceptions) so the EntryAnalysis error state can actually show",
+    "Optional: replace the native date input with the shadcn Calendar; avoid overlapping entry/exit labels on same-bar trades; clean up synthetic fixture trades"
+  ],
+  "critical_code_review_comments": [
+    "server.breakout_entry_run sets _state.running=True, then go() resets it to False before calling boe.run. This works, but there is a window where a second POST could start a parallel run; let run() own the flag.",
+    "bo_entry.reapply recomputes only backfill events; live events keep the params they had when created. Make sure this is intended and documented in the UI.",
+    "restore() with today's date is a no-op in config but still writes a rollback journal entry. Consider telling the user that nothing changed.",
+    "entry_note loads up to 50k peer trades per card open; fine now (~0.15 s) but it should be an aggregation if the data grows.",
+    "server.py is 1085 lines; split the breakout/stats routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_trade_review_entry.py"],
+  "success_rate": {"backend": "100% (23/23)", "frontend": "100% of requested flows (minor design/integration notes)"},
+  "seed_data_creation": "The status of entry package fd948c93 was temporarily set to 'proposed' in Mongo, then restored to rejected_auto and its applied_at/rolled_back_at/params_before/auto fields were unset. New bo_config_history snapshots (4) and bo_rollbacks (2) entries came from the tests. Two manual entry runs were added to bo_entry_runs.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_trade_review_entry.py -n 0 -s. TestApplyRollbackRestore mutates the config: it seeds a proposed entry package, applies it, rolls it back, applies again and restores to 2020-01-01, then resets everything. It takes ~80 s because of the background reapply. Defaults: entry market/0.3/1/0.0/30, entry_auto=false, muted=26 (user state, don't change). Never POST /breakouts/weekly."
+}
