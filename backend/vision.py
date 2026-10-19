@@ -1,5 +1,6 @@
-"""Picture-based entry filter: trains vision_cnn on H4+W snapshots before entry (main strategies / W breakouts),
-reports out-of-sample accuracy and R effect per pair, tags events and filters entries when the direction disagrees."""
+"""Picture-based entry filter. Shared numpy CNN: pretrained on every STEP-th H4 bar of all instruments (+1 ATR before -1 ATR),
+then fine-tuned on backtest trades (picture mirrored so every trade looks like a long, TP/SL drawn) to predict TP before SL.
+Reports out-of-sample effect per pair, tags live signals, blocks only confident 'stop' predictions, tracks forward accuracy."""
 import asyncio
 import logging
 from bisect import bisect_right
@@ -17,7 +18,8 @@ log = logging.getLogger("vision")
 KINDS = {"main": "Основные стратегии", "bo": "Пробои W-фрактала"}
 TRAIN = 0.7
 STEP = 4
-EPOCHS = 6
+PRE_EPOCHS = 4
+FT_EPOCHS = 8
 CONF = 0.6
 MIN_PAIR = 5
 H4_BARS = 5000
@@ -32,17 +34,17 @@ def _k(h4, t):
 async def _samples(kind):
     if kind == "main":
         ts = await db.trades.find({"source": {"$in": ["backtest", "live"]}, "status": "closed", "result_r": {"$ne": None}},
-                                  {"_id": 0, "id": 1, "symbol": 1, "setup_time": 1, "direction": 1, "result_r": 1}).to_list(200000)
-        return [{"id": t["id"], "symbol": t["symbol"], "t": int(datetime.fromisoformat(t["setup_time"]).timestamp()),
-                 "dir": 1 if t["direction"] == "long" else -1, "r": t["result_r"]} for t in ts if t.get("setup_time")]
+                                  {"_id": 0, "id": 1, "symbol": 1, "setup_time": 1, "direction": 1, "result_r": 1, "tp": 1, "sl": 1}).to_list(200000)
+        return [{"id": t["id"], "symbol": t["symbol"], "t": int(datetime.fromisoformat(t["setup_time"]).timestamp()), "dir": 1 if t["direction"] == "long" else -1,
+                 "r": t["result_r"], "tp": t.get("tp"), "sl": t.get("sl"), "rep": True} for t in ts if t.get("setup_time")]
     import breakout as bo
     import bo_analysis as boa
     cfg = await bo.config()
     f = {**boa.filters(cfg), "vision_only": False}
-    evs = await db.breakouts.find({"fvg": {"$ne": None}, "trade": {"$ne": None}}, {"_id": 0, "analysis": 0}).to_list(100000)
-    ok = {e["id"] for e in bo.dedupe(evs) if (e.get("trade") or {}).get("status") in bo.CLOSED and boa.passes(e, f, cfg["muted"])}
+    evs = [e for e in bo.dedupe(await db.breakouts.find({"fvg": {"$ne": None}, "trade.status": {"$in": list(bo.CLOSED)}}, {"_id": 0, "analysis": 0}).to_list(100000))]
     return [{"id": e["id"], "symbol": e["symbol"], "t": e["fvg"]["confirmed_t"], "dir": 1 if e["trade"]["direction"] == "long" else -1,
-             "r": e["trade"]["result_r"] if e["id"] in ok else None} for e in evs if e.get("fvg") and e["trade"].get("direction")]
+             "r": e["trade"]["result_r"], "tp": e["trade"].get("tp"), "sl": (e["trade"].get("dfvg") or {}).get("signal_sl") or e["trade"].get("sl"),
+             "rep": boa.passes(e, f, cfg["muted"])} for e in evs if e["trade"].get("result_r") is not None]
 
 
 async def _candles(syms):
@@ -62,21 +64,20 @@ def _dataset(samples, data):
             continue
         h4, w = data[s["symbol"]]
         k = _k(h4, s["t"])
-        if k < 0 or h4[k]["t"] != s["t"] and s["t"] - h4[k]["t"] > 14400:
+        if k < 0 or s["t"] - h4[k]["t"] > 14400:
             continue
-        img = cnn.snapshot(h4, w, k)
-        if img is None:
-            continue
-        imgs.append(img)
-        rows.append({**s, "y": cnn.label(h4, k)})
-    return (np.stack(imgs) if imgs else np.zeros((0, 2, cnn.H, cnn.W), np.int8)), rows
+        img = cnn.snapshot(h4, w, k, (s["tp"], s["sl"]), s["dir"])
+        if img is not None:
+            imgs.append(img)
+            rows.append({**s, "y": 1 if s["r"] > 0 else 0})
+    return (np.stack(imgs) if imgs else np.zeros((0, cnn.C, cnn.H, cnn.W), np.int8)), rows
 
 
 def _market(data):
-    """Every STEP-th H4 bar of every instrument with a label (direction-independent market snapshots)."""
+    """Every STEP-th H4 bar of every instrument with a direction label (no trade levels)."""
     pts = sorted((h4[k]["t"], sym, k, y) for sym, (h4, w) in data.items() for k in range(cnn.N_H4, len(h4) - 1, STEP)
                  if (y := cnn.label(h4, k)) is not None)
-    X = np.empty((len(pts), 2, cnn.H, cnn.W), np.int8)
+    X = np.empty((len(pts), cnn.C, cnn.H, cnn.W), np.int8)
     Y, T, j = np.empty(len(pts), np.int8), np.empty(len(pts), np.int64), 0
     for t, sym, k, y in pts:
         img = cnn.snapshot(data[sym][0], data[sym][1], k)
@@ -87,38 +88,61 @@ def _market(data):
 
 
 def _job(samples_by_kind, data):
-    """Separate process: market snapshots -> time split -> train shared CNN -> predictions for trade samples of each kind."""
+    """Separate process: pretrain on market snapshots -> fine-tune on trades before split -> predictions for all trades."""
     X, Y, T = _market(data)
     if len(X) < 500:
         return None
     split = int(T[int(len(T) * TRAIN)])
-    tr = T < split - cnn.HORIZON * 14400
-    params, hist = cnn.train(X, Y, epochs=EPOCHS, bs=128, aug=False, idx=np.where(tr)[0])
-    te = ~(T < split)
-    pt = cnn.predict(params, X[te])
-    yt = Y[te]
-    conf = np.abs(pt - 0.5) > CONF - 0.5
+    pre, hist_pre = cnn.train(X, Y, np.where(T < split - cnn.HORIZON * 14400)[0], epochs=PRE_EPOCHS)
+    te = T >= split
+    pt, yt = cnn.predict(pre, X[te]), Y[te]
     market = {"n": int(te.sum()), "acc": round(float(np.mean((pt >= 0.5) == (yt == 1))) * 100, 1),
-              "base": round(float(max(yt.mean(), 1 - yt.mean())) * 100, 1), "n_conf": int(conf.sum()),
-              "acc_conf": round(float(np.mean((pt[conf] >= 0.5) == (yt[conf] == 1))) * 100, 1) if conf.any() else 0}
-    out = {}
+              "base": round(float(max(yt.mean(), 1 - yt.mean())) * 100, 1), "n_train": int((T < split).sum())}
+    del X, Y, T
+    allrows, allimgs = [], []
     for kind, samples in samples_by_kind.items():
         imgs, rows = _dataset(samples, data)
-        p = cnn.predict(params, imgs)
-        ti = [i for i, r in enumerate(rows) if r["t"] >= split]
+        allimgs.append(imgs)
+        allrows += [{**r, "kind": kind} for r in rows]
+    order = sorted(range(len(allrows)), key=lambda i: allrows[i]["t"])
+    imgs = np.concatenate(allimgs)[order]
+    rows = [allrows[i] for i in order]
+    ys = np.array([r["y"] for r in rows], np.int8)
+    tr = np.array([i for i, r in enumerate(rows) if r["t"] < split - 30 * 14400])
+    if len(tr) < 200:
+        return None
+    params, hist = cnn.train(imgs, ys, tr, epochs=FT_EPOCHS, bs=64, lr=3e-4, flip=False, p0=pre, balance=True)
+    p = cnn.predict(params, imgs)
+    out = {}
+    for kind in samples_by_kind:
+        ki = [i for i, r in enumerate(rows) if r["kind"] == kind]
+        ti = [i for i in ki if rows[i]["t"] >= split]
         ex = ti[:: max(1, len(ti) // 8)][:8]
-        examples = [{"img": Binary(imgs[i].tobytes()), "symbol": rows[i]["symbol"], "t": rows[i]["t"], "y": rows[i]["y"], "p": round(float(p[i]), 3)} for i in ex]
-        out[kind] = ([float(x) for x in p], rows, examples)
-    return cnn.pack(params), hist, split, int(tr.sum()), market, out
+        examples = [{"img": Binary(imgs[i].tobytes()), "symbol": rows[i]["symbol"], "t": rows[i]["t"], "y": rows[i]["y"], "dir": rows[i]["dir"],
+                     "p": round(float(p[i]), 3)} for i in ex]
+        out[kind] = ([float(p[i]) for i in ki], [rows[i] for i in ki], examples, sum(1 for i in tr if rows[i]["kind"] == kind))
+    return cnn.pack(params), {"pre": hist_pre, "ft": hist}, split, market, out
+
+
+def _block(q):
+    return q < 1 - CONF
+
+
+def _bacc(xs):
+    """Balanced accuracy (mean of hit-rates on TP and on SL trades) — 50% = no skill even for rare wins."""
+    hs = [np.mean([(q >= 0.5) == (c == 1) for r, q in xs if r["y"] == c]) for c in (0, 1) if any(r["y"] == c for r, _ in xs)]
+    return round(float(np.mean(hs)) * 100, 1) if hs else 0
 
 
 def _report(rows, p, split):
     te = [(r, q) for r, q in zip(rows, p) if r["t"] >= split]
-    lab = [(r, q) for r, q in te if r["y"] is not None]
-    acc = round(sum((q >= 0.5) == (r["y"] == 1) for r, q in lab) / len(lab) * 100, 1) if lab else 0
-    up = sum(r["y"] for r, _ in lab)
-    base = round(max(up, len(lab) - up) / len(lab) * 100, 1) if lab else 0
-    trd = [(r, not _block(q, r["dir"])) for r, q in te if r["r"] is not None]
+    acc, base = _bacc(te), 50.0
+    cf = [(r, q) for r, q in te if abs(q - 0.5) > CONF - 0.5]
+    acc_conf = _bacc(cf)
+    wr = round(sum(r["y"] for r, _ in te) / len(te) * 100, 1) if te else 0
+    lo = [r["y"] for r, q in te if _block(q)]
+    hi = [r["y"] for r, q in te if not _block(q)]
+    trd = [(r, not _block(q)) for r, q in te if r["rep"]]
     by = {}
     for r, ag in trd:
         by.setdefault(r["symbol"], []).append((r["r"], ag))
@@ -135,14 +159,15 @@ def _report(rows, p, split):
     confirm = {"pairs": len(p1), "n": len(h2), "delta": round(k(h2)["total_r"] - m(h2)["total_r"], 2)}
     allv = [(r["r"], ag) for r, ag in trd]
     sel = [(r["r"], ag) for r, ag in trd if r["symbol"] in pairs]
-    return {"acc_test": acc, "base_test": base, "n_test_labeled": len(lab), "n_test_trades": len(trd),
-            "n_checked": sum(1 for r, q in te if r["r"] is not None and abs(q - 0.5) > CONF - 0.5),
+    return {"acc_test": acc, "base_test": base, "acc_conf": acc_conf, "tp_rate": wr,
+            "tp_rate_blocked": round(sum(lo) / len(lo) * 100, 1) if lo else None, "tp_rate_kept": round(sum(hi) / len(hi) * 100, 1) if hi else None, "n_conf": len(cf), "n_test_labeled": len(te), "n_test_trades": len(trd),
+            "n_checked": sum(1 for _, ag in trd if not ag),
             "without": m(allv), "with": k(allv), "delta_all": round(k(allv)["total_r"] - m(allv)["total_r"], 2),
             "delta_selected": round(k(sel)["total_r"] - m(sel)["total_r"], 2), "pairs": pairs, "confirm": confirm, "per_pair": per}
 
 
 async def train(kind=None, trigger="manual"):
-    """Trains one shared market model and writes a report per kind (main strategies / breakouts)."""
+    """Trains the shared model and writes a report per kind (main strategies / breakouts)."""
     if _state["running"]:
         return None
     _state.update(running=True, kind="all", stage="сбор сделок")
@@ -152,16 +177,17 @@ async def train(kind=None, trigger="manual"):
         syms = sorted(set((await bo.config())["symbols"]) | {s["symbol"] for v in samples.values() for s in v})
         _state["stage"] = f"свечи ({len(syms)} инструментов)"
         data = await _candles(syms)
-        _state["stage"] = f"снимки каждой {STEP}-й свечи H4 и обучение сети (10–20 мин)"
+        _state["stage"] = f"снимки с зонами FVG/фракталов, предобучение на каждой {STEP}-й свече H4 и дообучение на сделках (10–20 мин)"
         with ProcessPoolExecutor(max_workers=1) as pool:
             res = await asyncio.get_running_loop().run_in_executor(pool, _job, samples, data)
         if not res:
             return None
-        params, hist, split, n_train, market, out = res
+        params, hist, split, market, out = res
         at = now_iso()
-        for k, (p, rows, examples) in out.items():
-            doc = {"id": new_id(), "kind": k, "at": at, "trigger": trigger, "n": len(rows), "n_train": n_train, "market": market, "conf": CONF,
-                   "split_t": split, "hist": hist, "examples": examples, "params": params, **_report(rows, p, split)}
+        for k, (p, rows, examples, n_ft) in out.items():
+            doc = {"id": new_id(), "kind": k, "at": at, "trigger": trigger, "version": 2, "target": "tp_before_sl", "n": len(rows), "n_train": n_ft,
+                   "market": market, "conf": CONF, "split_t": split, "hist": hist["ft"], "hist_pre": hist["pre"], "examples": examples, "params": params,
+                   **_report(rows, p, split)}
             await db.vision_models.insert_one(dict(doc))
             _models[k] = (doc["id"], cnn.unpack(params))
             if k == "bo":
@@ -180,57 +206,65 @@ async def train(kind=None, trigger="manual"):
 
 async def _tag_bo(rows, p, mid, split):
     for r, q in zip(rows, p):
-        await db.breakouts.update_one({"id": r["id"]}, {"$set": {"vision": _tag(q, r["dir"], mid, r["t"], r["t"] >= split)}})
+        await db.breakouts.update_one({"id": r["id"]}, {"$set": {"vision": _tag(q, mid, r["t"], r["t"] >= split)}})
 
 
-def _block(q, d):
-    return abs(q - 0.5) > CONF - 0.5 and (q >= 0.5) != (d == 1)
-
-
-def _tag(q, d, mid, t, oos=True):
-    return {"p": round(float(q), 3), "agree": bool((q >= 0.5) == (d == 1)), "confident": bool(abs(q - 0.5) > CONF - 0.5),
-            "block": bool(_block(q, d)), "model": mid, "t": t, "oos": oos}
+def _tag(q, mid, t, oos=True):
+    return {"p": round(float(q), 3), "agree": bool(q >= 0.5), "confident": bool(abs(q - 0.5) > CONF - 0.5),
+            "block": bool(_block(q)), "model": mid, "t": t, "oos": oos, "target": "tp_before_sl"}
 
 
 def png(img):
     from PIL import Image
-    pal = {-2: (239, 68, 68), -1: (127, 50, 50), 0: (14, 14, 14), 1: (40, 110, 80), 2: (16, 185, 129)}
-    rgb = np.zeros((cnn.H, cnn.W * 2 + 4, 3), np.uint8)
-    rgb[:, cnn.W: cnn.W + 4] = (60, 60, 60)
-    for v, c in pal.items():
-        rgb[:, : cnn.W][img[0] == v] = c
-        rgb[:, cnn.W + 4:][img[1] == v] = c
+    cand = {-3: (239, 68, 68), -2: (127, 50, 50), 2: (40, 110, 80), 3: (16, 185, 129)}
+    zone = {-3: (248, 113, 113), -2: (217, 119, 6), -1: (60, 30, 30), 1: (25, 50, 80), 2: (59, 130, 246), 3: (52, 211, 153)}
+    wz = {-1: (60, 30, 30), 1: (25, 50, 80)}
+    h4 = np.zeros((cnn.H, cnn.W, 3), np.uint8)
+    for v, c in zone.items():
+        h4[img[2] == v] = c
+    for v, c in cand.items():
+        h4[img[0] == v] = c
+    wk = np.zeros((cnn.H, cnn.W, 3), np.uint8)
+    for v, c in {**wz, **cand}.items():
+        wk[img[1] == v] = c
+    rgb = np.concatenate([h4, np.full((cnn.H, 2, 3), 60, np.uint8), wk], axis=1)
     buf = io.BytesIO()
-    Image.fromarray(rgb).resize(((cnn.W * 2 + 4) * 6, cnn.H * 6), Image.NEAREST).save(buf, "PNG")
+    Image.fromarray(rgb).resize((rgb.shape[1] * 6, cnn.H * 6), Image.NEAREST).save(buf, "PNG")
     return buf.getvalue()
 
 
-def snap_png(h4, w, t):
+def _levels(tr):
+    return (tr.get("tp"), tr.get("sl")), 1 if tr.get("direction") == "long" else -1
+
+
+def snap_png(h4, w, t, tr):
     k = _k(h4, t)
-    img = cnn.snapshot(h4, w, k) if k >= 0 else None
+    lv, d = _levels(tr)
+    img = cnn.snapshot(h4, w, k, lv, d) if k >= 0 else None
     return png(img) if img is not None else None
 
 
 def text(v):
-    if not v:
+    if not v or v.get("target") != "tp_before_sl":
         return ""
-    head = f"🧠 Фото-модель: {'↑ рост' if v['p'] >= 0.5 else '↓ падение'} {round(max(v['p'], 1 - v['p']) * 100)}%"
+    head = f"🧠 Фото-модель: тейк раньше стопа — {round(v['p'] * 100)}%"
     if not v["confident"]:
-        return head + f" · уверенность ≤{round(CONF * 100)}% — не учитывается"
-    return head + (" · ✅ совпадает со сделкой" if v["agree"] else " · ⚠️ против сделки")
+        return head + f" · не уверена (порог {round(CONF * 100)}%) — не учитывается"
+    return head + (" · ✅ за сделку" if v["agree"] else " · ⚠️ ждёт стоп")
 
 
 async def model(kind):
     if kind not in _models:
-        doc = await db.vision_models.find_one({"kind": kind}, {"_id": 0, "id": 1, "params": 1}, sort=[("at", -1)])
+        doc = await db.vision_models.find_one({"kind": kind, "version": 2}, {"_id": 0, "id": 1, "params": 1}, sort=[("at", -1)])
         _models[kind] = (doc["id"], cnn.unpack(doc["params"])) if doc else (None, None)
     return _models[kind]
 
 
-async def predict_at(kind, h4, w, t):
+async def predict_at(kind, h4, w, t, tr):
     mid, prm = await model(kind)
     k = _k(h4, t)
-    img = cnn.snapshot(h4, w, k) if mid and k >= 0 else None
+    lv, d = _levels(tr)
+    img = cnn.snapshot(h4, w, k, lv, d) if mid and k >= 0 else None
     if img is None:
         return None, None
     return mid, float(cnn.predict(prm, img[None])[0])
@@ -238,18 +272,19 @@ async def predict_at(kind, h4, w, t):
 
 async def tag_event(ev, h4, w):
     z, tr = ev.get("fvg"), ev.get("trade") or {}
-    if not z or not tr.get("direction"):
+    if not z or not tr.get("direction") or not tr.get("tp"):
         return
     v = ev.get("vision") or {}
     mid, _ = await model("bo")
     if not mid or (v.get("model") == mid and v.get("t") == z["confirmed_t"]):
         return
-    mid, q = await predict_at("bo", h4, w, z["confirmed_t"])
+    sl = (tr.get("dfvg") or {}).get("signal_sl") or tr["sl"]
+    mid, q = await predict_at("bo", h4, w, z["confirmed_t"], {**tr, "sl": sl})
     if q is not None:
-        ev["vision"] = _tag(q, 1 if tr["direction"] == "long" else -1, mid, z["confirmed_t"])
+        ev["vision"] = _tag(q, mid, z["confirmed_t"])
 
 
-async def check_main(sym, setup_ms, direction):
+async def check_main(sym, setup_ms, tr):
     """(allowed, info) for a live main-strategy setup."""
     cfg = await config("main")
     try:
@@ -257,20 +292,56 @@ async def check_main(sym, setup_ms, direction):
         w, _ = await get_candles(sym, "W", 60)
     except Exception:  # noqa: BLE001
         return True, None
-    mid, q = await predict_at("main", h4, w, int(setup_ms) // 1000)
+    t = int(setup_ms) // 1000
+    mid, q = await predict_at("main", h4, w, t, tr)
     if q is None:
         return True, None
-    info = _tag(q, 1 if direction == "long" else -1, mid, int(setup_ms) // 1000)
+    info = _tag(q, mid, t)
     return not (cfg["on"] and sym in cfg["pairs"] and info["block"]), info
 
 
-async def snap_for(sym, t):
+async def snap_for(sym, t, tr):
     try:
         h4, _ = await get_candles(sym, "H4", 200)
         w, _ = await get_candles(sym, "W", 60)
     except Exception:  # noqa: BLE001
         return None
-    return await asyncio.to_thread(snap_png, h4, w, t)
+    return await asyncio.to_thread(snap_png, h4, w, t, tr)
+
+
+async def forward():
+    """Live (non-backtest) predictions vs actual results."""
+    rows = []
+    async for t in db.trades.find({"source": "live", "vision.target": "tp_before_sl"}, {"_id": 0, "status": 1, "result_r": 1, "vision": 1, "symbol": 1}):
+        rows.append(("main", t["vision"], t.get("result_r") if t["status"] == "closed" else None, t["status"] == "skipped_vision"))
+    import breakout as bo
+    async for e in db.breakouts.find({"backfill": {"$ne": True}, "vision.target": "tp_before_sl"}, {"_id": 0, "trade": 1, "vision": 1}):
+        tr = e.get("trade") or {}
+        rows.append(("bo", e["vision"], tr.get("result_r") if tr.get("status") in bo.CLOSED else None, False))
+    out = {}
+    for k in KINDS:
+        rs = [x for x in rows if x[0] == k]
+        done = [(v, r) for _, v, r, _ in rs if r is not None]
+        hit = sum(1 for v, r in done if (v["p"] >= 0.5) == (r > 0))
+        cf = [(v, r) for v, r in done if v["confident"]]
+        out[k] = {"n": len(rs), "closed": len(done), "hit": hit, "acc": round(hit / len(done) * 100, 1) if done else 0,
+                  "conf": len(cf), "conf_hit": sum(1 for v, r in cf if (v["p"] >= 0.5) == (r > 0)),
+                  "blocked": sum(1 for _, v, _, s in rs if s or v.get("block")),
+                  "saved_r": round(-sum(r for v, r in done if v.get("block")), 2)}
+    return out
+
+
+async def forward_text():
+    f = await forward()
+    lines = ["🧠 <b>Фото-модель · форвард</b> (живые сигналы)"]
+    for k, name in KINDS.items():
+        x = f[k]
+        if not x["n"]:
+            lines.append(f"• {name}: живых прогнозов пока нет")
+            continue
+        lines.append(f"• {name}: {x['n']} прогнозов, закрыто {x['closed']} · совпало <b>{x['hit']}</b> ({x['acc']}%)"
+                     f" · уверенных {x['conf']}, из них верно {x['conf_hit']} · «ждёт стоп» {x['blocked']}")
+    return "\n".join(lines)
 
 
 async def config(kind):
@@ -301,7 +372,7 @@ async def set_config(kind, on=None, pairs=None):
 
 
 async def state():
-    out = {"status": dict(_state), "kinds": KINDS}
+    out = {"status": dict(_state), "kinds": KINDS, "forward": await forward()}
     for k in KINDS:
         out[k] = {"config": await config(k), "model": await db.vision_models.find_one(
             {"kind": k}, {"_id": 0, "params": 0, "examples.img": 0}, sort=[("at", -1)])}
@@ -309,8 +380,8 @@ async def state():
 
 
 async def example_png(kind, i):
-    doc = await db.vision_models.find_one({"kind": kind}, {"examples": 1}, sort=[("at", -1)])
+    doc = await db.vision_models.find_one({"kind": kind}, {"examples": 1, "version": 1}, sort=[("at", -1)])
     ex = (doc or {}).get("examples") or []
-    if not 0 <= i < len(ex):
+    if not 0 <= i < len(ex) or doc.get("version") != 2:
         return None
-    return png(np.frombuffer(ex[i]["img"], np.int8).reshape(2, cnn.H, cnn.W))
+    return png(np.frombuffer(ex[i]["img"], np.int8).reshape(cnn.C, cnn.H, cnn.W))

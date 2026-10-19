@@ -157,12 +157,12 @@ async def process_event(p: dict):
             tr["skip_reason"] = f"лимит риска {s['risk_limit_pct']}% по {', '.join(over)}"
         if tr["status"] in ACTIVE:
             import vision
-            ok, vi = await vision.check_main(sym, setup_bar, tr["direction"])
+            ok, vi = await vision.check_main(sym, setup_bar, tr)
             if vi:
                 tr["vision"] = vi
             if not ok:
                 tr["status"] = "skipped_vision"
-                tr["skip_reason"] = f"фото-фильтр: модель уверенно видит {'рост' if vi['p'] >= 0.5 else 'падение'} (p↑={vi['p']}), сделка {tr['direction']}"
+                tr["skip_reason"] = f"фото-фильтр: вероятность тейка раньше стопа {round(vi['p'] * 100)}%"
         await db.trades.insert_one(dict(tr))
         if tr["status"] in ACTIVE:
             import vision
@@ -171,10 +171,10 @@ async def process_event(p: dict):
             if mid:
                 await db.trades.update_one({"id": tr["id"]}, {"$set": {"tg_message_id": mid, "tg_chat_id": await _chat()}})
                 if vt:
-                    img = await vision.snap_for(sym, tr["vision"]["t"])
+                    img = await vision.snap_for(sym, tr["vision"]["t"], tr)
                     if img:
                         try:
-                            await tg.send_photo(await _chat(), img, f"🧠 Что видела сеть: слева H4 (64 свечи), справа W (32 недели)\n{vt}", None, mid)
+                            await tg.send_photo(await _chat(), img, f"🧠 Что видела сеть (сделка развёрнута как лонг): слева H4 с FVG, фракталами, TP/SL, справа W\n{vt}", None, mid)
                         except Exception as e:  # noqa: BLE001
                             log.warning("vision photo: %s", e)
             asyncio.create_task(deliver_charts(tr["id"]))

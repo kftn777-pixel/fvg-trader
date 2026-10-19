@@ -493,6 +493,7 @@ async def _weekly_self(rid):
         await bor.run("cron")
         await _refresh_rule_pairs()
         await vision.train(trigger="cron")
+        await notify(await vision.forward_text())
         await bo.send_weekly()
     except Exception as e:  # noqa: BLE001
         log.warning("weekly breakout summary: %s", e)
