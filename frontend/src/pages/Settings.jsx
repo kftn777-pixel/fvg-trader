@@ -4,6 +4,7 @@ import { api, errMsg } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Switch } from "@/components/ui/switch";
 import { EnginePanel } from "@/components/EnginePanel";
+import { DataSyncPanel } from "@/components/DataSyncPanel";
 
 const ALL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY", "XAUUSD"];
 
@@ -134,6 +135,7 @@ export default function Settings() {
         {report && <pre data-testid="report-preview" className="bg-[#0a0a0a] border border-[#262626] p-3 text-xs whitespace-pre-wrap text-neutral-300" dangerouslySetInnerHTML={{ __html: report }} />}
       </Panel>
 
+      <DataSyncPanel />
       <Panel title="Данные" testId="settings-data-panel">
         <div className="flex flex-wrap gap-2">
           <Btn data-testid="demo-history-button" onClick={() => call(() => api.post("/demo/history", null, { params: { n: 400 } }), (d) => toast.success(`Добавлено ${d.inserted} демо-сделок`))}>Сгенерировать демо-историю (400)</Btn>

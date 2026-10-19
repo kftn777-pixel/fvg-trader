@@ -1,3 +1,4 @@
+import json
 import asyncio
 import logging
 import os
@@ -35,6 +36,7 @@ import bo_entry as boe
 import bo_rules as bor
 import prune
 import stopopt
+import datasync
 import trade_review as trv
 import mt5report
 from charts import render_breakout, render_trade
@@ -833,6 +835,43 @@ async def breakout_restore(bg: BackgroundTasks, date: str = Query(..., pattern=r
 class PruneEnable(BaseModel):
     kind: Literal["pair", "strategy", "combo"]
     item: Optional[str] = None
+
+
+@api.get("/sync/status")
+async def sync_status():
+    return await datasync.status()
+
+
+@api.get("/sync/export")
+async def sync_export():
+    raw, fp = await datasync.export_bundle()
+    fn = f"fvg_trader_data_{now_iso()[:16].replace(':', '').replace('-', '')}.json.gz"
+    return Response(raw, media_type="application/gzip", headers={"Content-Disposition": f'attachment; filename="{fn}"',
+                                                                  "X-Fingerprint": json.dumps(fp)})
+
+
+@api.post("/sync/preview")
+async def sync_preview(file: UploadFile = File(...)):
+    try:
+        return await datasync.preview(await file.read())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/sync/apply")
+async def sync_apply():
+    res = await datasync.apply()
+    if not res:
+        raise HTTPException(409, "сначала загрузите файл-пакет")
+    return res
+
+
+@api.post("/sync/restore")
+async def sync_restore():
+    res = await datasync.restore()
+    if not res:
+        raise HTTPException(409, "резервной копии нет")
+    return res
 
 
 @api.get("/stopopt")

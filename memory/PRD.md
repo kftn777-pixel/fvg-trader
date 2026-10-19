@@ -174,3 +174,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - stopopt: 20 variants (+3 trailing); per-pair (≥20 trades, train & test better) → package kind stop_pairs (apply writes stop_pair entries of the strategy; rollback restores). UI: pair table + purple packages in StopOptPanel.
 - Breakouts: E.trail_at [None,1,1.5,2] in entry analysis (walk_trade trailing; sl_final stored).
 - Telegram results: replies to original signal (existing); fallback adds entry info if no original message; tp/sl/BE/timeout/rule results end with "Итог форварда" (all / pair / strategy; breakouts: all breakouts / pair). BE close shown as "🛡 Закрыта в безубыток". Breakout notifications no longer require fvg_message_id (skip backfill only).
+
+## 2026-06 — Data transfer preview → published (Stage 1 MVP)
+- datasync.py: bundle (gzip bson-json) = trades source∉{live,demo}, breakouts backfill, collections (improvements, bo_packages, stop_packages, bo_config_history, bo_rollbacks, prune_log, bo_rules_runs, stop_runs, bo_entry_runs, bo_thresholds, backtest_runs, self_analysis), settings keys (engine, breakout, pairs, disabled_pairs, pruned_blocked, risk/limit/candle settings). Not transferred: live/demo trades, Telegram, pause, OANDA, IP allowlist.
+- API: GET /api/sync/status (fingerprint, backup_at, log), GET /api/sync/export, POST /api/sync/preview (multipart file; stores pending in sync_blobs chunks), POST /api/sync/apply (backup → replace), POST /api/sync/restore.
+- UI: components/DataSyncPanel.jsx in Settings (fingerprint, export, import with now/after compare dialog, restore).
+- Backlog: Stage 2 (choose parts, per-pair diff), Stage 3 (direct one-click push with secret, reminder).
