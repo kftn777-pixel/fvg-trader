@@ -38,7 +38,7 @@ def passes(e, f, muted=(), stage="trade"):
         return False
     if f.get("beyond_only") and e.get("fvg") and not beyond(e) and (f.get("beyond_pairs") is None or e["symbol"] in f["beyond_pairs"]):
         return False
-    if f.get("vision_only") and e["symbol"] in (f.get("vision_pairs") or []) and (e.get("vision") or {}).get("agree") is False:
+    if f.get("vision_only") and e["symbol"] in (f.get("vision_pairs") or []) and (e.get("vision") or {}).get("block"):
         return False
     return not tr.get("rr") or tr["rr"] >= f["min_rr"]
 

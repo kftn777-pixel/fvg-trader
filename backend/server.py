@@ -492,8 +492,7 @@ async def _weekly_self(rid):
         await boe.run("cron")
         await bor.run("cron")
         await _refresh_rule_pairs()
-        for k in vision.KINDS:
-            await vision.train(k, "cron")
+        await vision.train(trigger="cron")
         await bo.send_weekly()
     except Exception as e:  # noqa: BLE001
         log.warning("weekly breakout summary: %s", e)
@@ -1256,9 +1255,8 @@ async def vision_train(kind: Literal["main", "bo"], bg: BackgroundTasks):
     vision._state.update(running=True, kind=kind, stage="запуск")
     async def go():
         vision._state["running"] = False
-        await vision.train(kind)
-        if kind == "bo":
-            await boe.reapply()
+        await vision.train()
+        await boe.reapply()
     bg.add_task(go)
     return {"status": "started"}
 

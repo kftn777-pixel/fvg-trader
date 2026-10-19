@@ -51,24 +51,24 @@ const PairTable = ({ kind, m, pairs, onToggle }) => (
 
 const Report = ({ kind, m, cfg, put }) => {
   const toggle = (s) => put({ pairs: cfg.pairs.includes(s) ? cfg.pairs.filter((x) => x !== s) : [...cfg.pairs, s] });
-  const edge = Math.round((m.acc_test - m.base_test) * 10) / 10;
+  const edge = m.market ? m.market.acc_conf - m.market.base : Math.round((m.acc_test - m.base_test) * 10) / 10;
   return <>
     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-      <Box testId={`vision-${kind}-acc`} label="Точность на тесте (30%)" value={`${m.acc_test}%`} cls={edge > 0 ? "text-emerald-400" : "text-red-400"}
-        sub={`угадать «всегда большинство» = ${m.base_test}% · ${m.n_test_labeled} снимков`} />
+      <Box testId={`vision-${kind}-acc`} label={m.market ? "Точность · все свечи теста" : "Точность на тесте (30%)"} value={`${m.market ? m.market.acc : m.acc_test}%`} cls={edge > 0 ? "text-emerald-400" : "text-red-400"}
+        sub={m.market ? `база ${m.market.base}% · ${m.market.n} снимков · при уверенности >60%: ${m.market.acc_conf}% (${m.market.n_conf})` : `база ${m.base_test}% · ${m.n_test_labeled} снимков`} />
       <Box testId={`vision-${kind}-without`} label="Тест · без фильтра" value={sg(m.without.total_r)} cls={tone(m.without.total_r)} sub={`${m.without.n} сд · WR ${m.without.winrate}% · PF ${m.without.pf}`} />
       <Box testId={`vision-${kind}-with`} label="Тест · с фильтром (все пары)" value={sg(m.with.total_r)} cls={tone(m.with.total_r)} sub={`${m.with.n} сд · WR ${m.with.winrate}% · PF ${m.with.pf}`} />
       <Box testId={`vision-${kind}-delta`} label="Разница · все / рекомендованные" value={<><span className={tone(m.delta_all)}>{sg(m.delta_all)}</span> <span className="text-neutral-600">/</span> <span className={tone(m.delta_selected)}>{sg(m.delta_selected)}</span></>}
         sub={`обучено на ${m.n_train} снимках до ${day(m.split_t)}`} />
     </div>
     <div className="text-xs text-neutral-500 mt-3" data-testid={`vision-${kind}-meta`}>
-      Модель от {fmtDate(m.at)} · рекомендовано пар: <b className="text-neutral-300">{m.pairs.length}</b> · сейчас отмечено: {cfg.pairs.length}.
+      Модель от {fmtDate(m.at)} · на сделках теста: точность {m.acc_test}% (база {m.base_test}%){m.n_checked != null ? ` · уверенных прогнозов (>60%) ${m.n_checked} из ${m.n_test_trades}` : ""} · рекомендовано пар: <b className="text-neutral-300">{m.pairs.length}</b> · сейчас отмечено: {cfg.pairs.length}.
       Все цифры — только на последних 30% истории, которые сеть не видела при обучении. Обучение: {m.hist.map((h) => `${h.val_acc}%`).join(" → ")} (валидация по эпохам).
     </div>
     {m.confirm && <div data-testid={`vision-${kind}-confirm`} className={`text-sm border-l-2 pl-3 mt-3 ${m.confirm.delta > 0 ? "border-emerald-500" : "border-red-500"}`}>
       Честная проверка выбора пар: пары, выбранные по первой половине теста ({m.confirm.pairs}), на второй половине дали <span className={tone(m.confirm.delta)}>{sg(m.confirm.delta)}</span> на {m.confirm.n} сделках
       {m.confirm.delta > 0 ? " — эффект подтвердился." : " — не подтвердилось: выигрыш на «рекомендованных» парах, скорее всего, случайность."}
-      {edge <= 1 && <div className="text-xs text-amber-400 mt-1">Точность почти не выше случайной ({m.acc_test}% против {m.base_test}%) — сеть пока не видит устойчивого рисунка на этих данных.</div>}
+      {edge <= 1 && <div className="text-xs text-amber-400 mt-1">Точность почти не выше случайной — сеть пока не видит устойчивого рисунка на этих данных.</div>}
     </div>}
     <Examples kind={kind} m={m} />
     <div className="overflow-x-auto scroll-thin max-h-96 mt-4"><PairTable kind={kind} m={m} pairs={cfg.pairs} onToggle={toggle} /></div>
@@ -93,7 +93,7 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
   };
   if (!d) return null;
   const { config: cfg, model: m } = d[kind];
-  const busy = running && d.status.kind === kind;
+  const busy = running;
   return (
     <Panel title={`Фото-фильтр (нейросеть по снимкам H4 + W) · ${d.kinds[kind]}`} testId={`vision-${kind}-panel`}
       right={<div className="flex items-center gap-4">
@@ -105,9 +105,10 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
         </label>
       </div>}>
       <p className="text-sm text-neutral-400 mb-4 max-w-4xl">
-        Как «кошка или собака», только «вверх или вниз»: для каждой сделки бэктеста рисуются два снимка — последние 64 свечи H4 и 32 недели W ровно перед входом.
-        Метка — что было дальше: +1 ATR(H4) раньше, чем −1 ATR, в пределах 30 свечей H4. Свёрточная сеть учится на первых 70% истории, проверяется на последних 30%.
-        При включённом фильтре сделка на отмеченных парах открывается <b className="text-neutral-200">только если направление цели совпадает с прогнозом сети</b>. Переобучение — кнопкой и каждое воскресенье.
+        Как «кошка или собака», только «вверх или вниз»: снимок — последние 64 свечи H4 и 32 недели W. Общая сеть учится на снимках <b className="text-neutral-200">каждой 4-й свечи H4 всех инструментов</b> (первые 70% времени),
+        метка — +1 ATR(H4) раньше, чем −1 ATR, за 30 свечей H4; затем проверяется на сделках последних 30%, которых не видела.
+        Фильтр срабатывает <b className="text-neutral-200">только при уверенности сети &gt;60%</b> и прогнозе против сделки — такая сделка на отмеченных парах не открывается; остальные проходят без проверки.
+        Прогноз и снимок приходят в Telegram к каждому сигналу. Переобучение (одна кнопка обучает модель для обеих вкладок) — вручную и каждое воскресенье.
       </p>
       {m ? <Report kind={kind} m={m} cfg={cfg} put={put} /> : <div className="text-sm text-neutral-500" data-testid={`vision-${kind}-empty`}>Модель ещё не обучена — нажмите «Обучить».</div>}
     </Panel>

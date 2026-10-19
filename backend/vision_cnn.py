@@ -149,22 +149,34 @@ def _loss(p, x, y):
     return float(-np.mean(y * np.log(q) + (1 - y) * np.log(1 - q)))
 
 
-def train(imgs, ys, epochs=14, bs=64, lr=1e-3, l2=1e-4, seed=7, log=None):
-    """Adam + early stopping on the last 15% (by time) of the training set."""
-    nv = max(1, int(len(imgs) * 0.15))
-    xt, yt, xv, yv = imgs[:-nv], ys[:-nv].astype(np.float32), imgs[-nv:], ys[-nv:].astype(np.float32)
-    xt, yt = augment(xt, yt)
+def train(imgs, ys, epochs=14, bs=64, lr=1e-3, l2=1e-4, seed=7, log=None, aug=True, idx=None):
+    """Adam + early stopping on the last 15% (by time) of the training set (idx = time-ordered rows to use)."""
+    idx = np.arange(len(imgs)) if idx is None else idx
+    nv = max(1, int(len(idx) * 0.15))
+    xv, yv = imgs[idx[-nv:]], ys[idx[-nv:]].astype(np.float32)
+    if aug:
+        xt, yt = augment(imgs[idx[:-nv]], ys[idx[:-nv]].astype(np.float32))
+        sel = np.arange(len(xt))
+    else:
+        xt, yt, sel = imgs, ys.astype(np.float32), idx[:-nv]
     p = init(seed)
     m = {k: np.zeros_like(v) for k, v in p.items()}
     v2 = {k: np.zeros_like(v) for k, v in p.items()}
     g0 = np.random.default_rng(seed)
     best, best_p, step, hist = 1e9, {k: v.copy() for k, v in p.items()}, 0, []
     for ep in range(epochs):
-        idx = g0.permutation(len(xt))
-        for i in range(0, len(idx), bs):
-            b = idx[i: i + bs]
-            y, c = forward(p, _x(xt[b]), cache=True)
-            g = backward(p, y, yt[b], c, l2)
+        order = sel[g0.permutation(len(sel))]
+        if not aug:
+            flip = g0.random(len(order)) < 0.5
+        for i in range(0, len(order), bs):
+            b = order[i: i + bs]
+            xb, yb = _x(xt[b]), yt[b]
+            if not aug:
+                f = flip[i: i + bs]
+                xb[f] = -xb[f][:, :, ::-1, :]
+                yb = np.where(f, 1 - yb, yb)
+            y, c = forward(p, np.ascontiguousarray(xb), cache=True)
+            g = backward(p, y, yb, c, l2)
             step += 1
             for k in p:
                 m[k] = 0.9 * m[k] + 0.1 * g[k]

@@ -16,6 +16,9 @@ import vision_cnn as cnn
 log = logging.getLogger("vision")
 KINDS = {"main": "Основные стратегии", "bo": "Пробои W-фрактала"}
 TRAIN = 0.7
+STEP = 4
+EPOCHS = 6
+CONF = 0.6
 MIN_PAIR = 5
 H4_BARS = 5000
 _state = {"running": False, "kind": None, "stage": ""}
@@ -69,20 +72,44 @@ def _dataset(samples, data):
     return (np.stack(imgs) if imgs else np.zeros((0, 2, cnn.H, cnn.W), np.int8)), rows
 
 
-def _job(samples, data):
-    """Runs in a separate process: images -> time split -> train -> predictions for every sample."""
-    imgs, rows = _dataset(samples, data)
-    lab = np.array([r["y"] is not None for r in rows])
-    if lab.sum() < 200:
+def _market(data):
+    """Every STEP-th H4 bar of every instrument with a label (direction-independent market snapshots)."""
+    pts = sorted((h4[k]["t"], sym, k, y) for sym, (h4, w) in data.items() for k in range(cnn.N_H4, len(h4) - 1, STEP)
+                 if (y := cnn.label(h4, k)) is not None)
+    X = np.empty((len(pts), 2, cnn.H, cnn.W), np.int8)
+    Y, T, j = np.empty(len(pts), np.int8), np.empty(len(pts), np.int64), 0
+    for t, sym, k, y in pts:
+        img = cnn.snapshot(data[sym][0], data[sym][1], k)
+        if img is not None:
+            X[j], Y[j], T[j] = img, y, t
+            j += 1
+    return X[:j], Y[:j], T[:j]
+
+
+def _job(samples_by_kind, data):
+    """Separate process: market snapshots -> time split -> train shared CNN -> predictions for trade samples of each kind."""
+    X, Y, T = _market(data)
+    if len(X) < 500:
         return None
-    li = np.where(lab)[0]
-    cut = li[int(len(li) * TRAIN)]
-    tr = li[li < cut]
-    params, hist = cnn.train(imgs[tr], np.array([rows[i]["y"] for i in tr]))
-    p = cnn.predict(params, imgs)
-    ex = [i for i in li[li >= cut]][:: max(1, int(len(li[li >= cut]) / 8))][:8]
-    examples = [{"img": Binary(imgs[i].tobytes()), "symbol": rows[i]["symbol"], "t": rows[i]["t"], "y": rows[i]["y"], "p": round(float(p[i]), 3)} for i in ex]
-    return cnn.pack(params), hist, [float(x) for x in p], rows, int(rows[cut]["t"]), examples
+    split = int(T[int(len(T) * TRAIN)])
+    tr = T < split - cnn.HORIZON * 14400
+    params, hist = cnn.train(X, Y, epochs=EPOCHS, bs=128, aug=False, idx=np.where(tr)[0])
+    te = ~(T < split)
+    pt = cnn.predict(params, X[te])
+    yt = Y[te]
+    conf = np.abs(pt - 0.5) > CONF - 0.5
+    market = {"n": int(te.sum()), "acc": round(float(np.mean((pt >= 0.5) == (yt == 1))) * 100, 1),
+              "base": round(float(max(yt.mean(), 1 - yt.mean())) * 100, 1), "n_conf": int(conf.sum()),
+              "acc_conf": round(float(np.mean((pt[conf] >= 0.5) == (yt[conf] == 1))) * 100, 1) if conf.any() else 0}
+    out = {}
+    for kind, samples in samples_by_kind.items():
+        imgs, rows = _dataset(samples, data)
+        p = cnn.predict(params, imgs)
+        ti = [i for i, r in enumerate(rows) if r["t"] >= split]
+        ex = ti[:: max(1, len(ti) // 8)][:8]
+        examples = [{"img": Binary(imgs[i].tobytes()), "symbol": rows[i]["symbol"], "t": rows[i]["t"], "y": rows[i]["y"], "p": round(float(p[i]), 3)} for i in ex]
+        out[kind] = ([float(x) for x in p], rows, examples)
+    return cnn.pack(params), hist, split, int(tr.sum()), market, out
 
 
 def _report(rows, p, split):
@@ -91,19 +118,17 @@ def _report(rows, p, split):
     acc = round(sum((q >= 0.5) == (r["y"] == 1) for r, q in lab) / len(lab) * 100, 1) if lab else 0
     up = sum(r["y"] for r, _ in lab)
     base = round(max(up, len(lab) - up) / len(lab) * 100, 1) if lab else 0
-    trd = [(r, (q >= 0.5) == (r["dir"] == 1)) for r, q in te if r["r"] is not None]
+    trd = [(r, not _block(q, r["dir"])) for r, q in te if r["r"] is not None]
     by = {}
     for r, ag in trd:
         by.setdefault(r["symbol"], []).append((r["r"], ag))
     m = lambda xs: metrics([x for x, _ in xs])  # noqa: E731
     k = lambda xs: metrics([x for x, a in xs if a])  # noqa: E731
     per = {s: {"n": len(v), "kept": sum(1 for _, a in v if a), "without": m(v), "with": k(v),
-               "delta": round(k(v)["total_r"] - m(v)["total_r"], 2),
-               "acc": round(sum(a == (x > 0) for x, a in v) / len(v) * 100, 1)} for s, v in by.items()}
+               "delta": round(k(v)["total_r"] - m(v)["total_r"], 2)} for s, v in by.items()}
     pairs = sorted(s for s, v in per.items() if v["n"] >= MIN_PAIR and v["delta"] > 0)
-    half = trd[: len(trd) // 2]
     h1 = {}
-    for r, ag in half:
+    for r, ag in trd[: len(trd) // 2]:
         h1.setdefault(r["symbol"], []).append((r["r"], ag))
     p1 = {s for s, v in h1.items() if len(v) >= 3 and k(v)["total_r"] > m(v)["total_r"]}
     h2 = [(r["r"], ag) for r, ag in trd[len(trd) // 2:] if r["symbol"] in p1]
@@ -111,37 +136,43 @@ def _report(rows, p, split):
     allv = [(r["r"], ag) for r, ag in trd]
     sel = [(r["r"], ag) for r, ag in trd if r["symbol"] in pairs]
     return {"acc_test": acc, "base_test": base, "n_test_labeled": len(lab), "n_test_trades": len(trd),
+            "n_checked": sum(1 for r, q in te if r["r"] is not None and abs(q - 0.5) > CONF - 0.5),
             "without": m(allv), "with": k(allv), "delta_all": round(k(allv)["total_r"] - m(allv)["total_r"], 2),
             "delta_selected": round(k(sel)["total_r"] - m(sel)["total_r"], 2), "pairs": pairs, "confirm": confirm, "per_pair": per}
 
 
-async def train(kind, trigger="manual"):
+async def train(kind=None, trigger="manual"):
+    """Trains one shared market model and writes a report per kind (main strategies / breakouts)."""
     if _state["running"]:
         return None
-    _state.update(running=True, kind=kind, stage="сбор сделок")
+    _state.update(running=True, kind="all", stage="сбор сделок")
     try:
-        samples = await _samples(kind)
-        _state["stage"] = f"свечи ({len({s['symbol'] for s in samples})} инструментов)"
-        data = await _candles(sorted({s["symbol"] for s in samples}))
-        _state["stage"] = f"картинки и обучение сети ({len(samples)} сделок, 2–5 мин)"
+        import breakout as bo
+        samples = {k: await _samples(k) for k in KINDS}
+        syms = sorted(set((await bo.config())["symbols"]) | {s["symbol"] for v in samples.values() for s in v})
+        _state["stage"] = f"свечи ({len(syms)} инструментов)"
+        data = await _candles(syms)
+        _state["stage"] = f"снимки каждой {STEP}-й свечи H4 и обучение сети (10–20 мин)"
         with ProcessPoolExecutor(max_workers=1) as pool:
             res = await asyncio.get_running_loop().run_in_executor(pool, _job, samples, data)
         if not res:
             return None
-        params, hist, p, rows, split, examples = res
-        doc = {"id": new_id(), "kind": kind, "at": now_iso(), "trigger": trigger, "n": len(rows), "n_train": sum(1 for r in rows if r["t"] < split and r["y"] is not None),
-               "split_t": split, "hist": hist, "examples": examples, "params": params, **_report(rows, p, split)}
-        await db.vision_models.insert_one(dict(doc))
-        _models[kind] = (doc["id"], cnn.unpack(params))
-        if kind == "bo":
-            _state["stage"] = "разметка пробоев"
-            await _tag_bo(rows, p, doc["id"], split)
-        cfg = await config(kind)
-        if cfg["on"] and trigger == "cron":
-            await set_config(kind, pairs=doc["pairs"])
-        return doc["id"]
+        params, hist, split, n_train, market, out = res
+        at = now_iso()
+        for k, (p, rows, examples) in out.items():
+            doc = {"id": new_id(), "kind": k, "at": at, "trigger": trigger, "n": len(rows), "n_train": n_train, "market": market, "conf": CONF,
+                   "split_t": split, "hist": hist, "examples": examples, "params": params, **_report(rows, p, split)}
+            await db.vision_models.insert_one(dict(doc))
+            _models[k] = (doc["id"], cnn.unpack(params))
+            if k == "bo":
+                _state["stage"] = "разметка пробоев"
+                await _tag_bo(rows, p, doc["id"], split)
+            cfg = await config(k)
+            if cfg["on"] and trigger == "cron":
+                await set_config(k, pairs=doc["pairs"])
+        return True
     except Exception:  # noqa: BLE001
-        log.exception("vision train %s failed", kind)
+        log.exception("vision train failed")
         return None
     finally:
         _state.update(running=False, kind=None, stage="")
@@ -152,8 +183,41 @@ async def _tag_bo(rows, p, mid, split):
         await db.breakouts.update_one({"id": r["id"]}, {"$set": {"vision": _tag(q, r["dir"], mid, r["t"], r["t"] >= split)}})
 
 
+def _block(q, d):
+    return abs(q - 0.5) > CONF - 0.5 and (q >= 0.5) != (d == 1)
+
+
 def _tag(q, d, mid, t, oos=True):
-    return {"p": round(float(q), 3), "agree": bool((q >= 0.5) == (d == 1)), "model": mid, "t": t, "oos": oos}
+    return {"p": round(float(q), 3), "agree": bool((q >= 0.5) == (d == 1)), "confident": bool(abs(q - 0.5) > CONF - 0.5),
+            "block": bool(_block(q, d)), "model": mid, "t": t, "oos": oos}
+
+
+def png(img):
+    from PIL import Image
+    pal = {-2: (239, 68, 68), -1: (127, 50, 50), 0: (14, 14, 14), 1: (40, 110, 80), 2: (16, 185, 129)}
+    rgb = np.zeros((cnn.H, cnn.W * 2 + 4, 3), np.uint8)
+    rgb[:, cnn.W: cnn.W + 4] = (60, 60, 60)
+    for v, c in pal.items():
+        rgb[:, : cnn.W][img[0] == v] = c
+        rgb[:, cnn.W + 4:][img[1] == v] = c
+    buf = io.BytesIO()
+    Image.fromarray(rgb).resize(((cnn.W * 2 + 4) * 6, cnn.H * 6), Image.NEAREST).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def snap_png(h4, w, t):
+    k = _k(h4, t)
+    img = cnn.snapshot(h4, w, k) if k >= 0 else None
+    return png(img) if img is not None else None
+
+
+def text(v):
+    if not v:
+        return ""
+    head = f"🧠 Фото-модель: {'↑ рост' if v['p'] >= 0.5 else '↓ падение'} {round(max(v['p'], 1 - v['p']) * 100)}%"
+    if not v["confident"]:
+        return head + f" · уверенность ≤{round(CONF * 100)}% — не учитывается"
+    return head + (" · ✅ совпадает со сделкой" if v["agree"] else " · ⚠️ против сделки")
 
 
 async def model(kind):
@@ -188,8 +252,6 @@ async def tag_event(ev, h4, w):
 async def check_main(sym, setup_ms, direction):
     """(allowed, info) for a live main-strategy setup."""
     cfg = await config("main")
-    if not cfg["on"] or sym not in cfg["pairs"]:
-        return True, None
     try:
         h4, _ = await get_candles(sym, "H4", 200)
         w, _ = await get_candles(sym, "W", 60)
@@ -199,7 +261,16 @@ async def check_main(sym, setup_ms, direction):
     if q is None:
         return True, None
     info = _tag(q, 1 if direction == "long" else -1, mid, int(setup_ms) // 1000)
-    return info["agree"], info
+    return not (cfg["on"] and sym in cfg["pairs"] and info["block"]), info
+
+
+async def snap_for(sym, t):
+    try:
+        h4, _ = await get_candles(sym, "H4", 200)
+        w, _ = await get_candles(sym, "W", 60)
+    except Exception:  # noqa: BLE001
+        return None
+    return await asyncio.to_thread(snap_png, h4, w, t)
 
 
 async def config(kind):
@@ -238,18 +309,8 @@ async def state():
 
 
 async def example_png(kind, i):
-    from PIL import Image
     doc = await db.vision_models.find_one({"kind": kind}, {"examples": 1}, sort=[("at", -1)])
     ex = (doc or {}).get("examples") or []
     if not 0 <= i < len(ex):
         return None
-    img = np.frombuffer(ex[i]["img"], np.int8).reshape(2, cnn.H, cnn.W)
-    pal = {-2: (239, 68, 68), -1: (127, 50, 50), 0: (14, 14, 14), 1: (40, 110, 80), 2: (16, 185, 129)}
-    rgb = np.zeros((cnn.H, cnn.W * 2 + 4, 3), np.uint8)
-    rgb[:, cnn.W: cnn.W + 4] = (60, 60, 60)
-    for v, c in pal.items():
-        rgb[:, : cnn.W][img[0] == v] = c
-        rgb[:, cnn.W + 4:][img[1] == v] = c
-    buf = io.BytesIO()
-    Image.fromarray(rgb).resize(((cnn.W * 2 + 4) * 4, cnn.H * 4), Image.NEAREST).save(buf, "PNG")
-    return buf.getvalue()
+    return png(np.frombuffer(ex[i]["img"], np.int8).reshape(2, cnn.H, cnn.W))

@@ -162,12 +162,21 @@ async def process_event(p: dict):
                 tr["vision"] = vi
             if not ok:
                 tr["status"] = "skipped_vision"
-                tr["skip_reason"] = f"фото-фильтр: модель видит {'рост' if vi['p'] >= 0.5 else 'падение'} (p↑={vi['p']}), сделка {tr['direction']}"
+                tr["skip_reason"] = f"фото-фильтр: модель уверенно видит {'рост' if vi['p'] >= 0.5 else 'падение'} (p↑={vi['p']}), сделка {tr['direction']}"
         await db.trades.insert_one(dict(tr))
         if tr["status"] in ACTIVE:
-            mid = await notify(setup_text(tr), markup=tg.decision_keyboard(tr["id"]))
+            import vision
+            vt = vision.text(tr.get("vision"))
+            mid = await notify(setup_text(tr) + (f"\n{vt}" if vt else ""), markup=tg.decision_keyboard(tr["id"]))
             if mid:
                 await db.trades.update_one({"id": tr["id"]}, {"$set": {"tg_message_id": mid, "tg_chat_id": await _chat()}})
+                if vt:
+                    img = await vision.snap_for(sym, tr["vision"]["t"])
+                    if img:
+                        try:
+                            await tg.send_photo(await _chat(), img, f"🧠 Что видела сеть: слева H4 (64 свечи), справа W (32 недели)\n{vt}", None, mid)
+                        except Exception as e:  # noqa: BLE001
+                            log.warning("vision photo: %s", e)
             asyncio.create_task(deliver_charts(tr["id"]))
         return {"status": tr["status"], "trade_id": tr["id"]}
 

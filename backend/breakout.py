@@ -573,7 +573,13 @@ async def _notify(ev, notes, h4, d, w):
             from bo_analysis import entry_note_for, note_text
             note = await history_note(ev["symbol"], ev["_id"])
             en = note_text(await entry_note_for(ev)) if tr.get("rr") else ""
-            ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]) + "\n\n" + note, keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
+            import vision
+            vt = vision.text(ev.get("vision"))
+            ev["fvg_message_id"] = await _send(img, fvg_caption(ev, ev["fvg"]) + (f"\n{vt}" if vt else "") + "\n\n" + note, keyboard(ev) if tr.get("rr") else None, ev.get("tg_message_id"))
+            if vt:
+                snap = await asyncio.to_thread(vision.snap_png, h4, w, ev["vision"]["t"])
+                if snap:
+                    await _send(snap, f"🧠 Что видела сеть: слева H4 (64 свечи), справа W (32 недели)\n{vt}", None, ev["fvg_message_id"])
             if en:
                 await _send_text(en, ev["fvg_message_id"])
         elif nt == "rule":
