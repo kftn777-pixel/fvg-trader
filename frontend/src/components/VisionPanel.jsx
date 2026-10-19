@@ -18,11 +18,11 @@ const Box = ({ label, value, sub, cls = "", testId }) => (
   </div>
 );
 
-const Examples = ({ kind, m }) => (
+const Examples = ({ kind, m, arch }) => (
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4" data-testid={`vision-${kind}-examples`}>
     {(m.examples || []).map((e, i) => (
       <div key={i} className="border border-[#262626] p-2">
-        <img alt="снимок H4 и W" className="w-full [image-rendering:pixelated]" src={`${API}/api/vision/example/${kind}/${i}?v=${m.id}`} />
+        <img alt="снимок H4 и W" className="w-full [image-rendering:pixelated]" src={`${API}/api/vision/example/${kind}/${i}?arch=${arch}&v=${m.id}`} />
         <div className="text-[11px] font-mono text-neutral-400 mt-1">{e.symbol} · {day(e.t)} · {e.dir === -1 ? "шорт (развёрнут)" : "лонг"} · факт {e.y === 1 ? "тейк" : "стоп"} · модель: тейк {Math.round(e.p * 100)}%</div>
       </div>
     ))}
@@ -55,7 +55,7 @@ const Forward = ({ kind, f }) => (
   </div>
 );
 
-const Report = ({ kind, m, cfg, put, f }) => {
+const Report = ({ kind, m, cfg, put, f, arch }) => {
   const toggle = (s) => put({ pairs: cfg.pairs.includes(s) ? cfg.pairs.filter((x) => x !== s) : [...cfg.pairs, s] });
   const v2 = m.version === 2;
   const edge = v2 ? m.acc_test - m.base_test : -1;
@@ -79,13 +79,14 @@ const Report = ({ kind, m, cfg, put, f }) => {
       {edge <= 1 && <div className="text-xs text-amber-400 mt-1">Точность почти не выше «всегда угадывать самый частый исход» — сеть пока не видит устойчивого рисунка.</div>}
     </div>}
     <Forward kind={kind} f={f} />
-    <Examples kind={kind} m={m} />
+    <Examples kind={kind} m={m} arch={arch} />
     <div className="overflow-x-auto scroll-thin max-h-96 mt-4"><PairTable kind={kind} m={m} pairs={cfg.pairs} onToggle={toggle} /></div>
   </>;
 };
 
 export const VisionPanel = ({ kind, onChanged = () => {} }) => {
   const [d, setD] = useState(null);
+  const [view, setView] = useState(null);
   const load = useCallback(() => api.get("/vision/state").then((r) => setD(r.data)), []);
   useEffect(() => { load(); }, [load]);
   const running = d?.status.running;
@@ -97,28 +98,50 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
   const put = async (body, msg) => {
     try { await api.put(`/vision/${kind}`, body); if (msg) toast(msg); await load(); onChanged(); } catch (e) { toast.error(errMsg(e)); }
   };
-  const train = async () => {
-    try { await api.post(`/vision/train/${kind}`); toast("Обучение запущено — это займёт несколько минут"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
+  const train = async (url) => {
+    try { await api.post(url); toast("Обучение запущено — ход виден на кнопке"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const setArch = async (a) => {
+    try { await api.put("/vision/arch", { arch: a }); toast(`В фильтре теперь: ${d.archs[a]} — переразмечаю пробои`); await load(); onChanged(); } catch (e) { toast.error(errMsg(e)); }
   };
   if (!d) return null;
-  const { config: cfg, model: m } = d[kind];
-  const busy = running;
+  const { config: cfg, models } = d[kind];
+  const v = view || d.arch;
+  const m = models[v];
+  const st = d.status;
   return (
     <Panel title={`Фото-фильтр (нейросеть по снимкам H4 + W) · ${d.kinds[kind]}`} testId={`vision-${kind}-panel`}
-      right={<div className="flex items-center gap-4">
-        <button data-testid={`vision-${kind}-train-button`} disabled={running} onClick={train} className="flex items-center gap-2 h-8 px-3 text-xs rounded-sm border border-[#262626] hover:border-neutral-500 disabled:opacity-50">
-          <Brain className={`w-3.5 h-3.5 ${busy ? "animate-pulse" : ""}`} />{busy ? `Обучение: ${d.status.stage}` : running ? "Идёт другое обучение…" : m ? "Переобучить" : "Обучить"}
+      right={<div className="flex items-center gap-3 flex-wrap">
+        <button data-testid={`vision-${kind}-train-button`} disabled={running} onClick={() => train(`/vision/train/${kind}`)} className="flex items-center gap-2 h-8 px-3 text-xs rounded-sm border border-[#262626] hover:border-neutral-500 disabled:opacity-50">
+          <Brain className={`w-3.5 h-3.5 ${running && st.kind !== "resnet" ? "animate-pulse" : ""}`} />{running && st.kind !== "resnet" ? `CNN: ${st.stage}` : "Обучить CNN"}
+        </button>
+        <button data-testid={`vision-${kind}-train-resnet-button`} disabled={running} onClick={() => train("/vision/train-resnet")} className="flex items-center gap-2 h-8 px-3 text-xs rounded-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400 disabled:opacity-50">
+          <Brain className={`w-3.5 h-3.5 ${running && st.kind === "resnet" ? "animate-pulse" : ""}`} />{running && st.kind === "resnet" ? `ResNet: ${st.stage}` : "Обучить ResNet-18"}
         </button>
         <label className="flex items-center gap-2 text-sm text-neutral-300">
-          <Switch data-testid={`vision-${kind}-switch`} disabled={!m} checked={cfg.on} onCheckedChange={(v) => put({ on: v }, v ? "Фото-фильтр включён для отмеченных пар" : "Фото-фильтр выключен")} />{cfg.on ? "Включено" : "Выключено"}
+          <Switch data-testid={`vision-${kind}-switch`} disabled={!models[d.arch]} checked={cfg.on} onCheckedChange={(x) => put({ on: x }, x ? "Фото-фильтр включён для отмеченных пар" : "Фото-фильтр выключен")} />{cfg.on ? "Включено" : "Выключено"}
         </label>
       </div>}>
+      <div className="flex flex-wrap items-center gap-2 mb-4" data-testid={`vision-${kind}-arch`}>
+        <span className="text-xs text-neutral-500 mr-1">Модель в фильтре и Telegram:</span>
+        {Object.entries(d.archs).map(([a, l]) => (
+          <button key={a} data-testid={`vision-${kind}-arch-${a}`} disabled={!models[a] || (a === "resnet" && !d.resnet_file)} onClick={() => setArch(a)}
+            className={`h-8 px-3 text-xs border transition-colors duration-150 disabled:opacity-40 ${d.arch === a ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] text-neutral-400 hover:text-white"}`}>{l}</button>
+        ))}
+        <span className="text-xs text-neutral-500 ml-4 mr-1">Показать отчёт:</span>
+        {Object.entries(d.archs).map(([a, l]) => (
+          <button key={a} data-testid={`vision-${kind}-view-${a}`} onClick={() => setView(a)}
+            className={`h-8 px-3 text-xs border-b-2 transition-colors duration-150 ${v === a ? "border-[#3b82f6] text-white" : "border-transparent text-neutral-500 hover:text-white"}`}>
+            {l}{models[a] ? ` · ${models[a].acc_test}%` : " · нет"}
+          </button>
+        ))}
+      </div>
       <p className="text-sm text-neutral-400 mb-4 max-w-4xl">
-        Как «кошка или собака», только «тейк или стоп». Снимок: слева 64 свечи H4 с живыми FVG и линиями несбитых фракталов, справа 32 недели W с недельными FVG; на H4 нарисованы TP и SL сделки, шорт зеркально развёрнут в лонг.
-        Шаг 1 — сеть предобучается на снимках <b className="text-neutral-200">каждой 4-й свечи H4 всех инструментов</b> (направление ±1 ATR). Шаг 2 — дообучается на сделках бэктеста: <b className="text-neutral-200">возьмёт ли сделка тейк раньше стопа</b>. Учится на первых 70% времени, проверяется на последних 30%.
-        Фильтр срабатывает только когда сеть <b className="text-neutral-200">уверена &gt;60%, что будет стоп</b> — такая сделка на отмеченных парах не открывается, остальные проходят без проверки. Прогноз и снимок — в Telegram к каждому сигналу; переобучение — кнопкой и каждое воскресенье.
+        Как «кошка или собака», только «тейк или стоп». <b className="text-neutral-200">Лёгкая CNN</b>: снимок 32×64 (H4 + W, FVG, фракталы, TP/SL), предобучение на каждой 4-й свече H4 всех инструментов, затем дообучение на сделках; переобучается каждое воскресенье.
+        {" "}<b className="text-neutral-200">ResNet-18</b> (заранее обучена на миллионах фото ImageNet): цветной скриншот 224×224 — сверху 56 свечей H4 с FVG-прямоугольниками, линиями несбитых фракталов, TP и SL, снизу 32 недели W; учится только на сделках бэктеста; обучается по кнопке, веса сохраняются в бэкенде и уезжают на сервер при публикации.
+        Обе учатся на первых 70% времени и проверяются на последних 30%; шорт зеркально развёрнут в лонг. Фильтр срабатывает только когда выбранная модель <b className="text-neutral-200">уверена &gt;60%, что будет стоп</b>.
       </p>
-      {m ? <Report kind={kind} m={m} cfg={cfg} put={put} f={d.forward[kind]} /> : <div className="text-sm text-neutral-500" data-testid={`vision-${kind}-empty`}>Модель ещё не обучена — нажмите «Обучить».</div>}
+      {m ? <Report kind={kind} m={m} cfg={cfg} put={put} f={d.forward[kind]} arch={v} /> : <div className="text-sm text-neutral-500" data-testid={`vision-${kind}-empty`}>Модель «{d.archs[v]}» ещё не обучена — нажмите кнопку обучения.</div>}
     </Panel>
   );
 };

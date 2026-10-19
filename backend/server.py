@@ -1268,8 +1268,34 @@ async def vision_train(kind: Literal["main", "bo"], bg: BackgroundTasks):
         vision._state["running"] = False
         await vision.train()
         await boe.reapply()
-    bg.add_task(go)
+    asyncio.create_task(go())
     return {"status": "started"}
+
+
+class ArchBody(BaseModel):
+    arch: Literal["cnn", "resnet"]
+
+
+@api.post("/vision/train-resnet")
+async def vision_train_resnet(bg: BackgroundTasks):
+    if vision._state["running"]:
+        raise HTTPException(409, "обучение уже идёт")
+    vision._state.update(running=True, kind="resnet", stage="запуск")
+
+    async def go():
+        vision._state["running"] = False
+        await vision.train_resnet()
+        await boe.reapply()
+    asyncio.create_task(go())
+    return {"status": "started"}
+
+
+@api.put("/vision/arch")
+async def vision_arch(body: ArchBody):
+    import vision_resnet as vr
+    if body.arch == "resnet" and not vr.OUT.exists():
+        raise HTTPException(422, "ResNet-18 ещё не обучена")
+    return {"arch": await vision.set_arch(body.arch)}
 
 
 @api.put("/vision/{kind}")
@@ -1278,8 +1304,8 @@ async def vision_set(kind: Literal["main", "bo"], body: VisionPatch):
 
 
 @api.get("/vision/example/{kind}/{i}")
-async def vision_example(kind: Literal["main", "bo"], i: int):
-    png = await vision.example_png(kind, i)
+async def vision_example(kind: Literal["main", "bo"], i: int, arch: Optional[Literal["cnn", "resnet"]] = None):
+    png = await vision.example_png(kind, i, arch)
     if not png:
         raise HTTPException(404, "нет примера")
     return Response(png, media_type="image/png")

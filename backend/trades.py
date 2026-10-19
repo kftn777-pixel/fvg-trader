@@ -174,7 +174,7 @@ async def process_event(p: dict):
                     img = await vision.snap_for(sym, tr["vision"]["t"], tr)
                     if img:
                         try:
-                            await tg.send_photo(await _chat(), img, f"🧠 Что видела сеть (сделка развёрнута как лонг): слева H4 с FVG, фракталами, TP/SL, справа W\n{vt}", None, mid)
+                            await tg.send_photo(await _chat(), img, f"🧠 Что видела сеть (сделка развёрнута как лонг): H4 с FVG, фракталами, TP/SL и неделя W\n{vt}", None, mid)
                         except Exception as e:  # noqa: BLE001
                             log.warning("vision photo: %s", e)
             asyncio.create_task(deliver_charts(tr["id"]))

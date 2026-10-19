@@ -202,3 +202,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - API: GET /api/instruments, PUT /api/instruments/{main|bo}/{group}; /api/stats?group=…, stats.by_group, breakouts/stats.by_group.
 - UI: GroupToggles (Statistics + Breakouts), Statistics group tabs. Backtest: indices +199.6R/1629, stocks +1090.5R/2957, commodities +176.6R/1275 (forex +1438.5R/4839). Main groups currently OFF.
 - Fixed selfanalysis._cf missing symbol/strategy (KeyError in walk).
+
+## 2026-06 — ResNet-18 фото-модель (PyTorch CPU)
+- vision_render.py: 224×224 RGB screenshot (H4 56 bars top with FVG boxes, unswept fractal lines, TP/SL; W 32 weeks bottom); shorts mirrored.
+- vision_resnet.py: ImageNet ResNet-18 (models/resnet18_imagenet.pth, shipped in repo), conv1/layer1 frozen, BCE pos_weight balance, 3 epochs, bs 32; trained on trades only (70/30 time split), weights saved fp16 to backend/models/vision_resnet18.pt (ships with deploy). Progress via /tmp/vision_resnet_progress.json.
+- vision.py: settings.vision_arch (cnn|resnet) picks model for filter/Telegram; set_arch retags breakouts; train_resnet; state returns models per arch; example PNG per arch. Endpoints: POST /api/vision/train-resnet, PUT /api/vision/arch. Train endpoints use asyncio.create_task (BackgroundTasks blocked reload/shutdown).
+- requirements.txt: torch/torchvision +cpu with --extra-index-url https://download.pytorch.org/whl/cpu. datasync includes vision_models + vision settings.
+- Result (test 30%): main ResNet bacc 52.9% (CNN 48.1%), TP-rate kept 17% vs blocked 8.8%, but blocks 83% of trades → −506R total (expectancy/trade 0.25R → 0.37R). Breakouts ResNet 44.1% (worse). Active arch = CNN, filters OFF.

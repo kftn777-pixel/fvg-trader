@@ -23,6 +23,7 @@ FT_EPOCHS = 8
 CONF = 0.6
 MIN_PAIR = 5
 H4_BARS = 5000
+ARCHS = {"cnn": "Лёгкая CNN (numpy)", "resnet": "ResNet-18 (PyTorch)"}
 _state = {"running": False, "kind": None, "stage": ""}
 _models = {}
 
@@ -185,12 +186,15 @@ async def train(kind=None, trigger="manual"):
         params, hist, split, market, out = res
         at = now_iso()
         for k, (p, rows, examples, n_ft) in out.items():
-            doc = {"id": new_id(), "kind": k, "at": at, "trigger": trigger, "version": 2, "target": "tp_before_sl", "n": len(rows), "n_train": n_ft,
+            doc = {"id": new_id(), "kind": k, "arch": "cnn", "at": at, "trigger": trigger, "version": 2, "target": "tp_before_sl", "n": len(rows), "n_train": n_ft,
                    "market": market, "conf": CONF, "split_t": split, "hist": hist["ft"], "hist_pre": hist["pre"], "examples": examples, "params": params,
                    **_report(rows, p, split)}
             await db.vision_models.insert_one(dict(doc))
             _models[k] = (doc["id"], cnn.unpack(params))
-            if k == "bo":
+            old = await db.vision_models.find({"kind": k, "arch": {"$ne": "resnet"}}, {"_id": 1}).sort("at", -1).skip(3).to_list(100)
+            if old:
+                await db.vision_models.delete_many({"_id": {"$in": [o["_id"] for o in old]}})
+            if k == "bo" and await arch() == "cnn":
                 _state["stage"] = "разметка пробоев"
                 await _tag_bo(rows, p, doc["id"], split)
             cfg = await config(k)
@@ -237,9 +241,17 @@ def _levels(tr):
     return (tr.get("tp"), tr.get("sl")), 1 if tr.get("direction") == "long" else -1
 
 
-def snap_png(h4, w, t, tr):
+def snap_png(h4, w, t, tr, hd=False):
     k = _k(h4, t)
     lv, d = _levels(tr)
+    if hd:
+        import vision_render as R
+        img = R.render(h4, w, k, lv, d) if k >= 0 else None
+        if img is None:
+            return None
+        buf = io.BytesIO()
+        img.resize((448, 448)).save(buf, "PNG")
+        return buf.getvalue()
     img = cnn.snapshot(h4, w, k, lv, d) if k >= 0 else None
     return png(img) if img is not None else None
 
@@ -253,9 +265,16 @@ def text(v):
     return head + (" · ✅ за сделку" if v["agree"] else " · ⚠️ ждёт стоп")
 
 
+async def arch():
+    return (await get_settings()).get("vision_arch") or "cnn"
+
+
 async def model(kind):
+    if await arch() == "resnet":
+        import vision_resnet as vr
+        return await asyncio.to_thread(vr.load)
     if kind not in _models:
-        doc = await db.vision_models.find_one({"kind": kind, "version": 2}, {"_id": 0, "id": 1, "params": 1}, sort=[("at", -1)])
+        doc = await db.vision_models.find_one({"kind": kind, "version": 2, "arch": {"$ne": "resnet"}}, {"_id": 0, "id": 1, "params": 1}, sort=[("at", -1)])
         _models[kind] = (doc["id"], cnn.unpack(doc["params"])) if doc else (None, None)
     return _models[kind]
 
@@ -264,6 +283,11 @@ async def predict_at(kind, h4, w, t, tr):
     mid, prm = await model(kind)
     k = _k(h4, t)
     lv, d = _levels(tr)
+    if mid and await arch() == "resnet":
+        import vision_render as R
+        import vision_resnet as vr
+        img = R.render(h4, w, k, lv, d) if k >= 0 else None
+        return (mid, float((await asyncio.to_thread(vr.predict_imgs, prm, [img]))[0])) if img else (None, None)
     img = cnn.snapshot(h4, w, k, lv, d) if mid and k >= 0 else None
     if img is None:
         return None, None
@@ -306,7 +330,7 @@ async def snap_for(sym, t, tr):
         w, _ = await get_candles(sym, "W", 60)
     except Exception:  # noqa: BLE001
         return None
-    return await asyncio.to_thread(snap_png, h4, w, t, tr)
+    return await asyncio.to_thread(snap_png, h4, w, t, tr, await arch() == "resnet")
 
 
 async def forward():
@@ -344,6 +368,107 @@ async def forward_text():
     return "\n".join(lines)
 
 
+async def set_arch(a):
+    await save_settings({"vision_arch": a})
+    _models.clear()
+    asyncio.create_task(_retag_all())
+    return a
+
+
+async def _retag_all():
+    import breakout as bo
+    syms = await db.breakouts.distinct("symbol", {"fvg": {"$ne": None}, "trade": {"$ne": None}})
+    for s in syms:
+        try:
+            h4, d, w = await bo._candles(s, 5000, 10, 600)
+        except Exception:  # noqa: BLE001
+            continue
+        async for ev in db.breakouts.find({"symbol": s, "fvg": {"$ne": None}, "trade": {"$ne": None}}, {"_id": 1, "fvg": 1, "trade": 1, "vision": 1}):
+            await tag_event(ev, h4, w)
+            if ev.get("vision"):
+                await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"vision": ev["vision"]}})
+
+
+def _job_resnet(samples_by_kind, data, mid):
+    """Separate process: detailed screenshots of trades -> fine-tune ResNet-18 on the first 70% (by time) -> predictions for all."""
+    import vision_render as R
+    import vision_resnet as vr
+    vr._progress(stage="подготовка снимков")
+    rows = []
+    for kind, samples in samples_by_kind.items():
+        for s in samples:
+            if s["symbol"] not in data:
+                continue
+            h4, w = data[s["symbol"]]
+            k = _k(h4, s["t"])
+            if k < R.H4_N or s["t"] - h4[k]["t"] > 14400:
+                continue
+            rows.append({**s, "k": k, "kind": kind, "y": 1 if s["r"] > 0 else 0})
+    rows.sort(key=lambda r: r["t"])
+    rf = lambda i: R.render(*data[rows[i]["symbol"]], rows[i]["k"], (rows[i]["tp"], rows[i]["sl"]), rows[i]["dir"])  # noqa: E731
+    ok = [i for i in range(len(rows)) if rf(i) is not None]
+    rows = [rows[i] for i in ok]
+    if len(rows) < 300:
+        return None
+    split = int(rows[int(len(rows) * TRAIN)]["t"])
+    ys = np.array([r["y"] for r in rows], np.int64)
+    tr = np.array([i for i, r in enumerate(rows) if r["t"] < split - 30 * 14400])
+    net, hist = vr.train(rf, len(rows), ys, tr)
+    vr._progress(stage="прогноз по всем сделкам")
+    p = np.concatenate([vr.predict_imgs(net, [rf(j) for j in range(i, min(i + 64, len(rows)))]) for i in range(0, len(rows), 64)])
+    vr.save(net, mid)
+    out = {}
+    for kind in samples_by_kind:
+        ki = [i for i, r in enumerate(rows) if r["kind"] == kind]
+        ti = [i for i in ki if rows[i]["t"] >= split]
+        ex = []
+        for i in ti[:: max(1, len(ti) // 8)][:8]:
+            buf = io.BytesIO()
+            rf(i).resize((448, 448)).save(buf, "PNG")
+            ex.append({"png": Binary(buf.getvalue()), "symbol": rows[i]["symbol"], "t": rows[i]["t"], "y": rows[i]["y"], "dir": rows[i]["dir"], "p": round(float(p[i]), 3)})
+        out[kind] = ([float(p[i]) for i in ki], [{k2: v for k2, v in rows[i].items() if k2 != "k"} for i in ki], ex, sum(1 for i in tr if rows[i]["kind"] == kind))
+    vr._progress(stage="")
+    return hist, split, out
+
+
+async def train_resnet(trigger="manual"):
+    if _state["running"]:
+        return None
+    _state.update(running=True, kind="resnet", stage="сбор сделок")
+    try:
+        import breakout as bo
+        import vision_resnet as vr
+        samples = {k: await _samples(k) for k in KINDS}
+        syms = sorted({s["symbol"] for v in samples.values() for s in v})
+        _state["stage"] = f"свечи ({len(syms)} инструментов)"
+        data = await _candles(syms)
+        _state["stage"] = "снимки 224×224 и обучение ResNet-18 (20–40 мин)"
+        mid = new_id()
+        with ProcessPoolExecutor(max_workers=1) as pool:
+            res = await asyncio.get_running_loop().run_in_executor(pool, _job_resnet, samples, data, mid)
+        if not res:
+            return None
+        hist, split, out = res
+        vr.reset()
+        at = now_iso()
+        for k, (p, rows, examples, n_ft) in out.items():
+            doc = {"id": new_id(), "net_id": mid, "kind": k, "arch": "resnet", "at": at, "trigger": trigger, "version": 2, "target": "tp_before_sl",
+                   "n": len(rows), "n_train": n_ft, "conf": CONF, "split_t": split, "hist": hist, "examples": examples, **_report(rows, p, split)}
+            await db.vision_models.insert_one(dict(doc))
+            old = await db.vision_models.find({"kind": k, "arch": "resnet"}, {"_id": 1}).sort("at", -1).skip(3).to_list(100)
+            if old:
+                await db.vision_models.delete_many({"_id": {"$in": [o["_id"] for o in old]}})
+        if await arch() == "resnet":
+            _state["stage"] = "разметка пробоев"
+            await _retag_all()
+        return True
+    except Exception:  # noqa: BLE001
+        log.exception("resnet train failed")
+        return None
+    finally:
+        _state.update(running=False, kind=None, stage="")
+
+
 async def config(kind):
     if kind == "main":
         s = await get_settings()
@@ -372,16 +497,28 @@ async def set_config(kind, on=None, pairs=None):
 
 
 async def state():
-    out = {"status": dict(_state), "kinds": KINDS, "forward": await forward()}
+    import vision_resnet as vr
+    a = await arch()
+    st = dict(_state)
+    if st["running"] and st.get("kind") == "resnet":
+        pr = vr.progress()
+        if pr and pr.get("stage"):
+            st["stage"] = f"{pr['stage']} · эпоха {pr.get('epoch', '-')}/{pr.get('epochs', '-')} · {pr.get('pct', 0)}%" if pr.get("epoch") else pr["stage"]
+    out = {"status": st, "kinds": KINDS, "archs": ARCHS, "arch": a, "forward": await forward(), "resnet_file": vr.OUT.exists()}
     for k in KINDS:
-        out[k] = {"config": await config(k), "model": await db.vision_models.find_one(
-            {"kind": k}, {"_id": 0, "params": 0, "examples.img": 0}, sort=[("at", -1)])}
+        ms = {x: await db.vision_models.find_one({"kind": k, "arch": x} if x == "resnet" else {"kind": k, "arch": {"$ne": "resnet"}},
+                                                {"_id": 0, "params": 0, "examples.img": 0, "examples.png": 0}, sort=[("at", -1)]) for x in ARCHS}
+        out[k] = {"config": await config(k), "models": ms, "model": ms[a] or ms["cnn"]}
     return out
 
 
-async def example_png(kind, i):
-    doc = await db.vision_models.find_one({"kind": kind}, {"examples": 1, "version": 1}, sort=[("at", -1)])
+async def example_png(kind, i, a=None):
+    a = a or await arch()
+    q = {"kind": kind, "arch": "resnet"} if a == "resnet" else {"kind": kind, "arch": {"$ne": "resnet"}}
+    doc = await db.vision_models.find_one(q, {"examples": 1, "version": 1, "arch": 1}, sort=[("at", -1)])
     ex = (doc or {}).get("examples") or []
     if not 0 <= i < len(ex) or doc.get("version") != 2:
         return None
+    if doc.get("arch") == "resnet":
+        return bytes(ex[i]["png"])
     return png(np.frombuffer(ex[i]["img"], np.int8).reshape(cnn.C, cnn.H, cnn.W))
