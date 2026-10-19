@@ -241,7 +241,7 @@ async def example_png(kind, i):
     from PIL import Image
     doc = await db.vision_models.find_one({"kind": kind}, {"examples": 1}, sort=[("at", -1)])
     ex = (doc or {}).get("examples") or []
-    if i >= len(ex):
+    if not 0 <= i < len(ex):
         return None
     img = np.frombuffer(ex[i]["img"], np.int8).reshape(2, cnn.H, cnn.W)
     pal = {-2: (239, 68, 68), -1: (127, 50, 50), 0: (14, 14, 14), 1: (40, 110, 80), 2: (16, 185, 129)}

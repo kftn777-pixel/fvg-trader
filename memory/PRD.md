@@ -185,3 +185,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - bo_dfvg.py: if D FVG near edge < 1/3 path to TP → wait (≤30 H4) for entry into zone and body close beyond far edge → market entry, SL behind nearest H4 fractal (bo.stop_level), TP unchanged, R:R ≥ 2; body close back beyond near edge / signal SL before touch / timeout → cancel (statuses dfvg_wait/dfvg_cancel/dfvg_low_rr/dfvg_expired).
 - Stored as cfg.breakout.rules.dfvg {on,pairs}; analysis in bo_rules.run → last.dfvg (per-pair, train/test split); UI DfvgRule.jsx on Breakouts page; Telegram replies for dfvg entry/cancel.
 - Deploy: added GET /health and /api/health; scan_symbol evolve moved to thread.
+
+## 2026-06 — Фото-фильтр (numpy CNN по снимкам H4+W)
+- vision_cnn.py: rasterized snapshots (64 H4 bars + 32 W bars, 2×40×64 int8), CNN conv8-conv16-dense32, Adam, early stop, mirror augmentation.
+- vision.py: separate models main/bo (db.vision_models), label +1ATR before −1ATR in 30 H4, 70/30 time split, per-pair test report + honest confirm (select on 1st half of test, verify on 2nd), examples PNG; trained in ProcessPool.
+- Filter: bo → filters.vision_only/vision_pairs in bo_analysis.passes (events tagged ev.vision); main → settings.vision_main, process_event sets status skipped_vision.
+- API: GET /api/vision/state, POST /api/vision/train/{main|bo}, PUT /api/vision/{kind}, GET /api/vision/example/{kind}/{i}. Weekly cron retrains both.
+- UI: VisionPanel on /breakouts (bo) and Statistics (main). Current result: no edge (main 51% vs 50%, bo ~55-57% vs baseline). Both filters OFF.

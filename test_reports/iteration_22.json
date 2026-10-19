@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the vision (CNN photo-filter) feature end to end, plus the D FVG rule panel and the health endpoints. Backend: 9 of 10 pytest tests passed. The one failure is minor: a negative example index returns 200 instead of 404. The state structure is correct for both main and bo, and no _id, params or img fields leak. Example PNGs return 200 with a valid PNG signature, index 99 returns 404, and a bad kind returns 422. PUT main persists and pairs are uppercased. PUT bo on with pairs changes /api/breakouts/stats total. Manual bo training: the first POST returned 200, the second POST (bo and main) returned 409, running stayed true for about 25s (stages: свечи → картинки и обучение), then false. A new bo model was saved (acc 54.6% vs base 57.3%, n=1004). Main training was not run. UI: /breakouts vision-bo-panel shows all metrics, all 8 example images load (naturalWidth 528), 15 pair checkboxes toggle and persist, and the switch toggles on and off. The dfvg-rule panel shows its metrics, a 22-row table and the switch, which was left OFF. /stats vision-main-panel works the same way (27 pairs, 8 images). Both vision filters were reset to OFF with empty pairs at the end.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/vision/example/{kind}/-1", "issue": "Negative index returns 200 with the LAST example (Python negative indexing in vision.example_png: only checks i >= len(ex)). Should return 404 when i < 0."},
+      {"endpoint": "PUT /api/vision/{kind} {on:false}", "issue": "Turning the switch ON when no pairs are selected auto-fills the model's recommended pairs. Turning it OFF keeps them, so config ends up {on:false, pairs:[...12]} after a UI on/off cycle. This is harmless while off, but the review asked for empty pairs at the end. I reset both via the API. Consider documenting this, or clearing the pairs on OFF if that is the intended UX."},
+      {"endpoint": "GET /health (public URL without /api)", "issue": "Through the ingress, /health is routed to the frontend and returns 200 text/html (the SPA). Only /api/health reaches the backend. Internally localhost:8001/health returns {status: ok}, so it works for a deploy probe that hits the backend port directly."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Router", "issue": "/statistics renders a completely blank page because there is no catch-all route or 404 page. The real route is /stats. Consider adding <Route path='*'> with a redirect or not-found page.", "selector": "n/a", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "VisionPanel pair table", "issues": ["Pair names show raw symbols (NAS100USD, XPDUSD, BCOUSD), while the DfvgRule table uses friendly names (Nasdaq 100, Палладий). The two tables are inconsistent."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_vision_filter.py", "/app/test_reports/pytest/pytest_vision.xml"],
+  "action_items": [
+    "vision.example_png: return None when i < 0",
+    "Optional: add a catch-all route in App.js (/statistics was blank)",
+    "Optional: use friendly instrument names in the VisionPanel pair table, like DfvgRule does",
+    "Optional: decide whether turning the switch OFF should clear the auto-filled pairs"
+  ],
+  "critical_code_review_comments": [
+    "server.py vision_train: sets _state.running=True, then go() sets it False just before vision.train sets it True again. There is no await in between, so no race today, but it is fragile. Cleaner to let train() accept a pre-claimed flag.",
+    "vision.train: a failed or insufficient dataset (res None or exception) is only logged. The UI just sees running=false with no error. Consider storing last_error in _state so the panel can show it.",
+    "vision._tag_bo does one update_one per row (about 1000 sequential writes). A bulk_write would be faster."
+  ],
+  "updated_files": ["/app/backend/tests/test_vision_filter.py"],
+  "success_rate": {"backend": "90% (9/10; the 1 failure is minor)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "None. Retraining bo created a new vision_models doc (id 4f4c320b...) and triggered a breakout reapply.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Frontend routes: /stats (NOT /statistics) and /breakouts. bo training takes ~25s, main ~4 min (not tested). Final state: vision bo {on:false,pairs:[]}, vision main {on:false,pairs:[]}, dfvg rule on:false (its 8 pre-existing pairs left untouched). Writing files under backend/tests triggers a backend hot reload."
+}
