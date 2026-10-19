@@ -135,6 +135,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
                 <Row k="Цель сценария" v={ev.target ? `${ev.target.label} ${fp(ev.target.price)}` : "—"} />
                 <Row k="Сценарий по факту" v={{ hit: "✓ сработал", fail: "✗ не сработал", none: "без движения" }[ev.scen?.result] || "в процессе"} testId="bo-card-scen-result" />
                 <Row k="Первый H4 FVG" v={ev.fvg ? `${ev.fvg.dir === "bull" ? "бычий" : "медвежий"} ${fp(ev.fvg.bottom)}–${fp(ev.fvg.top)} · ${ev.agree ? "по сценарию" : "против"}` : "нет"} />
+                {ev.vision && <Row k="Фото-модель" v={`${ev.vision.p >= 0.5 ? "↑ рост" : "↓ падение"} (p↑=${ev.vision.p}) · ${ev.vision.agree ? "✓ совпадает со сделкой" : "✗ против сделки"}${ev.vision.oos ? "" : " · на обучающей части"}`} testId="bo-card-vision" />}
                 {ev.fvg && <Row k="FVG за уровнем пробоя" v={ev.beyond ? "✓ целиком за уровнем" : "✗ нет"} testId="bo-card-beyond" />}
               </Block>
               <Block title={tr?.rule ? "Сделка 1 (по 1-му FVG) · итог с правилом" : "Сделка"} testId="bo-card-trade">

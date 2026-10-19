@@ -204,7 +204,9 @@ async def reapply():
                         ev["status"] = "watching"
                     bo.evolve(ev, h4, d, w, E, rules)
                 return evs
+            import vision
             for ev in await asyncio.to_thread(work):
+                await vision.tag_event(ev, h4, w)
                 await db.breakouts.replace_one({"_id": ev["_id"]}, ev)
     finally:
         _state["reapplying"] = False

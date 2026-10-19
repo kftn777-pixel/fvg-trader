@@ -643,7 +643,9 @@ async def scan_symbol(sym, P):
     q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": {"$in": ["open", "pending", "dfvg_wait"]}}, {"scen.result": None}]}
     evs = await db.breakouts.find(q).to_list(5000)
     all_notes = await asyncio.to_thread(lambda: [evolve(ev, h4, d, w, E, rules) for ev in evs])
+    import vision
     for ev, notes in zip(evs, all_notes):
+        await vision.tag_event(ev, h4, w)
         tr = ev.get("trade") or {}
         if notes and tr.get("entry_t") and await db.breakouts.find_one(
                 {"symbol": sym, "_id": {"$ne": ev["_id"]}, "trade.entry_t": tr["entry_t"], "trade.direction": tr["direction"], "bar_t": {"$lt": ev["bar_t"]}}):
@@ -692,7 +694,7 @@ async def stats(source="all", raw=False):
     from bo_analysis import passes, filters, DEFAULT_FILTERS
     q = {} if source == "all" else {"backfill": {"$ne": True}} if source == "live" else {"backfill": True}
     evs = await db.breakouts.find(q, {"_id": 0, "symbol": 1, "name": 1, "kind": 1, "scen": 1, "trade": 1, "fvg": 1, "user": 1, "bar_t": 1,
-                                      "phase": 1, "direction": 1, "side": 1, "level": 1}).to_list(100000)
+                                      "phase": 1, "direction": 1, "side": 1, "level": 1, "vision": 1}).to_list(100000)
     cfg = await config()
     f, muted = (DEFAULT_FILTERS, []) if raw else (filters(cfg), cfg["muted"])
     evs = [e for e in dedupe(evs) if passes(e, f)]

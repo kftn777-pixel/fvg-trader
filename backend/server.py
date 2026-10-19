@@ -39,6 +39,7 @@ import stopopt
 import datasync
 import trade_review as trv
 import mt5report
+import vision
 from charts import render_breakout, render_trade
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -491,6 +492,8 @@ async def _weekly_self(rid):
         await boe.run("cron")
         await bor.run("cron")
         await _refresh_rule_pairs()
+        for k in vision.KINDS:
+            await vision.train(k, "cron")
         await bo.send_weekly()
     except Exception as e:  # noqa: BLE001
         log.warning("weekly breakout summary: %s", e)
@@ -1234,6 +1237,43 @@ async def events(limit: int = Query(50, le=500)):
 @api.get("/pine", response_class=PlainTextResponse)
 async def pine():
     return (ROOT / "pine" / "fvg_trader.pine").read_text(encoding="utf-8")
+
+
+class VisionPatch(BaseModel):
+    on: Optional[bool] = None
+    pairs: Optional[List[str]] = None
+
+
+@api.get("/vision/state")
+async def vision_state():
+    return await vision.state()
+
+
+@api.post("/vision/train/{kind}")
+async def vision_train(kind: Literal["main", "bo"], bg: BackgroundTasks):
+    if vision._state["running"]:
+        raise HTTPException(409, "обучение уже идёт")
+    vision._state.update(running=True, kind=kind, stage="запуск")
+    async def go():
+        vision._state["running"] = False
+        await vision.train(kind)
+        if kind == "bo":
+            await boe.reapply()
+    bg.add_task(go)
+    return {"status": "started"}
+
+
+@api.put("/vision/{kind}")
+async def vision_set(kind: Literal["main", "bo"], body: VisionPatch):
+    return await vision.set_config(kind, body.on, [p.strip().upper() for p in body.pairs] if body.pairs is not None else None)
+
+
+@api.get("/vision/example/{kind}/{i}")
+async def vision_example(kind: Literal["main", "bo"], i: int):
+    png = await vision.example_png(kind, i)
+    if not png:
+        raise HTTPException(404, "нет примера")
+    return Response(png, media_type="image/png")
 
 
 @app.get("/health")

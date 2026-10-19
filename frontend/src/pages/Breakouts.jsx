@@ -12,6 +12,7 @@ import { Mt5Report } from "@/components/breakouts/Mt5Report";
 import { BeyondRule } from "@/components/breakouts/BeyondRule";
 import { TwoFvgRules } from "@/components/breakouts/TwoFvgRules";
 import { DfvgRule } from "@/components/breakouts/DfvgRule";
+import { VisionPanel } from "@/components/VisionPanel";
 import { EntryAnalysis } from "@/components/breakouts/EntryAnalysis";
 import { ConfigTimeline } from "@/components/breakouts/ConfigTimeline";
 
@@ -68,6 +69,7 @@ export default function Breakouts() {
       <BeyondRule onChanged={load} tick={tick} />
       <TwoFvgRules onChanged={load} tick={tick} />
       <DfvgRule onChanged={load} tick={tick} />
+      <VisionPanel kind="bo" onChanged={load} />
       <BreakoutAnalysis onChanged={load} />
       <EntryAnalysis onChanged={load} tick={tick} />
       <ConfigTimeline onChanged={load} tick={tick} />

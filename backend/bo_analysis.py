@@ -7,7 +7,7 @@ import breakout as bo
 
 TRAIN = 0.7
 LEAK_MIN = 15
-DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": [], "beyond_only": False, "beyond_pairs": None}
+DEFAULT_FILTERS = {"kinds": ["continuation", "false_break"], "agree_only": False, "min_rr": 2.0, "phases_off": [], "beyond_only": False, "beyond_pairs": None, "vision_only": False, "vision_pairs": []}
 KIND_RU = {"continuation": "Продолжение", "false_break": "Ложный пробой"}
 WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
@@ -37,6 +37,8 @@ def passes(e, f, muted=(), stage="trade"):
     if f["agree_only"] and not agree(e):
         return False
     if f.get("beyond_only") and e.get("fvg") and not beyond(e) and (f.get("beyond_pairs") is None or e["symbol"] in f["beyond_pairs"]):
+        return False
+    if f.get("vision_only") and e["symbol"] in (f.get("vision_pairs") or []) and (e.get("vision") or {}).get("agree") is False:
         return False
     return not tr.get("rr") or tr["rr"] >= f["min_rr"]
 

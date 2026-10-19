@@ -24,6 +24,7 @@ const STATUS_STYLE = {
   closed: "text-neutral-300 border-neutral-600 bg-neutral-800/40",
   cancelled: "text-neutral-500 border-neutral-700",
   skipped_risk: "text-amber-300 border-amber-500/40 bg-amber-500/10",
+  skipped_vision: "text-sky-300 border-sky-500/40 bg-sky-500/10",
   paused: "text-red-300 border-red-500/40 bg-red-500/10",
   rejected_phase: "text-purple-300 border-purple-500/40 bg-purple-500/10",
 };

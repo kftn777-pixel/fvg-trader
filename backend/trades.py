@@ -13,7 +13,7 @@ EVENT_TITLES = {
     "sl": "⛔ Стоп-лосс", "cancel": "✖ Ордер отменён", "gap_skip": "⚠ Gap-skip: отмена",
     "trail": "🔒 Стоп подтянут за H4 фрактал", "be_close": "🛡 Закрыта в безубыток",
 }
-STATUS_RU = {"skipped_risk": "пропущено по риску", "paused": "аварийная пауза", "rejected_phase": "фаза не определена"}
+STATUS_RU = {"skipped_risk": "пропущено по риску", "skipped_vision": "отсеяно фото-фильтром", "paused": "аварийная пауза", "rejected_phase": "фаза не определена"}
 
 
 def _t(ms):
@@ -155,6 +155,14 @@ async def process_event(p: dict):
         elif over:
             tr["status"] = "skipped_risk"
             tr["skip_reason"] = f"лимит риска {s['risk_limit_pct']}% по {', '.join(over)}"
+        if tr["status"] in ACTIVE:
+            import vision
+            ok, vi = await vision.check_main(sym, setup_bar, tr["direction"])
+            if vi:
+                tr["vision"] = vi
+            if not ok:
+                tr["status"] = "skipped_vision"
+                tr["skip_reason"] = f"фото-фильтр: модель видит {'рост' if vi['p'] >= 0.5 else 'падение'} (p↑={vi['p']}), сделка {tr['direction']}"
         await db.trades.insert_one(dict(tr))
         if tr["status"] in ACTIVE:
             mid = await notify(setup_text(tr), markup=tg.decision_keyboard(tr["id"]))
