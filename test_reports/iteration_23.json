@@ -1,0 +1,29 @@
+{
+  "summary": "Bybit CFD groups (indices/stocks/commodities) tested for the main engine and the W-breakout scanner. Backend: 15/15 pytest pass. Covered: GET /api/instruments shape (12/20/7 items, booleans), PUT main/bo toggles add and remove symbols from settings.pairs and breakouts/config.symbols (US500/AAPL/USOIL, OANDA:SPX500USD/NASDAQ:AAPL/OANDA:WTICOUSD), no backtest or rebuild started because history already exists, 422 for an invalid group or scope, stats by_group (forex+3), stats?group=indices returns totals for indices only (n=1629, the same as by_group), breakouts/stats by_group, chart-data US500 H4, live-bar AAPL H4, PUT /settings drops US500 from base pairs. UI: /stats groups-main cards, switches and stats lines show correct per-group R/n/WR; stats-group-tabs filter totals and heatmap; switch on/off works with toasts. /breakouts groups-bo switches work and labels such as 'AAPL · Apple' render. No page errors. Final state restored and verified: main all OFF; bo indices ON, commodities ON, stocks OFF.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Statistics heatmap with a group tab selected while that main group is OFF", "issue": "The tab button and the KPI cards show data for the group (e.g. Indices: 1629 trades, +199.62R), but the heatmap shows 'Нет закрытых сделок'. The backend returns res.pairs filtered from settings.pairs, which only holds enabled groups. matrix/by_symbol do contain the 12 index symbols.", "selector": "[data-testid='stats-group-indices']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/breakouts instruments list", "issues": ["Group-provided chips (US500, USOIL...) have an × remove button, but removal can't stick while the group is ON: breakout.config() always re-adds bo_syms(groups). Hide the × for group symbols or tell the user to turn the group off instead."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_cfd_groups.py", "/app/test_reports/pytest/pytest_cfd_groups.xml"],
+  "action_items": [
+    "In GET /api/stats, when group is set, build pairs from the group itself (e.g. list(instruments.GROUPS[group]['items']), or the symbols present in matrix/by_symbol) instead of only the enabled settings.pairs. Then the heatmap is not empty for disabled groups that have backtest history.",
+    "Optional: hide or disable the × on group-managed symbols in the breakouts instruments list."
+  ],
+  "critical_code_review_comments": [
+    "server.py /stats: by_group is computed before the group filter (correct). But pairs depends on toggles, which causes the heatmap inconsistency above.",
+    "instruments_toggle main: the history check uses origin 'engine_bt' on any symbol of the group. A partially failed backtest (only some symbols) will never be retried automatically. Acceptable for now.",
+    "GroupToggles.jsx: load() has no try/catch. If /stats fails, the panel stays null with no error state."
+  ],
+  "updated_files": ["/app/backend/tests/test_cfd_groups.py"],
+  "success_rate": {"backend": "100%", "frontend": "95%"},
+  "seed_data_creation": "None. The test fixture restores the toggles.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_cfd_groups.py with REACT_APP_BACKEND_URL exported; the teardown restores main all OFF and bo indices+commodities ON. Backtest/backfill history exists for all 3 groups (engine_bt trades: indices 1629, stocks 2957, commodities 1275), so toggles don't trigger long jobs. Do not POST /api/backtest/run."
+}

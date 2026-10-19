@@ -7,7 +7,8 @@ import { Panel } from "@/components/Primitives";
 const Chip = ({ sym, name, onRemove }) => (
   <span data-testid={`watch-chip-${sym}`} className="inline-flex items-center gap-1.5 border border-[#262626] px-2 py-1 font-mono text-[11px] hover:border-neutral-500 transition-colors">
     {name !== sym.split(":").pop() ? <><span className="text-neutral-200">{name}</span><span className="text-neutral-600">{sym}</span></> : sym}
-    <button data-testid={`watch-remove-${sym}`} onClick={() => onRemove(sym)} className="text-neutral-500 hover:text-red-400"><X className="w-3 h-3" /></button>
+    {onRemove ? <button data-testid={`watch-remove-${sym}`} onClick={() => onRemove(sym)} className="text-neutral-500 hover:text-red-400"><X className="w-3 h-3" /></button>
+      : <span className="text-[9px] text-sky-400/70" title="Инструмент группы CFD Bybit — выключается переключателем группы">CFD</span>}
   </span>
 );
 
@@ -41,7 +42,7 @@ export const Watchlist = ({ cfg, onSave }) => {
         </button>
       </div>
       <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-2">Товары, индексы и свои · {other.length}</div>
-      <div className="flex flex-wrap gap-1.5 mb-4">{other.map((s) => <Chip key={s} sym={s} name={cfg.names?.[s] || s} onRemove={remove} />)}</div>
+      <div className="flex flex-wrap gap-1.5 mb-4">{other.map((s) => <Chip key={s} sym={s} name={cfg.names?.[s] || s} onRemove={(cfg.group_symbols || []).includes(s) ? null : remove} />)}</div>
       <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-2">Форекс и золото (OANDA) · {fx.length}</div>
       <div className="flex flex-wrap gap-1.5">{fx.map((s) => <Chip key={s} sym={s} name={s} onRemove={remove} />)}</div>
     </Panel>

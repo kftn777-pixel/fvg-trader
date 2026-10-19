@@ -194,3 +194,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - UI: VisionPanel on /breakouts (bo) and Statistics (main). Current result: no edge (main 51% vs 50%, bo ~55-57% vs baseline). Both filters OFF.
 - 2026-06 update: shared market CNN trained on every 4th H4 bar of all instruments (~58k snapshots, 70% time split, mirror-flip aug, 6 epochs, ~7 min, ~630MB peak in subprocess); one button trains both reports. Filter blocks only if confidence >60% AND against trade (tag.block). Telegram: prediction line in signal caption + reply photo of the two snapshots (main setups and breakout FVG). Result: market acc 50.3% = base, 0 confident predictions → filter never triggers.
 - 2026-06 v2 vision: snapshots 3×32×64 (H4 candles; W candles over W FVGs; H4 FVG boxes ±1, fractal lines ±2, TP +3 / SL −3), shorts mirrored to long. Pretrain on market (±1 ATR), fine-tune on trades label TP-before-SL (r>0) with class-balanced loss; balanced accuracy reported. Block = p(TP) < 0.4. Forward stats (vision.forward / forward_text) in /api/vision/state, UI and weekly Telegram. Result: balanced acc main 48.1%, bo 50.9% → no edge.
+
+## 2026-06 — CFD-группы Bybit (индексы / акции / товары)
+- instruments.py: 12 indices, 20 US stocks, 7 commodities; Bybit names (main engine ids) → TradingView tickers (breakout ids), pip sizes; group().
+- Main engine: settings.groups toggles; get_settings derives pairs = base_pairs + enabled groups; first enable runs backtest.run(3000, syms) for that group. currencies() for CFD = [sym]; pip_size from map.
+- Breakouts: cfg.groups (default indices+commodities ON, stocks OFF), config() derives symbols; first enable runs bo.rebuild(3000, syms); labels "US500 · S&P 500".
+- API: GET /api/instruments, PUT /api/instruments/{main|bo}/{group}; /api/stats?group=…, stats.by_group, breakouts/stats.by_group.
+- UI: GroupToggles (Statistics + Breakouts), Statistics group tabs. Backtest: indices +199.6R/1629, stocks +1090.5R/2957, commodities +176.6R/1275 (forex +1438.5R/4839). Main groups currently OFF.
+- Fixed selfanalysis._cf missing symbol/strategy (KeyError in walk).

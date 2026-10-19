@@ -326,7 +326,7 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
         trades = [t for t in trades if instruments.group(t["symbol"]) == group]
     res = compute(trades)
     res["by_group"] = {g: metrics(v) for g, v in by_group.items()}
-    res["pairs"] = [p for p in (await get_settings())["pairs"] if not group or instruments.group(p) == group]
+    res["pairs"] = list(instruments.GROUPS[group]["items"]) if group in instruments.GROUPS else [p for p in (await get_settings())["pairs"] if not group or instruments.group(p) == group]
     res["strategies"] = STRATEGIES
     return res
 
@@ -594,7 +594,8 @@ class BreakoutConfig(BaseModel):
 
 @api.get("/breakouts/config")
 async def breakout_config():
-    return {**(await bo.config()), "names": {s: bo.label(s) for s in (await bo.config())["symbols"]}, "defaults": bo.DEFAULT_WATCH}
+    return {**(await bo.config()), "names": {s: bo.label(s) for s in (await bo.config())["symbols"]}, "defaults": bo.DEFAULT_WATCH,
+            "group_symbols": list(instruments.BYBIT)}
 
 
 @api.put("/breakouts/config")
