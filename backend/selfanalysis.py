@@ -49,7 +49,7 @@ def _frac_target(t, w, P, memo):
 
 
 def _cf(t, h4, P, cancel, tp, no_be=False):
-    tr = {"direction": t["direction"], "entry": t["entry"], "sl": t["_sl"], "tp": tp, "setup_bar": t["setup_bar"],
+    tr = {"symbol": t["symbol"], "strategy": t["strategy"], "direction": t["direction"], "entry": t["entry"], "sl": t["_sl"], "tp": tp, "setup_bar": t["setup_bar"],
           "status": "open" if t.get("order_type") == "market" else "pending", "be": False}
     r = resolve(tr, h4, {**P, "be_at_r": 1e9} if no_be else P, cancel)
     return r["result_r"]

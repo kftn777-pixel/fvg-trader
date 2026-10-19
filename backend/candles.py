@@ -104,7 +104,8 @@ async def get_candles(sym, gran, count=500, fresh=False):
         return cached["candles"][-count:], "cache"
     try:
         if src == "tradingview":
-            data = await fetch_tv(sym, gran, count, s.get("tv_exchange", "OANDA"))
+            import instruments
+            data = await fetch_tv(instruments.tv(sym), gran, count, s.get("tv_exchange", "OANDA"))
         else:
             data = await _fetch_oanda(sym, gran, count, token, env)
         if not data:

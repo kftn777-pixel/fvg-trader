@@ -37,6 +37,10 @@ _state = {"running": False, "done": 0, "total": 0}
 
 
 def label(sym):
+    import instruments
+    if sym in instruments.BYBIT:
+        b = instruments.BYBIT[sym]
+        return f"{b} · {instruments.NAMES[b]}"
     return EXTRA.get(sym) or sym.split(":")[-1]
 
 
@@ -49,8 +53,12 @@ def _dt(t):
 
 
 async def config():
+    import instruments
     s = await get_settings()
-    return {"enabled": True, "symbols": DEFAULT_WATCH, "muted": [], "fvg_min_atr": FVG_MIN_ATR, **s.get("breakout", {})}
+    cfg = {"enabled": True, "symbols": DEFAULT_WATCH, "muted": [], "fvg_min_atr": FVG_MIN_ATR, **s.get("breakout", {})}
+    cfg["groups"] = {**instruments.BO_DEFAULT, **(cfg.get("groups") or {})}
+    cfg["symbols"] = [x for x in cfg["symbols"] if x not in instruments.BYBIT] + instruments.bo_syms(cfg["groups"])
+    return cfg
 
 
 def entry_params(cfg):
@@ -531,14 +539,15 @@ async def backfill(sym, h4, d, w, P, bars=84):
     return len(evs)
 
 
-async def rebuild(bars=3000):
-    """Recomputes the statistical history for all instruments (backfill events only)."""
+async def rebuild(bars=3000, syms=None):
+    """Recomputes the statistical history for all (or given) instruments (backfill events only)."""
     _state.update(rebuilding=True, rb_done=0, rb_total=0)
     try:
         cfg, P = await config(), engine_params(await get_settings())
-        _state["rb_total"] = len(cfg["symbols"])
+        syms = syms or cfg["symbols"]
+        _state["rb_total"] = len(syms)
         n = 0
-        for sym in cfg["symbols"]:
+        for sym in syms:
             try:
                 h4, d, w = await _candles(sym, bars + 100)
                 await db.breakouts.delete_many({"symbol": sym, "backfill": True})
@@ -711,7 +720,11 @@ async def stats(source="all", raw=False):
     for r in rows:
         r["quality"] = "few" if r["trades"] < HIST_MIN else ("bad" if r["r"]["expectancy"] < 0 else "good")
     evs = [e for e in evs if e["symbol"] not in muted]
-    return {"filters": f, "muted": muted,
+    import instruments
+    grp = {}
+    for e in evs:
+        grp.setdefault(instruments.group(e["symbol"]), []).append(e)
+    return {"filters": f, "muted": muted, "by_group": {g: _agg(v) for g, v in grp.items()},
         "total": _agg(evs), "by_kind": {k: _agg([e for e in evs if e["kind"] == k]) for k in ("continuation", "false_break")},
         "entered": _agg([e for e in evs if e.get("user") == "entered"]), "by_symbol": rows,
         "since": min((e["bar_t"] for e in evs), default=None),

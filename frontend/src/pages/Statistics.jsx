@@ -8,6 +8,7 @@ import { TradeExplorer } from "@/components/stats/TradeExplorer";
 import { PrunePanel } from "@/components/stats/PrunePanel";
 import { StopOptPanel } from "@/components/stats/StopOptPanel";
 import { VisionPanel } from "@/components/VisionPanel";
+import { GroupToggles } from "@/components/GroupToggles";
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
 
@@ -60,13 +61,30 @@ const Compare = ({ title, a, b, la, lb, testId }) => (
   </Panel>
 );
 
+const GROUPS = [["", "Все"], ["forex", "Форекс"], ["indices", "Индексы"], ["stocks", "Акции"], ["commodities", "Товары"]];
+
+const GroupTabs = ({ group, onGroup, byGroup }) => (
+  <div className="flex flex-wrap gap-2" data-testid="stats-group-tabs">
+    {GROUPS.filter(([k]) => !k || byGroup[k]).map(([k, l]) => {
+      const m = k ? byGroup[k] : null;
+      return (
+        <button key={k || "all"} data-testid={`stats-group-${k || "all"}`} onClick={() => onGroup(k)}
+          className={`px-3 h-9 text-sm border transition-colors duration-150 ${group === k ? "border-[#3b82f6] bg-[#3b82f6]/10 text-white" : "border-[#262626] text-neutral-400 hover:text-white"}`}>
+          {l}{m && <span className={`ml-2 font-mono text-xs ${m.total_r >= 0 ? "text-emerald-400" : "text-red-400"}`}>{m.total_r > 0 ? "+" : ""}{m.total_r}R · {m.n}</span>}
+        </button>
+      );
+    })}
+  </div>
+);
+
 export default function Statistics() {
   const [source, setSource] = useState("all");
   const [s, setS] = useState(null);
   const [pair, setPair] = useState("");
   const [strat, setStrat] = useState("");
   const [tick, setTick] = useState(0);
-  useEffect(() => { api.get("/stats", { params: { source } }).then((r) => setS(r.data)); }, [source, tick]);
+  const [group, setGroup] = useState("");
+  useEffect(() => { api.get("/stats", { params: { source, group: group || undefined } }).then((r) => setS(r.data)); }, [source, tick, group]);
   const tot = s?.total;
   return (
     <div className="space-y-6">
@@ -82,6 +100,8 @@ export default function Statistics() {
           ))}
         </div>
       </div>
+      <GroupToggles scope="main" onChanged={() => setTick((x) => x + 1)} />
+      {s && <GroupTabs group={group} onGroup={setGroup} byGroup={s.by_group} />}
       <BacktestPanel onDone={() => setTick((x) => x + 1)} onShow={() => { setSource("backtest"); setTick((x) => x + 1); }} />
       {tot && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">

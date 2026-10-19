@@ -70,16 +70,16 @@ def simulate(sym, h4, d, w, P, cancel_bars):
     return docs
 
 
-async def run(bars=3000):
+async def run(bars=3000, syms=None):
     _task["running"] = True
     rid = new_id()
     try:
         s = await get_settings()
         P = engine_params(s)
-        pairs = s["pairs"]
+        pairs = syms or s["pairs"]
         await db.backtest_runs.insert_one({"run_id": rid, "status": "running", "started": now_iso(), "total": len(pairs),
                                            "done": 0, "bars": bars, "per_pair": {}, "errors": {}})
-        await db.trades.delete_many({"origin": "engine_bt"})
+        await db.trades.delete_many({"origin": "engine_bt", **({"symbol": {"$in": syms}} if syms else {})})
         for sym in pairs:
             try:
                 h4, _ = await get_candles(sym, "H4", bars, fresh=True)

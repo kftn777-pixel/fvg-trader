@@ -40,6 +40,7 @@ import datasync
 import trade_review as trv
 import mt5report
 import vision
+import instruments
 from charts import render_breakout, render_trade
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -309,15 +310,23 @@ async def chart_trades(symbol: str, strategy: Optional[str] = None):
 
 
 @api.get("/stats")
-async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", strategy: Optional[str] = None, symbol: Optional[str] = None):
+async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", strategy: Optional[str] = None, symbol: Optional[str] = None,
+                group: Optional[Literal["forex", "indices", "stocks", "commodities"]] = None):
     q = {} if source == "all" else {"source": source}
     if strategy:
         q["strategy"] = strategy
     if symbol:
         q["symbol"] = symbol
     trades = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
+    by_group = {}
+    for t in trades:
+        if t.get("status") == "closed" and t.get("result_r") is not None and t.get("source") != "manual":
+            by_group.setdefault(instruments.group(t["symbol"]), []).append(t["result_r"])
+    if group:
+        trades = [t for t in trades if instruments.group(t["symbol"]) == group]
     res = compute(trades)
-    res["pairs"] = (await get_settings())["pairs"]
+    res["by_group"] = {g: metrics(v) for g, v in by_group.items()}
+    res["pairs"] = [p for p in (await get_settings())["pairs"] if not group or instruments.group(p) == group]
     res["strategies"] = STRATEGIES
     return res
 
@@ -346,7 +355,7 @@ async def read_settings():
 async def update_settings(p: SettingsPatch):
     patch = {k: v for k, v in p.model_dump().items() if v is not None}
     if "pairs" in patch:
-        patch["pairs"] = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x)]
+        patch["pairs"] = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x) and norm_symbol(x) not in instruments.TV]
     if "tv_exchange" in patch:
         patch["tv_exchange"] = patch["tv_exchange"].strip().upper()
     if any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
@@ -1118,7 +1127,7 @@ async def live(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
     if s["candle_source"] != "tradingview":
         return {"bar": None}
     try:
-        b = await live_bar(norm_symbol(symbol), tf, s["tv_exchange"])
+        b = await live_bar(instruments.tv(symbol.upper()) if ":" in symbol or symbol.upper() in instruments.TV else norm_symbol(symbol), tf, s["tv_exchange"])
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, str(e))
     return {"bar": b and {"time": b["t"], "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"]}}
@@ -1275,6 +1284,33 @@ async def vision_example(kind: Literal["main", "bo"], i: int):
     return Response(png, media_type="image/png")
 
 
+class GroupToggle(BaseModel):
+    on: bool
+
+
+@api.get("/instruments")
+async def instruments_state():
+    s, cfg = await get_settings(), await bo.config()
+    return {"groups": instruments.public(), "main": s["groups"], "bo": cfg["groups"], "backtest_running": bt.running(), "bo_rebuilding": bo._state.get("rebuilding", False)}
+
+
+@api.put("/instruments/{scope}/{group}")
+async def instruments_toggle(scope: Literal["main", "bo"], group: Literal["indices", "stocks", "commodities"], body: GroupToggle, bg: BackgroundTasks):
+    if scope == "main":
+        s = await get_settings()
+        await save_settings({"groups": {**s["groups"], group: body.on}})
+        syms = list(instruments.GROUPS[group]["items"])
+        if body.on and not bt.running() and not await db.trades.find_one({"origin": "engine_bt", "symbol": {"$in": syms}}, {"_id": 1}):
+            bg.add_task(bt.run, 3000, syms)
+    else:
+        cfg = await bo.config()
+        await bo.save_config({"groups": {**cfg["groups"], group: body.on}}, reason=f"группа {instruments.GROUPS[group]['name']}: {'вкл' if body.on else 'выкл'}")
+        syms = [v[0] for v in instruments.GROUPS[group]["items"].values()]
+        if body.on and not await db.breakouts.find_one({"symbol": {"$in": syms}, "backfill": True}, {"_id": 1}):
+            bg.add_task(bo.rebuild, 3000, syms)
+    return await instruments_state()
+
+
 @app.get("/health")
 @api.get("/health")
 async def health():
@@ -1293,4 +1329,6 @@ async def startup():
     await db.trades.create_index("id", unique=True)
     await db.trades.create_index([("setup_time", -1)])
     await boe.seed()
+    for t in instruments.BYBIT:
+        await db.breakouts.update_many({"symbol": t}, {"$set": {"name": bo.label(t)}})
     asyncio.create_task(housekeeping_loop())

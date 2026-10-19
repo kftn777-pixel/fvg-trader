@@ -13,6 +13,7 @@ import { BeyondRule } from "@/components/breakouts/BeyondRule";
 import { TwoFvgRules } from "@/components/breakouts/TwoFvgRules";
 import { DfvgRule } from "@/components/breakouts/DfvgRule";
 import { VisionPanel } from "@/components/VisionPanel";
+import { GroupToggles } from "@/components/GroupToggles";
 import { EntryAnalysis } from "@/components/breakouts/EntryAnalysis";
 import { ConfigTimeline } from "@/components/breakouts/ConfigTimeline";
 
@@ -76,6 +77,7 @@ export default function Breakouts() {
       <ThresholdCompare status={st} onApplied={load} />
       <Mt5Report symbols={cfg.symbols.map((x) => ({ symbol: x, name: cfg.names?.[x] || x }))} />
       <BreakoutTrades tick={tick} />
+      <GroupToggles scope="bo" onChanged={load} />
       <Watchlist cfg={cfg} onSave={save} />
     </div>
   );
