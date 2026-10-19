@@ -8,6 +8,7 @@ from stats import metrics
 from analysis import atr
 import breakout as bo
 import bo_analysis as boa
+import bo_dfvg
 
 log = logging.getLogger("bo_rules")
 SECOND_BARS = 30
@@ -40,7 +41,7 @@ CATALOG = _catalog()
 
 def active(cfg, sym):
     rs = cfg.get("rules") or {}
-    on = [(rid, r) for rid, r in rs.items() if r.get("on") and rid in CATALOG and sym in (r.get("pairs") or [])]
+    on = [(rid, r) for rid, r in rs.items() if r.get("on") and (rid in CATALOG or rid == bo_dfvg.RID) and sym in (r.get("pairs") or [])]
     return [rid for rid, r in sorted(on, key=lambda x: -(x[1].get("score") or 0))]
 
 
@@ -108,7 +109,10 @@ def _events_rows(h4, d, w, evs, E):
         base = ev.get("base") or ev.get("trade") or {}
         if base.get("status") not in CLOSED or not base.get("entry_t") or not ev.get("fvg"):
             continue
-        r = {"id": ev["id"], "symbol": ev["symbol"], "bar_t": ev["bar_t"], "keep": base["result_r"], "z2": None}
+        r = {"id": ev["id"], "symbol": ev["symbol"], "bar_t": ev["bar_t"], "keep": base["result_r"], "z2": None, "dv": None}
+        dv = bo_dfvg.effective({**ev, "trade": base}, h4, d, w, E)
+        if dv and dv["status"] != "dfvg_wait" and (dv["status"] in CLOSED or dv["status"] in bo_dfvg.STATUS):
+            r["dv"] = {"st": dv["status"], "r": dv["result_r"] if dv["status"] in CLOSED else 0.0}
         z2 = second_fvg(h4, ev, E, base)
         if z2:
             _, exit_r, tr2 = outcomes(ev, h4, d, w, E, base, z2)
@@ -140,6 +144,23 @@ def _rule_report(rows_all, split, cond, action, min_n):
             "keep_r": round(sum(r["keep"] for r in m), 2), "action_r": round(sum(r[action] for r in m), 2),
             "pairs": sorted(sel), "per_pair": per, "test_selected": {"n": len(te_sel), "delta": _delta(te_sel), "pairs": sorted(sel_tr)},
             "confirmed": len(te_sel) >= 3 and _delta(te_sel) > 0}
+
+
+def _dfvg_report(rows, split):
+    m = [{"symbol": r["symbol"], "bar_t": r["bar_t"], "keep": r["keep"], "with": r["dv"]["r"], "st": r["dv"]["st"],
+          "d": round(r["dv"]["r"] - r["keep"], 2)} for r in rows if r.get("dv")]
+    by = defaultdict(list)
+    for r in m:
+        by[r["symbol"]].append(r)
+    per = {s: {"n": len(v), "delta": _delta(v), "entered": sum(1 for x in v if x["st"] in CLOSED), "cancelled": sum(1 for x in v if x["st"] not in CLOSED),
+               "without": metrics([x["keep"] for x in v]), "with": metrics([x["with"] for x in v if x["st"] in CLOSED])} for s, v in by.items()}
+    sel = [s for s, v in by.items() if len(v) >= MIN_PAIR and _delta(v) > 0]
+    _, sel_tr = _pairs([r for r in m if r["bar_t"] < split], MIN_PAIR)
+    te_sel = [r for r in m if r["bar_t"] >= split and r["symbol"] in sel_tr]
+    return {"n": len(m), "events": len(rows), "entered": sum(1 for x in m if x["st"] in CLOSED), "cancelled": sum(1 for x in m if x["st"] not in CLOSED),
+            "without": metrics([x["keep"] for x in m]), "with": metrics([x["with"] for x in m if x["st"] in CLOSED]),
+            "delta_all": _delta(m), "delta_selected": _delta([r for r in m if r["symbol"] in sel]), "pairs": sorted(sel), "per_pair": per,
+            "test_selected": {"pairs": sorted(sel_tr), "n": len(te_sel), "delta": _delta(te_sel)}, "confirmed": len(te_sel) >= 3 and _delta(te_sel) > 0}
 
 
 async def run(trigger="manual"):
@@ -176,9 +197,10 @@ async def run(trigger="manual"):
         bpp = {s: {**v, "without": rs([e for e in by[s]]), "with": rs([e for e in by[s] if boa.beyond(e)])} for s, v in per.items()}
         beyond = {"pairs": sorted(sel), "per_pair": bpp, "test_selected": {"pairs": sorted(sel_tr), "n": len(te_sel), "delta": _delta(te_sel)},
                   "delta_selected": _delta([r for r in beyond_rows if r["symbol"] in sel]), "delta_all_pairs": _delta(beyond_rows)}
+        dfvg = _dfvg_report(rows, split)
         rev = sorted((r for r in CATALOG if r.startswith("rev_")), key=lambda r: rules[r]["delta_train"], reverse=True)[0]
         doc = {"id": new_id(), "at": now_iso(), "trigger": trigger, "events": len(rows), "with_second": sum(1 for r in rows if r.get("z2")),
-               "split_time": split, "rules": rules, "beyond": beyond, "best_reverse": rev, "names": {s: bo.label(s) for s in by}}
+               "split_time": split, "rules": rules, "beyond": beyond, "dfvg": dfvg, "best_reverse": rev, "names": {s: bo.label(s) for s in by}}
         await db.bo_rules_runs.insert_one(dict(doc))
         doc.pop("_id", None)
         return doc
@@ -202,21 +224,22 @@ async def set_rule(rid, on=None, pairs=None):
             pairs = lr["beyond"]["pairs"]
         nf = {**f, **({"beyond_only": on} if on is not None else {}), **({"beyond_pairs": pairs} if pairs is not None else {})}
         return await bo.save_config({"filters": nf}, reason=f"правило «FVG за уровнем пробоя»: {'вкл' if nf['beyond_only'] else 'выкл'} · пар {len(nf.get('beyond_pairs') or [])}")
-    if rid not in CATALOG:
+    if rid not in CATALOG and rid != bo_dfvg.RID:
         return None
     rs = dict(cfg.get("rules") or {})
     cur = dict(rs.get(rid) or {"on": False, "pairs": []})
     lr = await last()
+    rep = (lr.get("dfvg") if rid == bo_dfvg.RID else lr["rules"].get(rid)) if lr else None
     if pairs is None and on and not cur["pairs"]:
-        cur["pairs"] = (lr["rules"][rid]["pairs"] if lr else [])
-    if lr and rid in lr["rules"]:
-        cur["score"] = lr["rules"][rid]["delta_all"]
+        cur["pairs"] = rep["pairs"] if rep else []
+    if rep:
+        cur["score"] = rep["delta_all"]
     if on is not None:
         cur["on"] = on
     if pairs is not None:
         cur["pairs"] = pairs
     rs[rid] = cur
-    return await bo.save_config({"rules": rs}, reason=f"правило «{CATALOG[rid]['label']} → {ACTIONS[CATALOG[rid]['action']]}»: {'вкл' if cur['on'] else 'выкл'} · пар {len(cur['pairs'])}")
+    return await bo.save_config({"rules": rs}, reason=f"правило «{bo_dfvg.LABEL if rid == bo_dfvg.RID else CATALOG[rid]['label'] + ' → ' + ACTIONS[CATALOG[rid]['action']]}»: {'вкл' if cur['on'] else 'выкл'} · пар {len(cur['pairs'])}")
 
 
 def status():

@@ -178,6 +178,15 @@ def _entry_price(h4, k, z, mode):
     return h4[k]["c"]
 
 
+def stop_level(h4, ev, k, entry, long_):
+    highs, lows = fractals(h4[max(0, k - 150): k + 1], 2)
+    if long_:
+        c = [f["price"] for f in lows if not f["swept"] and f["price"] < entry]
+        return (max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])), bool(c)
+    c = [f["price"] for f in highs if not f["swept"] and f["price"] > entry]
+    return (min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])), bool(c)
+
+
 def build_trade(h4, d, w, ev, z, E=None):
     """Entry (market at FVG-confirm close or limit inside the FVG); SL beyond nearest H4 fractal (+buffer); TP at nearest D/W FVG >= MIN_RR."""
     E = E or DEFAULT_ENTRY
@@ -185,15 +194,8 @@ def build_trade(h4, d, w, ev, z, E=None):
     long_ = z["dir"] == "bull"
     mode = E["entry_mode"]
     entry = _entry_price(h4, k, z, mode)
-    seg = h4[max(0, k - 150): k + 1]
-    highs, lows = fractals(seg, 2)
     buf = E["sl_buffer_atr"] * atr(h4[max(0, k - 15): k + 1]) if E["sl_buffer_atr"] else 0
-    if long_:
-        c = [f["price"] for f in lows if not f["swept"] and f["price"] < entry]
-        sl = max(c) if c else min(b["l"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
-    else:
-        c = [f["price"] for f in highs if not f["swept"] and f["price"] > entry]
-        sl = min(c) if c else max(b["h"] for b in h4[_i(h4, ev["bar_t"]): k + 1])
+    sl, c = stop_level(h4, ev, k, entry, long_)
     t_end = h4[k]["t"] + H4
     zones = [(tf, zz) for tf, cc in (("W", _closed(w, t_end, W1)), ("D", _closed(d, t_end, 86400))) for zz in fvgs(cc)]
     risk = abs(entry - sl)
@@ -355,13 +357,31 @@ def replay(ev, h4, d, w, E):
 def evolve(ev, h4, d, w, E=None, rules=None):
     """Advances an event on new candles (base 1st-FVG trade, then two-FVG rules); returns notifications."""
     import bo_rules
+    import bo_dfvg
     E = E or DEFAULT_ENTRY
+    rules = list(rules or [])
+    dfvg_on = bo_dfvg.RID in rules
+    rules = [r for r in rules if r != bo_dfvg.RID]
     prev = ev.get("trade")
     if "base" in ev:
         ev["trade"] = ev.pop("base")
     notes = replay(ev, h4, d, w, E)
     if any(n in ("tp", "sl", "timeout") for n in notes):
         ev["analysis"] = trade_analysis(h4, d, w, ev)
+    dv = bo_dfvg.effective(ev, h4, d, w, E) if dfvg_on else None
+    if dv:
+        ev["base"], ev["trade"] = ev["trade"], dv
+        was = (prev or {}).get("status") if (prev or {}).get("dfvg") else None
+        notes = [n for n in notes if n == "fvg"]
+        if dv["status"] != was:
+            if dv.get("entry_t") and was in (None, "dfvg_wait"):
+                notes.append("dfvg_entry")
+            if dv["status"] in bo_dfvg.STATUS and dv["status"] != "dfvg_wait":
+                notes.append("dfvg_cancel")
+            if dv["status"] in ("tp", "sl", "timeout"):
+                notes.append(dv["status"])
+        ev["scen"] = walk_scenario(h4, ev)
+        return notes
     eff = bo_rules.effective(ev, h4, d, w, E, rules)
     if eff:
         ev["base"], ev["trade"] = ev["trade"], eff
@@ -405,6 +425,10 @@ def fvg_caption(ev, z):
         lines += ["", f"<b>{'LONG' if tr['direction'] == 'long' else 'SHORT'}</b> {ENTRY_MODES.get(tr.get('mode', 'market'))} <code>{fp(tr['entry'])}</code>",
                   f"Стоп <code>{fp(tr['sl'])}</code> ({tr['sl_label']}) · Тейк <code>{fp(tr['tp'])}</code> ({tr['tp_label']})",
                   f"R:R 1:{tr['rr']}"]
+        if tr.get("dfvg"):
+            zz = tr["dfvg"]["zone"]
+            lines += ["", f"⏳ <b>Правило D FVG:</b> на пути к цели дневной имбаланс <code>{fp(zz['bottom'])}–{fp(zz['top'])}</code> (ближе 1/3 пути).",
+                      "Вход НЕ сейчас: жду захода в зону и закрепления телом H4 за дальним краем (в сторону цели). Закрепление обратно за ближним краем — отмена."]
     elif tr:
         lines.append("Сделка не построена: " + (f"нет D/W имбаланса дальше {MIN_RR}R по направлению" if tr["status"] == "no_target" else "нет стопа"))
     return "\n".join(lines)
@@ -562,6 +586,14 @@ async def _notify(ev, notes, h4, d, w):
             if tr["status"] == "rule_exit":
                 txt += "\n\n" + await bo_totals(ev["symbol"])
             await _send_text(txt + ref, ev.get("fvg_message_id"))
+        elif nt == "dfvg_entry":
+            await _send_text(f"✅ <b>{ev['name']}</b> · выход из D FVG подтверждён — вход <b>{tr['direction'].upper()}</b> по рынку <code>{fp(tr['entry'])}</code>"
+                             f"\nSL <code>{fp(tr['sl'])}</code> ({tr['sl_label']}) · TP <code>{fp(tr['tp'])}</code> · R:R 1:{tr['rr']}", ev.get("fvg_message_id"))
+        elif nt == "dfvg_cancel":
+            import bo_dfvg
+            if tr["status"] in bo_dfvg.STATUS:
+                why = (tr.get("dfvg") or {}).get("why") or ""
+                await _send_text(f"🚫 <b>{ev['name']}</b> · сделка отменена по правилу D FVG: {bo_dfvg.STATUS[tr['status']]}{' — ' + why if why else ''}", ev.get("fvg_message_id"))
         elif nt in ("fill", "no_fill"):
             await _send_text(f"{'✅ Лимитка исполнена' if nt == 'fill' else '⌛ Лимитка не исполнена — сделки нет'} · <b>{ev['name']}</b> "
                              f"{tr['direction'].upper()} <code>{fp(tr['entry'])}</code>", ev.get("fvg_message_id"))
@@ -608,9 +640,10 @@ async def scan_symbol(sym, P):
             mid = await _send(img, caption(ev) + "\n\n" + await history_note(sym, ev["_id"]))
             await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"tg_message_id": mid}})
             sent += 1
-    q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": {"$in": ["open", "pending"]}}, {"scen.result": None}]}
-    async for ev in db.breakouts.find(q):
-        notes = evolve(ev, h4, d, w, E, rules)
+    q = {"symbol": sym, "$or": [{"status": "watching"}, {"trade.status": {"$in": ["open", "pending", "dfvg_wait"]}}, {"scen.result": None}]}
+    evs = await db.breakouts.find(q).to_list(5000)
+    all_notes = await asyncio.to_thread(lambda: [evolve(ev, h4, d, w, E, rules) for ev in evs])
+    for ev, notes in zip(evs, all_notes):
         tr = ev.get("trade") or {}
         if notes and tr.get("entry_t") and await db.breakouts.find_one(
                 {"symbol": sym, "_id": {"$ne": ev["_id"]}, "trade.entry_t": tr["entry_t"], "trade.direction": tr["direction"], "bar_t": {"$lt": ev["bar_t"]}}):

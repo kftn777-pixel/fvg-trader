@@ -180,3 +180,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - API: GET /api/sync/status (fingerprint, backup_at, log), GET /api/sync/export, POST /api/sync/preview (multipart file; stores pending in sync_blobs chunks), POST /api/sync/apply (backup → replace), POST /api/sync/restore.
 - UI: components/DataSyncPanel.jsx in Settings (fingerprint, export, import with now/after compare dialog, restore).
 - Backlog: Stage 2 (choose parts, per-pair diff), Stage 3 (direct one-click push with secret, reminder).
+
+## 2026-06 — Rule «Дневной FVG на пути к цели» + deploy fix
+- bo_dfvg.py: if D FVG near edge < 1/3 path to TP → wait (≤30 H4) for entry into zone and body close beyond far edge → market entry, SL behind nearest H4 fractal (bo.stop_level), TP unchanged, R:R ≥ 2; body close back beyond near edge / signal SL before touch / timeout → cancel (statuses dfvg_wait/dfvg_cancel/dfvg_low_rr/dfvg_expired).
+- Stored as cfg.breakout.rules.dfvg {on,pairs}; analysis in bo_rules.run → last.dfvg (per-pair, train/test split); UI DfvgRule.jsx on Breakouts page; Telegram replies for dfvg entry/cancel.
+- Deploy: added GET /health and /api/health; scan_symbol evolve moved to thread.

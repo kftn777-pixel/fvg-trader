@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен", rule_exit: "закрыта по правилу" };
+const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен", rule_exit: "закрыта по правилу", dfvg_wait: "ждёт выхода из D FVG", dfvg_cancel: "отменена (D FVG)", dfvg_low_rr: "отменена (R:R<2 после D FVG)", dfvg_expired: "отменена (нет выхода из D FVG)" };
 
 export const Row = ({ k, v, testId }) => (
   <div className="flex justify-between gap-4 py-1 border-b border-[#1a1a1a] text-sm">
@@ -147,6 +147,11 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
                     <Row k="Тейк" v={`${fp(tr.tp)} · ${tr.tp_label}`} />
                     <Row k="R:R" v={`1:${tr.rr}`} />
                     <Row k="Выход" v={dt(tr.exit_t)} />
+                    {tr.dfvg && <>
+                      <Row k="Правило D FVG" v={`зона ${fp(tr.dfvg.zone.bottom)}–${fp(tr.dfvg.zone.top)} · заход ${tr.dfvg.touched_t ? dt(tr.dfvg.touched_t) : "нет"}${tr.dfvg.exit_t ? ` · выход ${dt(tr.dfvg.exit_t)}` : ""}${tr.dfvg.why ? ` · ${tr.dfvg.why}` : ""}`} testId="bo-card-dfvg" />
+                      <Row k="Исходный сигнал" v={`вход ${fp(tr.dfvg.signal_entry)} · SL ${fp(tr.dfvg.signal_sl)} · ${dt(tr.dfvg.signal_t)}`} />
+                      {ev.base && <Row k="Без правила было бы" v={<RValue r={ev.base.result_r} />} testId="bo-card-dfvg-base" />}
+                    </>}
                     {tr.rule && <>
                       <Row k="Правило 2-го FVG" v={`${tr.rule.label} → ${tr.rule.action === "switch" ? (tr.rule.features?.same ? "перезаход" : "переворот") : "выход"}`} testId="bo-card-rule" />
                       <Row k="Выход по правилу" v={`${fp(tr.rule.exit_price)} · ${dt(tr.rule.exit_t)} · ${tr.rule.exit_r > 0 ? "+" : ""}${tr.rule.exit_r}R`} />

@@ -613,6 +613,8 @@ async def _refresh_rule_pairs():
     for rid, r in (cfg.get("rules") or {}).items():
         if r.get("on") and rid in lr["rules"]:
             await bor.set_rule(rid, pairs=lr["rules"][rid]["pairs"])
+        elif r.get("on") and rid == "dfvg" and lr.get("dfvg"):
+            await bor.set_rule(rid, pairs=lr["dfvg"]["pairs"])
     await boe.reapply()
 
 
@@ -1232,6 +1234,12 @@ async def events(limit: int = Query(50, le=500)):
 @api.get("/pine", response_class=PlainTextResponse)
 async def pine():
     return (ROOT / "pine" / "fvg_trader.pine").read_text(encoding="utf-8")
+
+
+@app.get("/health")
+@api.get("/health")
+async def health():
+    return {"status": "ok"}
 
 
 app.include_router(api)
