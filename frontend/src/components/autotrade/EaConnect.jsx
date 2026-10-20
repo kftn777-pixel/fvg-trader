@@ -22,7 +22,7 @@ const Warn = ({ children, testId, tone = "amber" }) => (
 const Status = ({ ea }) => {
   const [k, kc] = KIND[ea.mode] || ["тип неизвестен", "text-neutral-400 border-[#262626]"];
   return (
-    <div data-testid="at-ea-status" className={`border p-4 ${ea.online ? "border-emerald-500/50 bg-emerald-500/5" : "border-[#262626]"}`}>
+    <div data-testid="at-ea-status" className={`border p-4 ${ea.mode === "real" ? "border-red-500/60 bg-red-500/5" : ea.online ? "border-emerald-500/50 bg-emerald-500/5" : "border-[#262626]"}`}>
       <div className="flex items-center justify-between gap-2">
         <div data-testid="at-ea-online" className={`font-display text-xl font-bold ${ea.online ? "text-emerald-400" : "text-neutral-400"}`}>{ea.online ? "на связи" : "нет связи"}</div>
         {ea.at && <span data-testid="at-ea-kind" className={`text-[11px] font-semibold tracking-wider border px-2 py-0.5 ${kc}`}>{k}</span>}

@@ -1468,9 +1468,10 @@ async def instruments_toggle(scope: Literal["main", "bo"], group: Literal["indic
 
 @api.get("/ea/poll")
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
-                  ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = ""):
+                  ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
+                  open_pos: Optional[str] = None, open_ord: Optional[str] = None):
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300]}
-    txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info)
+    txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:
         raise HTTPException(403, "bad token")
     return PlainTextResponse(txt)

@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 27: tested autotrade v2 (EA protocol v2, reports, checklist, halt, daily summary), datasync (key, remote manifest/data, guards, file export/preview/apply/restore, legacy v1), MT5 compare groups, plus UI for /autotrade, /settings sync panel and /breakouts MT5 report. Backend 32/34 pytest pass; the 2 failures share one root cause: a 'placed' limit order becomes 'filled' as soon as its oid shows up in open_oids, and the EA's OpenOids() lists pending orders as well as positions. UI flows all work. The user's DB was snapshotted and restored exactly: ea_orders 4 (4 queued test), ea_commands 0, ea_state 0, autotrade enabled/full_auto/risk 1.0, trades 6300, breakouts 2287, sync_log 0, sync_blobs 0, sync_key off, limit_cancel_bars 6. The MT5 report /tmp/mt5id was deleted. Exactly ONE real Telegram daily summary was sent (message_id 132).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/ea/poll (autotrade.poll)", "issue": "`for x in live: placed->filled`, but the EA's OpenOids() (FVG_Bybit_Bridge.mq5:112-120) adds the comments of pending ORDERS as well as POSITIONS. So a BUY LIMIT still waiting in the terminal is marked 'filled' / 'в позиции' on the very next poll. Effects: (a) 'placed missing -> cancelled' is almost never reached; a removed limit becomes 'closed' with 'позиции больше нет'. (b) Cancelling a test limit via the X button gives status 'закрыта' instead of 'отменено' (seen in UI). (c) 'Стоп всё' cmd_done labels pending limits 'Стоп всё: позиция закрыта' and sets status closed. (d) The daily summary over-counts 'исполнено'. (e) MANAGE BE lines go out for orders that are not filled. The EA itself never sends status=filled when a limit triggers. Reproduced by test_placed_limit_still_pending_stays_placed and test_halt_closeall.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "autotrade.state/_checklist", "issue": "tests = orders with source=='test', and errors = all rejected orders. Neither excludes foreign:true (synced) orders, so imported test orders with cmd_done can turn checklist steps 3-4 green, and foreign rejections show in at-errors. Filter out foreign."},
+      {"endpoint": "datasync.preview", "issue": "'new' is computed as n - count(distinct DB docs matched). If a bundle has two docs matching the same DB doc (by _id and by key), new is over-counted (preview showed new 3, apply added 2). Edge case."},
+      {"endpoint": "datasync.merge trades", "issue": "A doc with a new _id and a new key but an existing `id` hits the unique `id` index (11000). The key fallback then finds no match and the doc is silently counted as skipped."},
+      {"endpoint": "datasync.restore @settings", "issue": "_put_pseudo only writes the keys in the backup. Settings keys that the import added but that were missing before are not removed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Orders table (Autotrade)", "issue": "A test limit that is still pending shows 'в позиции' and, after removal by command, 'закрыта' (backend root cause above)", "selector": "[data-testid^=at-order-]", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/autotrade at-ea-status", "issues": ["The box keeps its green 'online' border/background when mode=real. Consider a red border for a real account (the warning text is shown).", "Итог column shows R unformatted ('+2R'). Use toFixed(2) for consistency with profit.", "Panel title 'Ордера · N' counts hidden skipped rows."]},
+      {"screen": "/settings sync-panel", "issues": ["sync-key-copy fails in headless (clipboard permission). The fallback toast 'Не удалось скопировать…' is shown, which is fine."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_autotrade.py", "/app/backend/tests/test_datasync.py", "/app/backend/tests/test_mt5_compare.py", "/app/backend/tests/conftest.py", "/app/backend/tests/ui_snap.py"],
+  "action_items": [
+    "Fix placed->filled promotion: have the EA send positions and pending orders separately (e.g. open_pos and open_ord) or report status=filled on a limit trigger (OnTradeTransaction DEAL_ENTRY_IN). Promote placed->filled only for oids among positions; treat a placed oid missing from both as cancelled. Then re-run test_placed_limit_still_pending_stays_placed and test_halt_closeall.",
+    "Exclude foreign (synced) ea_orders from checklist tests and from state.errors.",
+    "Optional: fix the preview new/existing calculation, the trades id-index dup fallback, and settings restore of keys added by the import."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1602 lines; split the sync, autotrade and mt5 routes into routers.",
+    "poll() does N+1 updates per order on every 5 s poll. Fine at current scale; consider update_many.",
+    "_enqueue dedupe looks up source+ref without foreign:{$ne:true}, so a foreign closed order with the same ref would block a local enqueue."
+  ],
+  "updated_files": ["/app/backend/tests/test_autotrade.py (rewritten for v2 behaviour, DB snapshot via conftest)", "/app/backend/tests/conftest.py (new: mdb + at_snapshot fixtures)", "/app/backend/tests/test_datasync.py (new)", "/app/backend/tests/test_mt5_compare.py (new)", "/app/backend/tests/ui_snap.py (new: UI test snapshot/restore + EA simulator)"],
+  "success_rate": {"backend": "94% (32/34; 2 fails = one root cause)", "frontend": "~95% (all requested selectors/flows work; status label wrong due to backend bug)"},
+  "seed_data_creation": "None persisted. All test data (TEST_ prefixed trades, foreign/synced orders, skipped rows) was removed by snapshot restore.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the tests serially: `pytest backend/tests/test_autotrade.py backend/tests/test_datasync.py -n0` (xdist is on by default and breaks the shared ea_* state). conftest.at_snapshot snapshots and restores ea_orders/ea_commands/ea_state and settings.autotrade. test_datasync also restores the settings doc, sets sync_key '' and clears sync_log/sync_blobs it created. For UI: `python backend/tests/ui_snap.py save` (snapshot, clears ea_orders/ea_state), `sim [mode ver algo]`, `sim_place`, `sim_reject`, `sim_close`, `sim_cmd demo 2 1 <open_oids>`, then `restore`. test_mt5_compare needs /tmp/mt5id (that report has now been deleted, so the test will skip or 404 until a new one is uploaded). Do NOT call /autotrade/daily/send again; it was already sent once (msg 132). The in-process cross-install pull (monkeypatching datasync._remote) was not done.",
+  "rca of the issue": "Root cause: autotrade.poll treats open_oids as positions only (placed in live => filled), but the MQL5 OpenOids() also adds OrdersTotal() pending order comments. Repro: POST /autotrade/test -> poll -> report status=placed -> poll with open_oids=<oid>, -> state shows status 'filled' while the limit is still pending. Mitigation: split open positions and pending orders in the EA poll (or report fills explicitly) and promote to filled only for positions."
+}

@@ -158,6 +158,16 @@ async def _put_pseudo(col, d):
     return {"added": 0, "updated": 1 if d else 0, "same": 0, "skipped": 0}
 
 
+async def _restore_pseudo(col, d):
+    if col != "@autotrade":
+        keys = SETTINGS_KEYS if col == "@settings" else VISION_KEYS
+        gone = [k for k in keys if k not in d]
+        if gone:
+            await db.settings.update_one({"_id": "main"}, {"$unset": {k: "" for k in gone}})
+    if d:
+        await _put_pseudo(col, d)
+
+
 async def merge(col, docs):
     if col.startswith("@"):
         return await _put_pseudo(col, docs[0] if docs else {})
@@ -180,12 +190,16 @@ async def merge(col, docs):
     res["added"] += n_up
     res["updated"] += n_mod
     res["same"] += n_match - n_mod
-    for d in dup:  # same trade (unique key) created separately on both installs -> update the local one by key
-        if "key" not in d:
-            res["skipped"] += 1
-            continue
-        rr = await db[col].update_one({"key": d["key"]}, {"$set": {k: v for k, v in d.items() if k not in ("_id", "id")}})
-        res["updated" if rr.modified_count else "same" if rr.matched_count else "skipped"] += 1
+    for d in dup:  # same trade (unique key / id) created separately on both installs -> update the local one
+        body = {k: v for k, v in d.items() if k not in ("_id", "id")}
+        rr = None
+        for f in ("key", "id"):
+            if f in d and not (rr and rr.matched_count):
+                try:
+                    rr = await db[col].update_one({f: d[f]}, {"$set": body})
+                except Exception:  # noqa: BLE001  update would clash with another unique key
+                    rr = None
+        res["updated" if rr and rr.modified_count else "same" if rr and rr.matched_count else "skipped"] += 1
     return res
 
 
@@ -243,11 +257,14 @@ def parse(raw):
 
 
 async def _existing(col, docs):
+    """How many bundle docs already exist locally (by _id; trades also by unique key)."""
     if col.startswith("@") or not docs:
         return 0
-    ids = [d["_id"] for d in docs]
-    q = {"$or": [{"_id": {"$in": ids}}, {"key": {"$in": [d["key"] for d in docs if "key" in d]}}]} if col == "trades" else {"_id": {"$in": ids}}
-    return await db[col].count_documents(q)
+    ids = {d["_id"] for d in await db[col].find({"_id": {"$in": [d["_id"] for d in docs]}}, {"_id": 1}).to_list(None)}
+    keys = set()
+    if col == "trades":
+        keys = {d["key"] for d in await db.trades.find({"key": {"$in": [d["key"] for d in docs if "key" in d]}}, {"_id": 0, "key": 1}).to_list(None)}
+    return sum(1 for d in docs if d["_id"] in ids or d.get("key") in keys)
 
 
 async def preview(raw):
@@ -302,7 +319,7 @@ async def restore():
     b = _unpack(raw)
     for col, docs in b["parts"].items():
         if col.startswith("@"):
-            await _put_pseudo(col, docs[0] if docs else {})
+            await _restore_pseudo(col, docs[0] if docs else {})
             continue
         q = next(q for s in b["sections"] for c, q in SECTIONS[s][1] if c == col)
         await db[col].delete_many(LOCAL_Q.get(col, q))

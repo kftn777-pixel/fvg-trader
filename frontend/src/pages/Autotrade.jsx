@@ -13,7 +13,7 @@ const ST = { queued: ["в очереди", "text-neutral-300"], sent: ["отпр
 const px = (x, d) => (x ? Number(x).toFixed(d ?? 5) : "—");
 const Result = ({ o }) => (o.profit == null && o.r == null ? "—" : (
   <span className={(o.profit ?? o.r) > 0 ? "text-emerald-400" : (o.profit ?? o.r) < 0 ? "text-red-400" : "text-neutral-400"}>
-    {o.profit != null ? `${o.profit > 0 ? "+" : ""}${o.profit.toFixed(2)}` : ""}{o.r != null ? ` · ${o.r > 0 ? "+" : ""}${o.r}R` : ""}
+    {o.profit != null ? `${o.profit > 0 ? "+" : ""}${o.profit.toFixed(2)}` : ""}{o.r != null ? ` · ${o.r > 0 ? "+" : ""}${o.r.toFixed(2)}R` : ""}
   </span>));
 const SRC = { main: "Движок", bo: "Пробой W", test: "Тест" };
 
@@ -152,7 +152,7 @@ export default function Autotrade() {
           <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её крестиком в таблице. Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
         </ol>
       </Panel>
-      <Panel title={`Ордера · ${d.orders.length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={(oid) => act(() => api.post(`/autotrade/cancel/${oid}`), "Команда закрыть отправлена в EA")} /></Panel>
+      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={(oid) => act(() => api.post(`/autotrade/cancel/${oid}`), "Команда закрыть отправлена в EA")} /></Panel>
     </div>
   );
 }

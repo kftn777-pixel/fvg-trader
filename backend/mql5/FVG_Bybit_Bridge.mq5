@@ -109,13 +109,19 @@ bool DailyLossHit()
    return start > 0 && AccountInfoDouble(ACCOUNT_EQUITY) < start * (1.0 - gDailyLoss / 100.0);
 }
 
-string OpenOids()
+string OpenPositions()
 {
    string s = "";
    for(int i = PositionsTotal() - 1; i >= 0; i--)
-      if(PositionGetTicket(i) > 0 && PositionGetInteger(POSITION_MAGIC) == InpMagic) s += PositionGetString(POSITION_COMMENT) + ",";
+      if(PositionGetTicket(i) > 0 && PositionGetInteger(POSITION_MAGIC) == InpMagic) s += UrlEncode(PositionGetString(POSITION_COMMENT)) + ",";
+   return s;
+}
+
+string PendingOrders()
+{
+   string s = "";
    for(int i = OrdersTotal() - 1; i >= 0; i--)
-      if(OrderGetTicket(i) > 0 && OrderGetInteger(ORDER_MAGIC) == InpMagic) s += OrderGetString(ORDER_COMMENT) + ",";
+      if(OrderGetTicket(i) > 0 && OrderGetInteger(ORDER_MAGIC) == InpMagic) s += UrlEncode(OrderGetString(ORDER_COMMENT)) + ",";
    return s;
 }
 
@@ -254,7 +260,7 @@ void OnTimer()
                 "&dd=" + (dd ? "1" : "0") + "&ver=2&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
-                "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_oids=" + OpenOids();
+                "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders();
    string resp = Http("GET", url, "");
    if(resp == "") { ShowStatus(); return; }
    gConn = "OK";

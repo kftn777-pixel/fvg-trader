@@ -79,7 +79,7 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
             pre = "«Вошёл» не отправлено в MT5" if via == "manual" else "сигнал не отправлен в MT5"
             await _log(source, ref, app_sym, why, f"{pre}: {SKIP[why]}")
         return None
-    if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}}, {"_id": 1}):
+    if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}, "foreign": {"$ne": True}}, {"_id": 1}):
         return None
     if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}}) >= c["max_open"]:
         if not test:
@@ -146,7 +146,7 @@ def _f(x):
     return f"{x:.10g}" if x else "0"
 
 
-async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, info=None):
+async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, info=None, open_pos=None, open_ord=None):
     """Plain-text protocol for MQL5: CFG|risk|max_open|daily_loss|halted, ORDER|..., MANAGE|oid|be_at, CMD|id|oid|action."""
     c = await config()
     if token != c["token"]:
@@ -154,7 +154,10 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     now = datetime.now(timezone.utc).isoformat()
     await db.ea_state.update_one({"_id": "ea"}, {"$set": {"at": now, "account": account, "balance": balance, "equity": equity,
                                                          "dd_halt": bool(dd), **(info or {})}}, upsert=True)
-    live = {x for x in open_oids.split(",") if x}
+    split = lambda v: {x for x in (v or "").split(",") if x}  # noqa: E731
+    v2 = open_pos is not None or open_ord is not None
+    pos = split(open_pos) if v2 else split(open_oids)
+    live = pos | split(open_ord)
     stale = (datetime.now(timezone.utc).timestamp() - 90)
     old = datetime.fromtimestamp(stale - 15 * 60 + 90, timezone.utc).isoformat()
     async for o in db.ea_orders.find({"status": "queued", "source": "test", "created_at": {"$lt": old}}, {"_id": 0, "oid": 1}):
@@ -168,8 +171,8 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
                 await _set(o["oid"], "cancelled", "лимитки больше нет в терминале (снята или истекла)")
             else:
                 await _set(o["oid"], "closed", "позиции больше нет в терминале", closed_at=now_iso())
-    for x in live:
-        await db.ea_orders.update_one({"oid": x, "status": "placed"}, {"$set": {"status": "filled"}, "$push": {"events": {"at": now_iso(), "status": "filled", "note": "в терминале"}}})
+    for x in pos:
+        await db.ea_orders.update_one({"oid": x, "status": "placed"}, {"$set": {"status": "filled"}, "$push": {"events": {"at": now_iso(), "status": "filled", "note": "лимитка исполнена — в позиции"}}})
     lines = [f"CFG|{c['risk_pct']}|{c['max_open']}|{c['daily_loss_pct']}|{1 if c['halted'] else 0}"]
     if not c["halted"]:
         async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
@@ -177,7 +180,7 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
                 continue
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
-    async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}, "be_at": {"$gt": 0}}, {"_id": 0, "oid": 1, "be_at": 1}):
+    async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}}, {"_id": 0, "oid": 1, "be_at": 1}):
         lines.append(f"MANAGE|{o['oid']}|{_f(o['be_at'])}")
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
         lines.append(f"CMD|{cmd['id']}|{cmd['oid']}|{cmd['action']}")
@@ -270,9 +273,9 @@ async def state():
     for o in orders:
         if "digits" not in o and o.get("app_symbol"):
             o["digits"] = digits(o["app_symbol"])
-    tests = [o for o in orders if o["source"] == "test"]
-    steps, ready = _checklist(c, ea, online, tests)
-    errors = [{"at": o["events"][-1]["at"], "symbol": o["symbol"], "text": o["events"][-1]["note"]} for o in orders if o["status"] == "rejected"][:5]
+    own = [o for o in orders if not o.get("foreign")]
+    steps, ready = _checklist(c, ea, online, [o for o in own if o["source"] == "test"])
+    errors = [{"at": o["events"][-1]["at"], "symbol": o["symbol"], "text": o["events"][-1]["note"]} for o in own if o["status"] == "rejected"][:5]
     return {"config": c, "ea": {**ea, "online": online, "outdated": bool(ea.get("at")) and int(ea.get("ver") or 0) < EA_VERSION},
             "orders": orders, "checklist": steps, "ready": ready, "errors": errors,
             "open": await db.ea_orders.count_documents({"status": {"$in": ACTIVE}})}
