@@ -23,7 +23,7 @@ FT_EPOCHS = 8
 CONF = 0.6
 MIN_PAIR = 5
 H4_BARS = 5000
-ARCHS = {"cnn": "Лёгкая CNN (numpy)", "resnet": "ResNet-18 (PyTorch)"}
+ARCHS = {"cnn": "Лёгкая CNN (numpy)", "resnet": "ResNet-18"}
 _state = {"running": False, "kind": None, "stage": ""}
 _models = {}
 
@@ -570,7 +570,8 @@ async def state():
         pr = vr.progress()
         if pr and pr.get("stage"):
             st["stage"] = f"{pr['stage']} · эпоха {pr.get('epoch', '-')}/{pr.get('epochs', '-')} · {pr.get('pct', 0)}%" if pr.get("epoch") else pr["stage"]
-    out = {"status": st, "kinds": KINDS, "archs": ARCHS, "arch": a, "forward": await forward(), "resnet_file": vr.OUT.exists()}
+    out = {"status": st, "kinds": KINDS, "archs": ARCHS, "arch": a, "forward": await forward(), "resnet_file": vr.OUT.exists(),
+           "resnet_trainable": await asyncio.to_thread(vr.trainable)}
     for k in KINDS:
         ms = {x: await db.vision_models.find_one({"kind": k, "arch": x} if x == "resnet" else {"kind": k, "arch": {"$ne": "resnet"}},
                                                 {"_id": 0, "params": 0, "examples.img": 0, "examples.png": 0}, sort=[("at", -1)]) for x in ARCHS}

@@ -1,20 +1,39 @@
-"""ResNet-18 (ImageNet-pretrained) fine-tuned on detailed trade screenshots: P(TP before SL). CPU / PyTorch."""
+"""ResNet-18 (ImageNet-pretrained) fine-tuned on detailed trade screenshots: P(TP before SL).
+Training: PyTorch CPU from TORCH_DIR (preview only, kept out of requirements). Inference everywhere: ONNX Runtime."""
 import json
 import os
+import sys
 from pathlib import Path
 import numpy as np
 
 DIR = Path(__file__).parent / "models"
 BASE = DIR / "resnet18_imagenet.pth"
-OUT = DIR / "vision_resnet18.pt"
+OUT = DIR / "vision_resnet18.onnx"
+META = DIR / "vision_resnet18.json"
+TORCH_DIR = "/root/torchlib"
 PROGRESS = Path("/tmp/vision_resnet_progress.json")
 MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
 EPOCHS, BS = 3, 32
 _net = None
 
 
-def _build(pretrained=True):
+def _torch():
+    if TORCH_DIR not in sys.path:
+        sys.path.insert(0, TORCH_DIR)
     import torch
+    return torch
+
+
+def trainable():
+    try:
+        _torch()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _build(pretrained=True):
+    torch = _torch()
     from torchvision.models import resnet18
     m = resnet18(weights=None)
     if pretrained:
@@ -23,10 +42,13 @@ def _build(pretrained=True):
     return m
 
 
-def _tensor(imgs):
-    import torch
+def _array(imgs):
     a = (np.stack([np.asarray(i, np.float32) / 255 for i in imgs]) - MEAN) / STD
-    return torch.from_numpy(a.transpose(0, 3, 1, 2).copy())
+    return np.ascontiguousarray(a.transpose(0, 3, 1, 2), np.float32)
+
+
+def _tensor(imgs):
+    return _torch().from_numpy(_array(imgs))
 
 
 def _progress(**kw):
@@ -41,7 +63,9 @@ def progress():
 
 
 def predict_imgs(net, imgs, bs=64):
-    import torch
+    if hasattr(net, "run"):
+        return np.concatenate([1 / (1 + np.exp(-net.run(None, {"x": _array(imgs[i: i + bs])})[0][:, 0])) for i in range(0, len(imgs), bs)]) if imgs else np.zeros(0)
+    torch = _torch()
     out = []
     net.eval()
     with torch.no_grad():
@@ -52,7 +76,7 @@ def predict_imgs(net, imgs, bs=64):
 
 def train(render_fn, n, ys, tr_idx, seed=7):
     """render_fn(i) -> PIL image of sample i. Trains on tr_idx (time-ordered, last 15% = validation). Returns (net, hist)."""
-    import torch
+    torch = _torch()
     torch.manual_seed(seed)
     torch.set_num_threads(os.cpu_count() or 2)
     net = _build()
@@ -99,24 +123,24 @@ def train(render_fn, n, ys, tr_idx, seed=7):
 
 
 def save(net, mid):
-    import torch
+    torch = _torch()
     DIR.mkdir(exist_ok=True)
-    torch.save({"id": mid, "state": {k: (v.half() if v.is_floating_point() else v) for k, v in net.state_dict().items()}}, OUT)
+    net.eval()
+    torch.onnx.export(net, torch.randn(1, 3, 224, 224), str(OUT), input_names=["x"], output_names=["y"],
+                      dynamic_axes={"x": {0: "b"}, "y": {0: "b"}}, opset_version=17, dynamo=False)
+    META.write_text(json.dumps({"id": mid}))
 
 
 def load():
-    """(model_id, net) from disk, cached."""
+    """(model_id, onnx session) from disk, cached."""
     global _net
     if _net is None:
         if not OUT.exists():
             return None, None
-        import torch
-        torch.set_num_threads(2)
-        d = torch.load(OUT, map_location="cpu")
-        net = _build(pretrained=False)
-        net.load_state_dict({k: (v.float() if v.is_floating_point() else v) for k, v in d["state"].items()})
-        net.eval()
-        _net = (d["id"], net)
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 2
+        _net = (json.loads(META.read_text())["id"], ort.InferenceSession(str(OUT), so, providers=["CPUExecutionProvider"]))
     return _net
 
 

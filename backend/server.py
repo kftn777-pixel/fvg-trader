@@ -1283,6 +1283,9 @@ class ArchBody(BaseModel):
 
 @api.post("/vision/train-resnet")
 async def vision_train_resnet(bg: BackgroundTasks):
+    import vision_resnet as vr
+    if not vr.trainable():
+        raise HTTPException(422, "обучение ResNet доступно только в предпросмотре — обученная модель переносится на сервер при публикации")
     if vision._state["running"]:
         raise HTTPException(409, "обучение уже идёт")
     vision._state.update(running=True, kind="resnet", stage="запуск")
