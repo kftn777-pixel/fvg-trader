@@ -493,6 +493,9 @@ async def on_callback(cb):
     ev = await db.breakouts.find_one({"cb": key}, {"_id": 0})
     if ev:
         await db.breakouts.update_one({"cb": key}, {"$set": {"user": decision, "user_at": now_iso()}})
+        if decision == "entered":
+            import autotrade
+            await autotrade.on_bo(ev, "manual")
     try:
         await tg.answer_callback(cb["id"], ("Записано: " + ("вошёл" if decision == "entered" else "пропустил")) if ev else "Пробой не найден")
         msg = cb.get("message") or {}
@@ -591,6 +594,8 @@ async def _notify(ev, notes, h4, d, w):
                     await _send(snap, f"🧠 Что видела сеть (сделка развёрнута как лонг): H4 с FVG, фракталами, TP/SL и неделя W\n{vt}", None, ev["fvg_message_id"])
             if en:
                 await _send_text(en, ev["fvg_message_id"])
+            import autotrade
+            await autotrade.auto("bo", ev)
         elif nt == "rule":
             ru = tr["rule"]
             t2 = ru.get("trade2")
@@ -600,20 +605,30 @@ async def _notify(ev, notes, h4, d, w):
                         f" · SL <code>{fp(t2['sl'])}</code> · TP <code>{fp(t2['tp'])}</code> (1:{t2['rr']})")
             if tr["status"] == "rule_exit":
                 txt += "\n\n" + await bo_totals(ev["symbol"])
+                import autotrade
+                await autotrade.app_exit("bo", ev["id"], "close", "закрыто правилом")
             await _send_text(txt + ref, ev.get("fvg_message_id"))
         elif nt == "dfvg_entry":
             await _send_text(f"✅ <b>{ev['name']}</b> · выход из D FVG подтверждён — вход <b>{tr['direction'].upper()}</b> по рынку <code>{fp(tr['entry'])}</code>"
                              f"\nSL <code>{fp(tr['sl'])}</code> ({tr['sl_label']}) · TP <code>{fp(tr['tp'])}</code> · R:R 1:{tr['rr']}", ev.get("fvg_message_id"))
+            import autotrade
+            await (autotrade.on_bo(ev, "manual") if ev.get("user") == "entered" else autotrade.auto("bo", ev))
         elif nt == "dfvg_cancel":
             import bo_dfvg
             if tr["status"] in bo_dfvg.STATUS:
                 why = (tr.get("dfvg") or {}).get("why") or ""
                 await _send_text(f"🚫 <b>{ev['name']}</b> · сделка отменена по правилу D FVG: {bo_dfvg.STATUS[tr['status']]}{' — ' + why if why else ''}", ev.get("fvg_message_id"))
         elif nt in ("fill", "no_fill"):
+            if nt == "no_fill":
+                import autotrade
+                await autotrade.app_exit("bo", ev["id"], "cancel", "лимитка не исполнена в приложении")
             await _send_text(f"{'✅ Лимитка исполнена' if nt == 'fill' else '⌛ Лимитка не исполнена — сделки нет'} · <b>{ev['name']}</b> "
                              f"{tr['direction'].upper()} <code>{fp(tr['entry'])}</code>", ev.get("fvg_message_id"))
         else:
             head = {"tp": "🎯 Тейк", "sl": "⛔ Стоп", "timeout": "⌛ Закрыто по времени"}[nt]
+            if nt == "timeout":
+                import autotrade
+                await autotrade.app_exit("bo", ev["id"], "close", "закрыто приложением по времени")
             mark = " (вы вошли)" if ev.get("user") == "entered" else ""
             if nt == "sl" and abs(tr["result_r"]) < 0.05:
                 head = "🛡 Безубыток"

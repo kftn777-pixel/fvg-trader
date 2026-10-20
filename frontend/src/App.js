@@ -11,6 +11,7 @@ import Settings from "@/pages/Settings";
 import PineScript from "@/pages/PineScript";
 import SelfAnalysis from "@/pages/SelfAnalysis";
 import Breakouts from "@/pages/Breakouts";
+import Autotrade from "@/pages/Autotrade";
 
 function App() {
   useEffect(() => { document.documentElement.classList.add("dark"); }, []);
@@ -23,6 +24,7 @@ function App() {
             <Route path="/journal" element={<Journal />} />
             <Route path="/stats" element={<Statistics />} />
             <Route path="/breakouts" element={<Breakouts />} />
+            <Route path="/autotrade" element={<Autotrade />} />
             <Route path="/self" element={<SelfAnalysis />} />
             <Route path="/import" element={<ImportCsv />} />
             <Route path="/settings" element={<Settings />} />

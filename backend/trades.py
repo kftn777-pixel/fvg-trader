@@ -170,6 +170,8 @@ async def process_event(p: dict):
             mid = await notify(setup_text(tr) + (f"\n{vt}" if vt else ""), markup=tg.decision_keyboard(tr["id"]))
             if mid:
                 await db.trades.update_one({"id": tr["id"]}, {"$set": {"tg_message_id": mid, "tg_chat_id": await _chat()}})
+                import autotrade
+                await autotrade.auto("main", tr["id"])
                 if vt:
                     img = await vision.snap_for(sym, tr["vision"]["t"], tr)
                     if img:
@@ -200,6 +202,8 @@ async def process_event(p: dict):
                     "outcome": ev, "closed_time": _t(p["bar_time"])})
     elif ev in ("cancel", "gap_skip"):
         upd.update({"status": "cancelled", "cancel_reason": p.get("reason") or ev, "closed_time": _t(p["bar_time"])})
+        import autotrade
+        await autotrade.app_exit("main", tr["id"], "cancel", f"отменено приложением: {p.get('reason') or ev}")
     await db.trades.update_one({"id": tr["id"]}, {"$set": upd, "$push": {"events": {"event": ev, "time": _t(p["bar_time"]), "price": price}}})
     if tr["status"] in ACTIVE and not s["paused"]:
         extra = f"\nРезультат: <b>{upd['result_r']:+.2f}R</b>" if "result_r" in upd else (f"\nНовый стоп: <b>{fmt(price, tr['symbol'])}</b>" if ev == "trail" else "")
@@ -252,6 +256,9 @@ async def handle_tg_update(u):
         return
     _, decision, tid = cb["data"].split(":", 2)
     r = await db.trades.update_one({"id": tid}, {"$set": {"user_decision": decision, "decided_via": "telegram", "decided_at": now_iso()}})
+    if r.matched_count and decision == "took":
+        import autotrade
+        await autotrade.on_main(tid, "manual")
     text = "Записано: " + ("взял" if decision == "took" else "пропустил") if r.matched_count else "Сделка не найдена"
     try:
         await tg.answer_callback(cb["id"], text)

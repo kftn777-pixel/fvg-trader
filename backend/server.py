@@ -41,6 +41,10 @@ import trade_review as trv
 import mt5report
 import vision
 import instruments
+import autotrade
+from fastapi import Request
+from fastapi.responses import PlainTextResponse
+from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -188,6 +192,8 @@ async def set_decision(tid: str, d: Decision):
     r = await db.trades.update_one({"id": tid}, {"$set": d.model_dump()})
     if not r.matched_count:
         raise HTTPException(404, "not found")
+    if d.user_decision == "took":
+        await autotrade.on_main(tid, "manual")
     return await get_trade(tid)
 
 
@@ -1370,6 +1376,94 @@ async def instruments_toggle(scope: Literal["main", "bo"], group: Literal["indic
         if body.on and not await db.breakouts.find_one({"symbol": {"$in": syms}, "backfill": True}, {"_id": 1}):
             bg.add_task(bo.rebuild, 3000, syms)
     return await instruments_state()
+
+
+@api.get("/ea/poll")
+async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0):
+    txt = await autotrade.poll(token, account, balance, equity, open_oids, dd)
+    if txt is None:
+        raise HTTPException(403, "bad token")
+    return PlainTextResponse(txt)
+
+
+@api.post("/ea/report")
+async def ea_report(request: Request):
+    f = {k: v[0] for k, v in parse_qs((await request.body()).decode("utf-8", "ignore")).items()}
+    ok = await autotrade.report(f.get("token", ""), f.get("oid", ""), f.get("status", ""), f.get("ticket", ""),
+                                float(f.get("price") or 0), float(f.get("lots") or 0), f.get("note", ""))
+    if not ok:
+        raise HTTPException(403, "bad token")
+    return PlainTextResponse("OK")
+
+
+class AutoCfg(BaseModel):
+    enabled: Optional[bool] = None
+    full_auto: Optional[bool] = None
+    risk_pct: Optional[float] = Field(None, gt=0, le=5)
+    max_open: Optional[int] = Field(None, ge=1, le=50)
+    daily_loss_pct: Optional[float] = Field(None, gt=0, le=50)
+    sources: Optional[dict] = None
+    suffix: Optional[str] = None
+    symbol_map: Optional[dict] = None
+    demo_ok: Optional[bool] = None
+
+
+@api.get("/autotrade/state")
+async def autotrade_state():
+    return await autotrade.state()
+
+
+@api.put("/autotrade/config")
+async def autotrade_cfg(body: AutoCfg):
+    return await autotrade.save({k: v for k, v in body.model_dump().items() if v is not None})
+
+
+@api.post("/autotrade/halt")
+async def autotrade_halt(body: GroupToggle):
+    return await autotrade.halt(body.on)
+
+
+@api.post("/autotrade/token")
+async def autotrade_token():
+    import secrets
+    return await autotrade.save({"token": secrets.token_urlsafe(18)})
+
+
+@api.post("/autotrade/cancel/{oid}")
+async def autotrade_cancel(oid: str):
+    o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0})
+    if not o:
+        raise HTTPException(404, "нет ордера")
+    await autotrade.app_exit(o["source"], o["ref"], "close", "закрыто вручную из приложения")
+    return {"ok": True}
+
+
+class TestOrder(BaseModel):
+    symbol: str = "EURUSD"
+
+
+@api.post("/autotrade/test")
+async def autotrade_test(body: TestOrder):
+    """Safe pending BUY LIMIT 3% below price to verify the bridge on a demo account."""
+    c = await autotrade.config()
+    if not c["enabled"]:
+        raise HTTPException(422, "включите автоторговлю")
+    h4, _ = await get_candles(body.symbol, "H4", 50)
+    px = h4[-1]["c"]
+    o = await autotrade._enqueue("test", new_id(), body.symbol, f"ТЕСТ {body.symbol}", "long", "limit", px * 0.97, px * 0.96, px * 0.99, 0, "test")
+    if not o:
+        raise HTTPException(422, "не поставлено: лимит открытых сделок или стоп")
+    return o
+
+
+@api.get("/autotrade/ea.mq5")
+async def autotrade_ea(url: str):
+    c = await autotrade.config()
+    src = (ROOT / "mql5" / "FVG_Bybit_Bridge.mq5").read_text(encoding="utf-8")
+    u = urlparse(url)
+    src = src.replace("{{URL}}", url.rstrip("/")).replace("{{TOKEN}}", c["token"]).replace("{{HOST}}", f"{u.scheme}://{u.netloc}")
+    return Response(src.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="FVG_Bybit_Bridge.mq5"'})
 
 
 @app.get("/health")
