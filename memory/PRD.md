@@ -233,3 +233,13 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - UI: components/autotrade/EaConnect.jsx; components/sync/{SyncKey,SyncPull,SectionList,Fingerprint}.jsx; DataSyncPanel rewritten.
 - Tests: backend/tests/test_autotrade.py (v2), test_datasync.py, test_mt5_compare.py, conftest.py (snapshot), ui_snap.py, manual_ea_sim.py. Run serially with -n 0.
 - NEXT (user approved): second execution mode "API Bybit" (V5 TradFi perpetuals: stocks TSLAUSDT…, ETF SPYUSDT/QQQUSDT, commodities XAUUSDT/XAGUSDT/CLUSDT/BZUSDT, forex EURUSDUSDT…) alongside MT5. Bybit TradFi CFDs are MT5-only (not in V5 API).
+
+## 2026-06 — Bybit API executor hardening (iteration 28 → 29 fixes)
+- Executor can no longer brick: bybit_symbol/levels saved with 'sent'; 'sent' orders verified via realtime/history by orderLinkId (fallback: open position)
+- Per-order error isolation (bad leverage/ticker rejects only that order; network errors keep it queued)
+- SOCKS5 proxy supported (socksio==1.0.0 added to requirements.txt); any request exception -> readable error
+- MT5 poll ignores Bybit orders/commands and vice versa; executor switch returns 409 while current executor has active orders (user choice)
+- Daily stop enforced server-side for Bybit (MSK start-of-day balance); margin mode applied on first successful connection
+- UI: Bybit wording/subtitle/hints, hidden MT5-only fields, Bybit symbol + rescaled levels in orders table, leverage clamp, readable 422 errors
+- Tests: tests/test_bybit_exec.py (14), tests/test_bybit_exec_iter29.py (20), tests/test_bybit_api.py (20), tests/test_autotrade.py (25) — run modules separately with -n 0
+- Backlog: P1 real-account toggle for Bybit API; P3 forward-test monitoring

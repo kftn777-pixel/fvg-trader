@@ -211,7 +211,7 @@ async def _day(c, w):
     """Daily stop shared with the EA: equity below the MSK start-of-day balance by daily_loss_pct blocks new entries."""
     st = await db.ea_state.find_one({"_id": "bybit"}, {"_id": 0}) or {}
     today = datetime.now(at.MSK).strftime("%Y-%m-%d")
-    if st.get("day") != today or not st.get("day_start"):
+    if st.get("day") != today or "day_start" not in st:
         st.update(day=today, day_start=w["balance"])
     start = st["day_start"]
     st["dd_halt"] = bool(start) and w["equity"] < start * (1 - c["daily_loss_pct"] / 100)
@@ -265,7 +265,13 @@ async def place(cfg, o, equity, active_syms):
 
 
 async def _open(cfg):
-    orders = (await call(cfg, "GET", "/v5/order/realtime", {"category": "linear", "settleCoin": "USDT", "limit": 50})).get("list", [])
+    orders, cur = [], ""
+    while True:
+        res = await call(cfg, "GET", "/v5/order/realtime", {"category": "linear", "settleCoin": "USDT", "limit": 50, **({"cursor": cur} if cur else {})})
+        orders += res.get("list", [])
+        cur = res.get("nextPageCursor") or ""
+        if not cur:
+            break
     pos = (await call(cfg, "GET", "/v5/position/list", {"category": "linear", "settleCoin": "USDT", "limit": 200})).get("list", [])
     return {x.get("orderLinkId") for x in orders}, {p["symbol"]: p for p in pos if float(p.get("size") or 0) > 0}
 
@@ -301,6 +307,9 @@ async def _verify_sent(cfg, o, open_ids, pos):
         p = pos.get(o["bybit_symbol"])
         return await at._set(o["oid"], "filled", f"позиция открыта на Bybit: {o['bybit_symbol']}", ticket=x.get("orderId", ""),
                              **({"fill_price": float(p["avgPrice"])} if p else {}))
+    p = pos.get(o["bybit_symbol"])
+    if not x and o["type"] == "market" and p:
+        return await at._set(o["oid"], "filled", f"позиция открыта на Bybit: {o['bybit_symbol']}", fill_price=float(p["avgPrice"]))
     why = x.get("rejectReason") or s
     await _reject(o, f"Bybit не подтвердил ордер{f' ({why})' if why and why != 'EC_NoError' else ''}")
 
