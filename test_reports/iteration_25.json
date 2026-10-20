@@ -1,0 +1,32 @@
+{
+  "summary": "Checked the deploy fix (torch removed, ResNet-18 inference via ONNX Runtime). All 8 tests in the rewritten test_deploy_requirements.py pass. The requirements.txt check passed: no torch/torchvision/+cpu/index-url lines, and onnxruntime==1.31.0 (plus onnx==1.23.2) is pinned. The pip freeze of the venv has no torch, and `import torch` in /root/.venv gives ModuleNotFoundError. vision_resnet.load() returns an onnxruntime InferenceSession. predict_imgs returns probabilities in [0,1], and torch never shows up in sys.modules during load/predict. /api/health returns 200. Public /health returns 200 but serves the frontend HTML; this is expected because ingress only sends /api to the backend, and localhost:8001/health is 200. /api/vision/state has arch=resnet, resnet_file=true, resnet_trainable=true and main.levels.mode=mark. /api/vision/example/main/0?arch=resnet returns a valid PNG. Simulating prod by pointing TORCH_DIR at a missing path makes trainable() return False, so the train-resnet endpoint takes the 422 path. The /stats UI shows vision-main-panel and the vision-main-scan table, vision-main-arch-resnet is highlighted as active (blue border/bg), and there were no page errors. No trainings were started and no settings were changed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/vision/state (vision_resnet.trainable)", "issue": "trainable() actually runs `import torch` from /root/torchlib in the live backend worker on every state call. /proc/<worker>/maps shows libtorch.so/libtorch_cpu.so loaded in the uvicorn worker (pid 60207). Predictions don't use torch, but this adds hundreds of MB of RSS and a slow first call in preview. On prod it is harmless (the import fails fast). Suggestion: use importlib.util.find_spec('torch') with sys.path including TORCH_DIR, or check os.path.isdir(TORCH_DIR + '/torch'), and import torch only inside train/save."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/stats vision arch buttons", "issues": ["The active arch state is shown only by color (no aria-pressed); minor accessibility/testability gap"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_deploy_requirements.py", "/app/test_reports/pytest/pytest_iter25.xml"],
+  "action_items": [
+    "Optional: make vision_resnet.trainable() a lightweight check (find_spec / dir exists) instead of importing torch in the server process",
+    "Optional: models/resnet18_imagenet.pth (45MB) is only needed for training (preview); consider whether shipping it to prod is needed"
+  ],
+  "critical_code_review_comments": [
+    "trainable() importing torch inside the request path (it runs in to_thread, but the module stays loaded in the worker) — see minor issue",
+    "The torch fallback branch in predict_imgs is reachable only during training; fine"
+  ],
+  "updated_files": ["/app/backend/tests/test_deploy_requirements.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "test_deploy_requirements.py now asserts: no torch in requirements or venv, onnxruntime pinned, ONNX load+predict works with no torch in sys.modules, and the vision state/example endpoints. Torch for training lives in /root/torchlib (preview only). Do not start train/train-resnet/rescore.",
+  "test_credentials": "none required"
+}

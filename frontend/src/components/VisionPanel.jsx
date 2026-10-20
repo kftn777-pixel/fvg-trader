@@ -162,7 +162,7 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
       <div className="flex flex-wrap items-center gap-2 mb-4" data-testid={`vision-${kind}-arch`}>
         <span className="text-xs text-neutral-500 mr-1">Модель в фильтре и Telegram:</span>
         {Object.entries(d.archs).map(([a, l]) => (
-          <button key={a} data-testid={`vision-${kind}-arch-${a}`} disabled={!models[a] || (a === "resnet" && !d.resnet_file)} onClick={() => setArch(a)}
+          <button key={a} data-testid={`vision-${kind}-arch-${a}`} aria-pressed={d.arch === a} disabled={!models[a] || (a === "resnet" && !d.resnet_file)} onClick={() => setArch(a)}
             className={`h-8 px-3 text-xs border transition-colors duration-150 disabled:opacity-40 ${d.arch === a ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] text-neutral-400 hover:text-white"}`}>{l}</button>
         ))}
         <span className="text-xs text-neutral-500 ml-4 mr-1">Режим:</span>

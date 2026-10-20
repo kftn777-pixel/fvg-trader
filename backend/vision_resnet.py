@@ -25,11 +25,7 @@ def _torch():
 
 
 def trainable():
-    try:
-        _torch()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    return os.path.isdir(os.path.join(TORCH_DIR, "torch")) or "torch" in sys.modules
 
 
 def _build(pretrained=True):
