@@ -167,7 +167,7 @@ async def call(cfg, method, path, params=None, body=None, signed=True):
     except Exception as e:  # noqa: BLE001 - bad proxy URL, unsupported scheme, etc.
         raise BybitError(-1, f"не удалось подключиться к Bybit{via}: {e.__class__.__name__}: {e}") from e
     if r.status_code in (403, 451) and "country" in r.text.lower():
-        raise BybitError(-2, "Bybit блокирует страну, откуда идёт запрос — укажите прокси в разрешённой стране" if not cfg["proxy"]
+        raise BybitError(-2, "Прокси не указан: Bybit блокирует страну сервера приложения — вставьте адрес прокси (VPS в Германии или Нидерландах) и нажмите «Сохранить»" if not cfg["proxy"]
                          else "Bybit блокирует страну прокси — нужен VPS в другой стране")
     try:
         d = r.json()

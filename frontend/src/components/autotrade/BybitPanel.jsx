@@ -8,7 +8,7 @@ import { Checklist, TestOrder } from "@/components/autotrade/EaConnect";
 
 const inp = "h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-xs text-white outline-none focus:border-[#3b82f6]";
 const money = (x) => (x == null ? "—" : Number(x).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-const PROXY_CMD = "sudo apt update && sudo apt install -y tinyproxy && sudo sed -i 's/^Allow /#Allow /' /etc/tinyproxy/tinyproxy.conf && echo \"BasicAuth fvg ВАШ_ПАРОЛЬ\" | sudo tee -a /etc/tinyproxy/tinyproxy.conf && sudo systemctl restart tinyproxy";
+const PROXY_CMD = "sudo apt update && sudo apt install -y tinyproxy && sudo sed -i 's/^Allow /#Allow /' /etc/tinyproxy/tinyproxy.conf && echo \"BasicAuth fvg ВАШ_ПАРОЛЬ\" | sudo tee -a /etc/tinyproxy/tinyproxy.conf && sudo systemctl restart tinyproxy && (sudo ufw allow 8888/tcp || true)";
 
 const Status = ({ b }) => {
   const st = b.state || {};

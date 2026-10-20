@@ -250,3 +250,4 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - etf_compare.py: index signals (engine + W-breakouts) replayed on SPY/QQQ/DIA/IWM (TradingView H1, regular session) with scaled levels; POST /api/backtest/etf/run, GET /api/backtest/etf; panel on /stats
 - Old queue (4 stale tests + GBPJPY) cancelled before live Bybit check
 - Pending: live demo check once user enters proxy + demo key (Автоторговля → API Bybit) and says «готово»
+- 2026-06: Live demo check BLOCKED on user's VPS proxy (demo key saved, executor=bybit, full_auto turned OFF for the test, semi-auto on). No-proxy error text now explicit; tinyproxy command also opens ufw 8888. Next: when proxy saved -> /autotrade/bybit/check, test order EURUSD, cancel via table, verify checklist, then user re-enables full auto.
