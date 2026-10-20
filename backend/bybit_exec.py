@@ -1,4 +1,4 @@
-"""Bybit V5 executor for TradFi USDT perpetuals, via the user's HTTP proxy (Bybit blocks the server's country).
+"""Bybit V5 executor for TradFi USDT perpetuals, via the user's HTTP/SOCKS5 proxy (Bybit blocks the server's country).
 Works the shared ea_orders / ea_commands queue instead of the MT5 EA when autotrade.executor == 'bybit'."""
 import asyncio
 import hashlib
@@ -15,10 +15,12 @@ from core import db, now_iso, get_settings, save_settings
 log = logging.getLogger(__name__)
 URLS = {"demo": "https://api-demo.bybit.com", "real": "https://api.bybit.com"}
 DEFAULT = {"env": "demo", "key": "", "secret": "", "proxy": "", "margin": "cross", "leverage": 5}
+MARGIN = {"cross": "REGULAR_MARGIN", "isolated": "ISOLATED_MARGIN"}
 INDEX_ETF = {"US500": "SPYUSDT", "NAS100": "QQQUSDT", "US30": "DIAUSDT", "US2000": "IWMUSDT"}
 COMMODITY = {"XAUUSD": "XAUUSDT", "XAGUSD": "XAGUSDT", "USOIL": "CLUSDT", "UKOIL": "BZUSDT", "NGAS": "NGUSDT", "COPPER": "HGUSDT",
              "XPTUSD": "XPTUSDT", "XPDUSD": "XPDUSDT"}
 TYPES = ("stock", "ETF", "commodity", "forex")
+LIVE = ["sent", "placed", "filled"]
 RET = {10003: "API-ключ неверный или не для этого режима (демо-ключ создаётся в Demo Trading)", 10004: "неверная подпись — проверьте секрет",
        10005: "у ключа нет права на торговлю", 10006: "слишком частые запросы", 10002: "часы сервера расходятся с Bybit",
        33004: "срок действия ключа истёк", 110007: "недостаточно средств (маржи)", 110094: "объём меньше минимального",
@@ -30,12 +32,13 @@ _lock = asyncio.Lock()
 
 
 class BybitError(Exception):
+    """code > 0: Bybit refused this request; code < 0: no answer (network, proxy, geo-block) — outcome unknown."""
     def __init__(self, code, msg):
         super().__init__(msg)
         self.code, self.msg = code, msg
 
     def text(self):
-        return f"{RET.get(self.code, self.msg)} (Bybit {self.code})" if self.code and self.code > 0 else self.msg
+        return f"{RET.get(self.code, self.msg)} (Bybit {self.code})" if self.code > 0 else self.msg
 
 
 async def config():
@@ -62,14 +65,10 @@ async def save(patch):
     patch = {k: v for k, v in patch.items() if v is not None and not (k in ("secret", "key") and v == "") and not (k == "proxy" and "***" in v)}
     c = {**cur, **patch}
     await save_settings({"bybit": c})
-    warn = None
-    if "margin" in patch and patch["margin"] != cur["margin"] and c["key"]:
-        try:
-            await call(c, "POST", "/v5/account/set-margin-mode", body={"setMarginMode": "REGULAR_MARGIN" if c["margin"] == "cross" else "ISOLATED_MARGIN"})
-        except BybitError as e:
-            warn = f"режим маржи не изменён на Bybit: {e.text()}"
+    if any(c[k] != cur[k] for k in ("margin", "key", "env")):
+        await db.ea_state.update_one({"_id": "bybit"}, {"$unset": {"margin_set": "", "margin_error": ""}})
     _lev.clear()
-    return c, warn
+    return c
 
 
 async def call(cfg, method, path, params=None, body=None, signed=True):
@@ -81,13 +80,16 @@ async def call(cfg, method, path, params=None, body=None, signed=True):
         pre = ts + cfg["key"] + "5000" + (str(q) if method == "GET" else text)
         h.update({"X-BAPI-API-KEY": cfg["key"], "X-BAPI-TIMESTAMP": ts, "X-BAPI-RECV-WINDOW": "5000",
                   "X-BAPI-SIGN": hmac.new(cfg["secret"].encode(), pre.encode(), hashlib.sha256).hexdigest()})
+    via = " через прокси" if cfg["proxy"] else ""
     try:
         async with httpx.AsyncClient(base_url=URLS[cfg["env"]], timeout=15, proxy=cfg["proxy"] or None) as cl:
             r = await cl.request(method, path, params=q if method == "GET" else None, content=text or None, headers=h)
     except httpx.ProxyError as e:
         raise BybitError(-1, f"прокси не отвечает или не принял логин/пароль: {e.__class__.__name__}") from e
     except httpx.HTTPError as e:
-        raise BybitError(-1, f"нет связи с Bybit{' через прокси' if cfg['proxy'] else ''}: {e.__class__.__name__}") from e
+        raise BybitError(-1, f"нет связи с Bybit{via}: {e.__class__.__name__}") from e
+    except Exception as e:  # noqa: BLE001 - bad proxy URL, unsupported scheme, etc.
+        raise BybitError(-1, f"не удалось подключиться к Bybit{via}: {e.__class__.__name__}: {e}") from e
     if r.status_code in (403, 451) and "country" in r.text.lower():
         raise BybitError(-2, "Bybit блокирует страну, откуда идёт запрос — укажите прокси в разрешённой стране" if not cfg["proxy"]
                          else "Bybit блокирует страну прокси — нужен VPS в другой стране")
@@ -95,9 +97,10 @@ async def call(cfg, method, path, params=None, body=None, signed=True):
         d = r.json()
     except ValueError as e:
         raise BybitError(-3, f"Bybit ответил кодом {r.status_code}") from e
-    if d.get("retCode") != 0:
-        raise BybitError(d.get("retCode"), d.get("retMsg") or "ошибка Bybit")
-    return d["result"]
+    code = d.get("retCode") if isinstance(d, dict) else None
+    if code != 0:
+        raise BybitError(code if isinstance(code, int) and code > 0 else -3, (d.get("retMsg") if isinstance(d, dict) else "") or "ошибка Bybit")
+    return d.get("result") or {}
 
 
 async def specs(cfg, force=False):
@@ -135,6 +138,14 @@ def _px(x, tick):
     return _q(x, tick, rounding="ROUND_HALF_UP")
 
 
+def _num(x):
+    return format(Decimal(str(x)).normalize(), "f")
+
+
+def _decimals(tick):
+    return max(0, -Decimal(str(tick)).normalize().as_tuple().exponent)
+
+
 async def _app_price(app_sym):
     from candles import get_candles
     try:
@@ -166,12 +177,12 @@ async def _state(**kw):
 
 
 async def _reject(o, text):
-    await at._set(o["oid"], "rejected", text, raw_error=text)
-    await _state(last_error={"at": now_iso(), "text": text, "symbol": o["symbol"]})
+    await at._set(o["oid"], "rejected", text, raw_error=text, bybit=True)
+    await _state(last_error={"at": now_iso(), "text": text, "symbol": o.get("bybit_symbol") or o["symbol"]})
 
 
 async def _leverage(cfg, sym, sp):
-    lev = str(min(float(cfg["leverage"]), float(sp["max_lev"])))
+    lev = _num(min(Decimal(str(cfg["leverage"])), Decimal(str(sp["max_lev"]))))
     if _lev.get(sym) == lev:
         return
     try:
@@ -182,7 +193,34 @@ async def _leverage(cfg, sym, sp):
     _lev[sym] = lev
 
 
+async def _margin(cfg, st):
+    """Account margin mode is applied once per key/mode, on the first tick that reaches Bybit."""
+    if st.get("margin_set") == cfg["margin"]:
+        return
+    err = ""
+    try:
+        await call(cfg, "POST", "/v5/account/set-margin-mode", body={"setMarginMode": MARGIN[cfg["margin"]]})
+    except BybitError as e:
+        if e.code < 0:
+            raise
+        err = f"режим маржи не применён на Bybit: {e.text()}"
+    await _state(margin_set=cfg["margin"], margin_error=err)
+
+
+async def _day(c, w):
+    """Daily stop shared with the EA: equity below the MSK start-of-day balance by daily_loss_pct blocks new entries."""
+    st = await db.ea_state.find_one({"_id": "bybit"}, {"_id": 0}) or {}
+    today = datetime.now(at.MSK).strftime("%Y-%m-%d")
+    if st.get("day") != today or not st.get("day_start"):
+        st.update(day=today, day_start=w["balance"])
+    start = st["day_start"]
+    st["dd_halt"] = bool(start) and w["equity"] < start * (1 - c["daily_loss_pct"] / 100)
+    await _state(day=today, day_start=start, dd_halt=st["dd_halt"])
+    return st
+
+
 async def place(cfg, o, equity, active_syms):
+    """Returns the Bybit symbol the order now occupies, or None when it was rejected."""
     sp_all = await specs(cfg)
     sym = bybit_symbol(o["app_symbol"], sp_all)
     if not sym:
@@ -191,10 +229,12 @@ async def place(cfg, o, equity, active_syms):
         return await _reject(o, f"по {sym} уже есть позиция или ордер (на Bybit одна позиция на инструмент)")
     sp = sp_all[sym]
     last = await _last(cfg, sym)
-    app_px = await _app_price(o["app_symbol"])
-    if not app_px and sp["type"] == "ETF":
-        return await _reject(o, "нет цены инструмента в приложении для пересчёта уровней в ETF")
-    k = last / app_px if app_px else 1.0
+    k = 1.0
+    if sp["type"] == "ETF":
+        app_px = await _app_price(o["app_symbol"])
+        if not app_px:
+            return await _reject(o, "нет цены инструмента в приложении для пересчёта уровней в ETF")
+        k = last / app_px
     long_ = o["direction"] == "long"
     entry = last if o["type"] == "market" else o["entry"] * k
     sl, tp = o["sl"] * k, o["tp"] * k
@@ -210,15 +250,18 @@ async def place(cfg, o, equity, active_syms):
             "stopLoss": _px(sl, sp["tick"]), "tpOrderType": "Market", "slOrderType": "Market"}
     if o["type"] != "market":
         body.update(price=_px(entry, sp["tick"]), timeInForce="GTC")
-    await at._set(o["oid"], "sent", f"отправлено в Bybit: {sym}", sent_at=datetime.now(timezone.utc).timestamp(), bybit=True)
+    lv = {"bybit_symbol": sym, "ratio": round(k, 6), "lots": float(qty), "b_entry": float(body.get("price") or entry), "b_sl": float(body["stopLoss"]),
+          "b_tp": float(body["takeProfit"]), "b_be": (o.get("be_at") or 0) * k, "b_digits": _decimals(sp["tick"])}
+    await at._set(o["oid"], "sent", f"отправлено в Bybit: {sym}", sent_at=datetime.now(timezone.utc).timestamp(), bybit=True, **lv)
     try:
         res = await call(cfg, "POST", "/v5/order/create", body=body)
     except BybitError as e:
+        if e.code < 0:
+            raise
         return await _reject(o, e.text())
     st = "filled" if o["type"] == "market" else "placed"
-    extra = {"ticket": res.get("orderId", ""), "lots": float(qty), "bybit_symbol": sym, "ratio": round(k, 6), "b_entry": float(body.get("price") or entry),
-             "b_sl": float(body["stopLoss"]), "b_tp": float(body["takeProfit"]), "b_be": (o.get("be_at") or 0) * k}
-    await at._set(o["oid"], st, f"{'позиция открыта' if st == 'filled' else 'лимитка поставлена'} на Bybit: {sym} {qty}", **extra)
+    await at._set(o["oid"], st, f"{'позиция открыта' if st == 'filled' else 'лимитка поставлена'} на Bybit: {sym} {qty}", ticket=res.get("orderId", ""))
+    return sym
 
 
 async def _open(cfg):
@@ -227,10 +270,15 @@ async def _open(cfg):
     return {x.get("orderLinkId") for x in orders}, {p["symbol"]: p for p in pos if float(p.get("size") or 0) > 0}
 
 
+def _mine(o, x):
+    size, lots = float(x.get("closedSize") or 0), float(o.get("lots") or 0)
+    return not size or not lots or abs(size - lots) <= 1e-9 * max(size, lots)
+
+
 async def _pnl(cfg, o):
     t0 = int(datetime.fromisoformat(o["created_at"]).timestamp() * 1000)
     res = await call(cfg, "GET", "/v5/position/closed-pnl", {"category": "linear", "symbol": o["bybit_symbol"], "startTime": t0, "limit": 50})
-    rows = [x for x in res.get("list", []) if x.get("orderId") not in (o.get("close_deals") or [])]
+    rows = [x for x in res.get("list", []) if x.get("orderId") not in (o.get("close_deals") or []) and _mine(o, x)]
     if not rows:
         return False
     for x in rows:
@@ -238,10 +286,31 @@ async def _pnl(cfg, o):
     return True
 
 
+async def _verify_sent(cfg, o, open_ids, pos):
+    """Order whose create call was interrupted (restart, timeout): look it up on Bybit by orderLinkId."""
+    if not o.get("bybit_symbol"):
+        return await at._set(o["oid"], "rejected", "ордер не дошёл до Bybit")
+    if o["oid"] in open_ids:
+        return await at._set(o["oid"], "placed", f"лимитка поставлена на Bybit: {o['bybit_symbol']}")
+    h = (await call(cfg, "GET", "/v5/order/history", {"category": "linear", "orderLinkId": o["oid"], "limit": 1})).get("list") or []
+    x = h[0] if h else {}
+    s = x.get("orderStatus", "")
+    if s in ("New", "Untriggered"):
+        return await at._set(o["oid"], "placed", f"лимитка поставлена на Bybit: {o['bybit_symbol']}", ticket=x.get("orderId", ""))
+    if s in ("Filled", "PartiallyFilled", "PartiallyFilledCanceled"):
+        p = pos.get(o["bybit_symbol"])
+        return await at._set(o["oid"], "filled", f"позиция открыта на Bybit: {o['bybit_symbol']}", ticket=x.get("orderId", ""),
+                             **({"fill_price": float(p["avgPrice"])} if p else {}))
+    why = x.get("rejectReason") or s
+    await _reject(o, f"Bybit не подтвердил ордер{f' ({why})' if why and why != 'EC_NoError' else ''}")
+
+
 async def reconcile(cfg):
     open_ids, pos = await _open(cfg)
+    async for o in db.ea_orders.find({"bybit": True, "status": "sent"}, {"_id": 0}):
+        await _verify_sent(cfg, o, open_ids, pos)
     async for o in db.ea_orders.find({"bybit": True, "status": {"$in": ["placed", "filled"]}}, {"_id": 0}):
-        p = pos.get(o["bybit_symbol"])
+        p = pos.get(o.get("bybit_symbol"))
         if o["status"] == "placed" and o["oid"] not in open_ids:
             if p:
                 await at._set(o["oid"], "filled", "лимитка исполнена — в позиции", fill_price=float(p["avgPrice"]))
@@ -261,32 +330,71 @@ async def reconcile(cfg):
                                                                             "stopLoss": p["avgPrice"], "positionIdx": 0})
                 await at._set(o["oid"], "filled", "стоп перенесён в безубыток на Bybit", be_done=True)
     day = datetime.fromtimestamp(time.time() - 86400, timezone.utc).isoformat()
-    async for o in db.ea_orders.find({"bybit": True, "status": "closed", "profit": None, "closed_at": {"$gte": day}}, {"_id": 0}):
+    async for o in db.ea_orders.find({"bybit": True, "status": "closed", "profit": None, "closed_at": {"$gte": day}, "bybit_symbol": {"$exists": True}}, {"_id": 0}):
         await _pnl(cfg, o)
     return pos
 
 
 async def _close(cfg, o, pos):
+    sym = o.get("bybit_symbol")
+    if not sym:
+        return
     if o["status"] in ("sent", "placed"):
         try:
-            await call(cfg, "POST", "/v5/order/cancel", body={"category": "linear", "symbol": o["bybit_symbol"], "orderLinkId": o["oid"]})
+            await call(cfg, "POST", "/v5/order/cancel", body={"category": "linear", "symbol": sym, "orderLinkId": o["oid"]})
         except BybitError as e:
             if e.code not in (110001, 170213):
                 raise
-    p = pos.get(o.get("bybit_symbol"))
+    p = pos.get(sym)
     if o["status"] == "filled" and p:
-        await call(cfg, "POST", "/v5/order/create", body={"category": "linear", "symbol": p["symbol"], "side": "Sell" if p["side"] == "Buy" else "Buy",
-                                                         "orderType": "Market", "qty": p["size"], "reduceOnly": True, "positionIdx": 0})
+        try:
+            await call(cfg, "POST", "/v5/order/create", body={"category": "linear", "symbol": sym, "side": "Sell" if p["side"] == "Buy" else "Buy",
+                                                             "orderType": "Market", "qty": p["size"], "reduceOnly": True, "positionIdx": 0})
+        except BybitError as e:
+            if e.code != 110017:
+                raise
 
 
 async def commands(cfg, pos):
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
-        q = {"bybit": True, "status": {"$in": ["sent", "placed", "filled"]}}
-        q.update({} if cmd["oid"] == "*" else {"oid": cmd["oid"]})
-        async for o in db.ea_orders.find(q, {"_id": 0}):
-            await _close(cfg, o, pos)
+        if cmd["oid"] != "*" and not await db.ea_orders.find_one({"oid": cmd["oid"], "bybit": True}, {"_id": 1}):
+            continue
+        q = {"bybit": True, "status": {"$in": LIVE}, **({} if cmd["oid"] == "*" else {"oid": cmd["oid"]})}
+        try:
+            async for o in db.ea_orders.find(q, {"_id": 0}):
+                await _close(cfg, o, pos)
+        except BybitError as e:
+            if e.code < 0:
+                raise
+            await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": e.text()}})
+            await _state(last_error={"at": now_iso(), "text": f"команда «закрыть» не выполнена: {e.text()}", "symbol": ""})
+            continue
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
         await at._cmd_done(cmd["id"], cmd["action"], who="Bybit")
+
+
+async def _queue(cfg, c, equity, dd):
+    active = {o.get("bybit_symbol") async for o in db.ea_orders.find({"bybit": True, "status": {"$in": LIVE}}, {"bybit_symbol": 1})}
+    async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
+        if not c["enabled"] and o["source"] != "test":
+            continue
+        if dd:
+            await _reject(o, f"достигнут дневной стоп {c['daily_loss_pct']}% — новые входы заблокированы до завтра (МСК)")
+            continue
+        try:
+            sym = await place(cfg, o, equity, active)
+        except BybitError as e:
+            if e.code < 0:
+                raise
+            sym = await _reject(o, e.text())
+        except Exception as e:  # noqa: BLE001 - one bad order must not stall the queue
+            log.exception("bybit place %s failed", o["oid"])
+            cur = await db.ea_orders.find_one({"oid": o["oid"]}, {"_id": 0, "status": 1, "bybit_symbol": 1}) or {}
+            if cur.get("status") == "queued":
+                await _reject(o, f"внутренняя ошибка при постановке: {e.__class__.__name__}")
+            sym = cur.get("bybit_symbol") if cur.get("status") == "sent" else None
+        if sym:
+            active.add(sym)
 
 
 async def tick():
@@ -300,15 +408,13 @@ async def tick():
         try:
             w = await _wallet(cfg)
             await _state(at=now_iso(), error="", account=f"Bybit {cfg['env']}", mode="demo" if cfg["env"] == "demo" else "real", currency="USDT", **w)
+            st = await _day(c, w)
+            await _margin(cfg, st)
             pos = await reconcile(cfg)
             await commands(cfg, pos)
             await at.cancel_stale_tests("связи с Bybit")
             if not c["halted"]:
-                active = {o["bybit_symbol"] async for o in db.ea_orders.find({"bybit": True, "status": {"$in": ["sent", "placed", "filled"]}}, {"bybit_symbol": 1})}
-                async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
-                    if c["enabled"] or o["source"] == "test":
-                        await place(cfg, o, w["equity"], active)
-                        active.add(bybit_symbol(o["app_symbol"], _spec["map"]))
+                await _queue(cfg, c, w["equity"], st["dd_halt"])
         except BybitError as e:
             await _state(error=e.text(), at_try=now_iso())
 
@@ -324,6 +430,8 @@ async def check():
             out.update(await _wallet(cfg))
             await _state(at=now_iso(), error="", mode="demo" if cfg["env"] == "demo" else "real", currency="USDT", account=f"Bybit {cfg['env']}",
                          **{k: out[k] for k in ("balance", "equity", "available")})
+            await _margin(cfg, await db.ea_state.find_one({"_id": "bybit"}, {"_id": 0}) or {})
+            out["margin_error"] = ((await db.ea_state.find_one({"_id": "bybit"}, {"_id": 0, "margin_error": 1})) or {}).get("margin_error", "")
             out["ok"] = True
         else:
             out["error"] = "рыночные данные доступны; для торговли укажите API-ключ и секрет"

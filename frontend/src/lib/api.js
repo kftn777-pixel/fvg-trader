@@ -3,8 +3,11 @@ import axios from "axios";
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 export const api = axios.create({ baseURL: `${BACKEND_URL}/api` });
 
+const fmtDetail = (d) => (Array.isArray(d)
+  ? d.map((x) => (x?.msg ? `${(x.loc || []).filter((l) => l !== "body").join(".") || "поле"}: ${x.msg}` : JSON.stringify(x))).join("; ")
+  : JSON.stringify(d));
 export const errMsg = (e) => e?.response?.data?.detail
-  ? (typeof e.response.data.detail === "string" ? e.response.data.detail : JSON.stringify(e.response.data.detail))
+  ? (typeof e.response.data.detail === "string" ? e.response.data.detail : fmtDetail(e.response.data.detail))
   : e?.message || "Ошибка";
 
 export const STRATEGIES = ["S1", "S2", "S3", "R-C", "R-A"];

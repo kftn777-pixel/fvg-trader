@@ -55,6 +55,21 @@ async def save(patch):
     return c
 
 
+async def switch_blocked(new):
+    """Executor switch is refused while the current one still manages live orders (the other one cannot see them)."""
+    c = await config()
+    if not new or new == c["executor"]:
+        return None
+    mine = {"bybit": True} if c["executor"] == "bybit" else {"bybit": {"$ne": True}}
+    n = await db.ea_orders.count_documents({"status": {"$in": ["sent", "placed", "filled"]}, "foreign": {"$ne": True}, **mine})
+    if not n:
+        return None
+    who = "API Bybit" if c["executor"] == "bybit" else "советника MT5"
+    return (f"Переключение запрещено: у {who} активных ордеров и позиций — {n}. Закройте их (крестик в таблице или «Стоп всё») "
+            f"и дождитесь подтверждения; если связи нет — закройте вручную на {'Bybit' if c['executor'] == 'bybit' else 'терминале MT5'}, "
+            "статус обновится при следующей связи.")
+
+
 def _base(app_sym):
     import instruments
     return instruments.BYBIT.get(app_sym) or app_sym.split(":")[-1]
@@ -77,7 +92,8 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
         why = "disabled" if not c["enabled"] else None if c["sources"].get(source) else "source_off"
     if why:
         if via in ("manual", "auto"):
-            pre = "«Вошёл» не отправлено в MT5" if via == "manual" else "сигнал не отправлен в MT5"
+            dst = "Bybit" if c["executor"] == "bybit" else "MT5"
+            pre = f"«Вошёл» не отправлено в {dst}" if via == "manual" else f"сигнал не отправлен в {dst}"
             await _log(source, ref, app_sym, why, f"{pre}: {SKIP[why]}")
         return None
     if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}, "foreign": {"$ne": True}}, {"_id": 1}):
@@ -90,7 +106,7 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
-         "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди для EA"}]}
+         "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
 
@@ -187,9 +203,11 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
                 continue
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
-    async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}}, {"_id": 0, "oid": 1, "be_at": 1}):
+    async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "be_at": 1}):
         lines.append(f"MANAGE|{o['oid']}|{_f(o['be_at'])}")
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
+        if cmd["oid"] != "*" and await db.ea_orders.find_one({"oid": cmd["oid"], "bybit": True}, {"_id": 1}):
+            continue
         lines.append(f"CMD|{cmd['id']}|{cmd['oid']}|{cmd['action']}")
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
     return "\n".join(lines) + "\n"
@@ -201,7 +219,8 @@ async def _cmd_done(cid, note, who="EA"):
     if not cmd:
         return
     if cmd["oid"] == "*":
-        async for o in db.ea_orders.find({"status": {"$in": ["sent", "placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1}):
+        own = {"bybit": True} if who == "Bybit" else {"bybit": {"$ne": True}}
+        async for o in db.ea_orders.find({"status": {"$in": ["sent", "placed", "filled"]}, **own}, {"_id": 0, "oid": 1, "status": 1}):
             filled = o["status"] == "filled"
             await _set(o["oid"], "closed" if filled else "cancelled", f"Стоп всё: {'позиция закрыта' if filled else 'ордер снят'} ({who})",
                        cmd_done=True, **({"closed_at": now_iso()} if filled else {}))

@@ -21,6 +21,8 @@ const Status = ({ b }) => {
         <div data-testid="bb-last-sync">последняя синхронизация: {st.at ? fmtDate(st.at) : "ещё не было"}</div>
         <div data-testid="bb-balance">баланс {money(st.balance)} · средства {money(st.equity)} · свободно {money(st.available)} USDT</div>
       </div>
+      {st.dd_halt && <div data-testid="bb-dd-halt" className="flex items-start gap-2 text-xs mt-2 text-red-300"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />Дневной стоп достигнут — новые входы заблокированы до завтра (МСК).</div>}
+      {st.margin_error && <div data-testid="bb-margin-error" className="flex items-start gap-2 text-xs mt-2 text-amber-300"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{st.margin_error}</div>}
       {st.error && <div data-testid="bb-error" className="flex items-start gap-2 text-xs mt-2 text-red-300"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{st.error}</div>}
     </div>
   );
@@ -31,10 +33,11 @@ const Form = ({ b, onSaved }) => {
   useEffect(() => setF((x) => ({ ...x, proxy: b.proxy, margin: b.margin, leverage: b.leverage })), [b.proxy, b.margin, b.leverage]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const save = async () => {
+    const leverage = Math.min(100, Math.max(1, Math.round(Number(f.leverage) || 1)));
     try {
-      const r = await api.put("/autotrade/bybit", { ...f, leverage: Number(f.leverage) });
-      setF((x) => ({ ...x, key: "", secret: "" }));
-      if (r.data.warning) toast.warning(r.data.warning); else toast.success("Настройки Bybit сохранены");
+      await api.put("/autotrade/bybit", { ...f, leverage });
+      setF((x) => ({ ...x, key: "", secret: "", leverage }));
+      toast.success(leverage !== Number(f.leverage) ? `Настройки Bybit сохранены · плечо ограничено до ${leverage}` : "Настройки Bybit сохранены");
       onSaved();
     } catch (e) { toast.error(errMsg(e)); }
   };
@@ -44,7 +47,7 @@ const Form = ({ b, onSaved }) => {
         <input data-testid="bb-key" value={f.key} onChange={set("key")} placeholder={b.key ? `API-ключ сохранён (${b.key})` : "API-ключ (Demo Trading)"} className={inp} />
         <input data-testid="bb-secret" type="password" value={f.secret} onChange={set("secret")} placeholder={b.has_secret ? "секрет сохранён" : "API-секрет"} className={inp} />
       </div>
-      <input data-testid="bb-proxy" value={f.proxy} onChange={set("proxy")} placeholder="прокси: http://fvg:пароль@IP-вашего-VPS:8888" className={`${inp} w-full`} />
+      <input data-testid="bb-proxy" value={f.proxy} onChange={set("proxy")} placeholder="прокси: http://fvg:пароль@IP-VPS:8888 или socks5://логин:пароль@IP:1080" className={`${inp} w-full`} />
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-neutral-500">Маржа
           <select data-testid="bb-margin" value={f.margin} onChange={set("margin")} className={`${inp} w-36`}><option value="cross">кросс</option><option value="isolated">изолированная</option></select>
@@ -54,7 +57,7 @@ const Form = ({ b, onSaved }) => {
         </label>
         <button data-testid="bb-save" onClick={save} className="flex items-center gap-1.5 h-9 px-3 text-xs bg-[#3b82f6] hover:bg-blue-500 text-white"><Save className="w-3.5 h-3.5" />Сохранить</button>
       </div>
-      <p className="text-[11px] text-neutral-600">Ключ и секрет хранятся только на сервере этой установки, в браузер и при синхронизации не передаются. Объём сделки считается от риска на сделку (% средств USDT); плечо не больше допустимого для инструмента.</p>
+      <p className="text-[11px] text-neutral-600">Режим маржи применяется на Bybit при первом успешном подключении. Ключ и секрет хранятся только на сервере этой установки, в браузер и при синхронизации не передаются. Объём сделки считается от риска на сделку (% средств USDT); плечо не больше допустимого для инструмента.</p>
     </div>
   );
 };
@@ -63,6 +66,7 @@ const Mapping = ({ r }) => (
   <div data-testid="bb-check-result" className="space-y-2 text-xs">
     {r.error ? <div className="text-red-300" data-testid="bb-check-error">{r.error}</div>
       : <div className="text-emerald-300">Подключение работает · баланс {money(r.balance)} USDT · фьючерсов TradFi: {r.instruments}</div>}
+    {r.margin_error && <div className="text-amber-300" data-testid="bb-check-margin">{r.margin_error}</div>}
     {r.mapping && (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-0.5 font-mono max-h-56 overflow-y-auto scroll-thin" data-testid="bb-mapping">
         {r.mapping.map((m) => (

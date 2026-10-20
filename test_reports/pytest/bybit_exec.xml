@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="11" time="0.255" timestamp="2026-10-20T10:52:12.013265+00:00" hostname="agent-env-c989ae37-ec10-423c-b496-404b5ae18fff"><testcase classname="tests.test_bybit_exec.TestFlow" name="test_1_test_limit_placed" time="0.023" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_2_cancel_via_app" time="0.009" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_3_market_us500_spy_and_ger40_skip" time="0.011" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_4_same_symbol_rejected" time="0.005" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_5_be_moved" time="0.003" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_6_closed_profit" time="0.007" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_7_halt_closes_position" time="0.013" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_8_mt5_poll_quiet" time="0.002" /><testcase classname="tests.test_bybit_exec.TestFlow" name="test_9_daily_uses_bybit_state" time="0.002" /><testcase classname="tests.test_bybit_exec.TestEdge" name="test_leverage_error_blocks_queue" time="0.013"><failure message="AssertionError: order stays queued forever and blocks the whole queue on every tick (no reject)&#10;assert 'queued' != 'queued'">tests/test_bybit_exec.py:172: in test_leverage_error_blocks_queue
+    assert o["status"] != "queued", "order stays queued forever and blocks the whole queue on every tick (no reject)"
+E   AssertionError: order stays queued forever and blocks the whole queue on every tick (no reject)
+E   assert 'queued' != 'queued'</failure></testcase><testcase classname="tests.test_bybit_exec.TestEdge" name="test_unexpected_exception_leaves_sent" time="0.015"><failure message="KeyError: 'bybit_symbol'">tests/test_bybit_exec.py:193: in test_unexpected_exception_leaves_sent
+    run(bx.tick())
+tests/test_bybit_exec.py:19: in run
+    return LOOP.run_until_complete(coro)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/asyncio/base_events.py:654: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+bybit_exec.py:307: in tick
+    active = {o["bybit_symbol"] async for o in db.ea_orders.find({"bybit": True, "status": {"$in": ["sent", "placed", "filled"]}}, {"bybit_symbol": 1})}
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+bybit_exec.py:307: in &lt;setcomp&gt;
+    active = {o["bybit_symbol"] async for o in db.ea_orders.find({"bybit": True, "status": {"$in": ["sent", "placed", "filled"]}}, {"bybit_symbol": 1})}
+              ^^^^^^^^^^^^^^^^^
+E   KeyError: 'bybit_symbol'</failure></testcase></testsuite></testsuites>

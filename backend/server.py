@@ -1519,7 +1519,11 @@ async def autotrade_state():
 
 @api.put("/autotrade/config")
 async def autotrade_cfg(body: AutoCfg):
-    return await autotrade.save({k: v for k, v in body.model_dump().items() if v is not None})
+    patch = {k: v for k, v in body.model_dump().items() if v is not None}
+    blocked = await autotrade.switch_blocked(patch.get("executor"))
+    if blocked:
+        raise HTTPException(409, blocked)
+    return await autotrade.save(patch)
 
 
 @api.post("/autotrade/halt")
@@ -1571,8 +1575,8 @@ async def autotrade_bybit_cfg(body: BybitCfg):
     d = body.model_dump()
     if d.get("proxy") and not d["proxy"].startswith(("http://", "https://", "socks5://")) and "***" not in d["proxy"]:
         raise HTTPException(422, "адрес прокси вида http://логин:пароль@IP:порт")
-    c, warn = await bybit_exec.save({k: (v.strip() if isinstance(v, str) else v) for k, v in d.items()})
-    return {**bybit_exec.public(c), "warning": warn}
+    c = await bybit_exec.save({k: (v.strip() if isinstance(v, str) else v) for k, v in d.items()})
+    return bybit_exec.public(c)
 
 
 @api.post("/autotrade/bybit/check")
