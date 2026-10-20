@@ -60,7 +60,7 @@ const Rows = ({ rows }) => {
           <tbody>{shown.slice(0, 400).map((r) => {
             const d = r.r_etf == null ? null : r.r_etf - r.r_index;
             return (
-              <tr key={`${r.src}-${r.ref}`} className="border-t border-[#1a1a1a]" data-testid={`etf-row-${r.ref}`}>
+              <tr key={`${r.src}-${r.ref}`} className="border-t border-[#1a1a1a]" data-testid={`etf-row-${r.src}-${r.ref}`}>
                 <td className="py-1.5 font-mono">{fmtDate(r.t)}</td><td>{SRC[r.src]} · {r.kind}</td>
                 <td className="font-mono">{r.base} → {r.etf}</td>
                 <td className={r.direction === "long" ? "text-emerald-400" : "text-red-400"}>{r.direction.toUpperCase()}</td>
@@ -81,7 +81,7 @@ const Rows = ({ rows }) => {
 export const EtfComparePanel = () => {
   const [d, setD] = useState(null);
   const timer = useRef(null);
-  const load = () => api.get("/backtest/etf").then((r) => setD(r.data));
+  const load = () => api.get("/backtest/etf").then((r) => setD(r.data)).catch((e) => toast.error(errMsg(e)));
   useEffect(() => { load(); return () => clearInterval(timer.current); }, []);
   useEffect(() => {
     clearInterval(timer.current);

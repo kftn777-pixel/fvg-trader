@@ -243,3 +243,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - UI: Bybit wording/subtitle/hints, hidden MT5-only fields, Bybit symbol + rescaled levels in orders table, leverage clamp, readable 422 errors
 - Tests: tests/test_bybit_exec.py (14), tests/test_bybit_exec_iter29.py (20), tests/test_bybit_api.py (20), tests/test_autotrade.py (25) — run modules separately with -n 0
 - Backlog: P1 real-account toggle for Bybit API; P3 forward-test monitoring
+
+## 2026-06 — Real Bybit account, Telegram alerts, ETF what-if (iteration 30)
+- Bybit: separate demo/real key pairs (settings.bybit.keys), POST /api/autotrade/bybit/env (real needs typed word «РЕАЛЬНЫЙ», blocked while live orders); first real order -> status 'confirm', Telegram inline buttons x:ok/x:no + app banner, POST /api/autotrade/confirm/{oid}; then automatic
+- at_alerts.py loop (60 s): active executor offline >5 min / restored / daily stop — one message per incident; toggle autotrade.alerts
+- etf_compare.py: index signals (engine + W-breakouts) replayed on SPY/QQQ/DIA/IWM (TradingView H1, regular session) with scaled levels; POST /api/backtest/etf/run, GET /api/backtest/etf; panel on /stats
+- Old queue (4 stale tests + GBPJPY) cancelled before live Bybit check
+- Pending: live demo check once user enters proxy + demo key (Автоторговля → API Bybit) and says «готово»

@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 30: tested Bybit real account (separate demo/real keys, word-gated env switch, first real order confirm via app/Telegram), Telegram alerts (at_alerts) and ETF backtest compare, backend + frontend. Existing suites all pass when run separately with -n 0 (test_bybit_exec 19/19, test_bybit_exec_iter29 20/20, test_bybit_api 20/20, test_autotrade 25/25). New: test_bybit_real_iter30.py (in-process, fake Bybit + monkeypatched notify) 13/14, test_bybit_real_api_iter30.py (HTTP) 15/15. Frontend /autotrade (bybit mode: env switch, RealDialog, key_env selector + masks, confirm banner ok/no, order label, checklist step, alerts switch + executor hint, back to demo/mt5) and /stats ETF panel (metrics, by-ETF/by-src tables, filters, counter, Пересчитать -> Идёт сравнение… -> refreshed) all work. 1 minor UI bug + 1 minor backend ordering issue. User DB restored and verified exactly (5 cancelled orders, no commands, ea_state only bybit, executor mt5, enabled/full_auto true, alerts absent, settings.bybit absent, no 'alerts' doc). No Telegram messages sent.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "bybit_exec._queue (real gate)", "issue": "Queued orders are iterated with db.ea_orders.find({'status':'queued'}) without sort, so the order put into 'confirm' is the first in natural/insertion order, not guaranteed OLDEST by created_at. Test test_oldest_queued_gets_confirm (created_at made older on the 2nd-inserted order) fails: the 1st-inserted order got 'confirm'. In practice insertion≈creation order, but add .sort('created_at', 1) to make it deterministic (also affects normal placement order)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BybitPanel RealDialog", "issue": "The typed word is not cleared when the dialog is closed with «Отмена» or after a successful switch: both call setOpen(false) directly, so onOpenChange (which does setWord('')) is not invoked. Reopening the dialog shows the previous text (verified: 'РЕАЛ' after cancel; 'РЕАЛЬНЫЙ' prefilled after real->demo->real), so bb-real-confirm is immediately enabled and the safety word is not re-typed. Fix: reset word when `open` becomes true (useEffect on open) or route cancel/success through a close() that also clears the word.", "selector": "[data-testid=bb-real-word]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_bybit_real_iter30.py",
+    "/app/backend/tests/test_bybit_real_api_iter30.py",
+    "/app/backend/tests/test_bybit_exec.py",
+    "/app/backend/tests/test_bybit_exec_iter29.py",
+    "/app/backend/tests/test_bybit_api.py",
+    "/app/backend/tests/test_autotrade.py",
+    "/app/test_reports/pytest/test_bybit_real_iter30.xml",
+    "/app/test_reports/pytest/test_bybit_real_api_iter30.xml"
+  ],
+  "action_items": [
+    "BybitPanel.jsx RealDialog: clear the confirmation word on every open/close (cancel button and successful switch call setOpen(false) bypassing onOpenChange).",
+    "bybit_exec._queue: iterate queued orders with .sort('created_at', 1) so the oldest eligible order is the one asked for confirmation (and placed first)."
+  ],
+  "critical_code_review_comments": [
+    "EtfComparePanel.load() has no .catch: a failed GET /backtest/etf during polling produces an unhandled promise rejection and no error state in UI.",
+    "ETF 'errors' is stored at last.errors (not inside summary) — UI reads last.errors correctly; just noting for the spec.",
+    "Changing the real key while an order is in 'confirm' resets real_ok but leaves the confirm order pending; confirming it then sets real_ok=true for the new key. Acceptable, but consider cancelling pending confirm orders when the real key changes.",
+    "Etf row testid uses only ref (React key is src-ref); duplicates possible if the same ref appears for both sources."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_bybit_real_iter30.py",
+    "/app/backend/tests/test_bybit_real_api_iter30.py"
+  ],
+  "success_rate": {"backend": "99% (112/113; 1 minor ordering test fails)", "frontend": "95% (all flows work; 1 minor dialog reset bug)"},
+  "seed_data_creation": "Temporary TEST confirm orders (oids ab12cd34ef/ab12cd34f0/ab12cd34f1, TESTconf0x, TESTlive01) inserted and removed; full DB restored via bb_snap.py restore (snapshot /tmp/bb_snap_iter30_orig.pkl taken before testing) and verified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run each bybit/autotrade test module separately with -n 0. Before testing: python tests/bb_snap.py save --force, set settings.autotrade.alerts=false (DEFAULT alerts=True and live at_alerts loop runs every 60 s), keep proxy bogus (http://fvg:pass@127.0.0.1:9) so the live 15 s bybit tick fails at wallet. test_bybit_real_iter30.py imports fake/F from test_bybit_exec. Restore with bb_snap.py restore and verify. ETF run ~2 min end-to-end; current data 188 rows/159 compared/102 out of session, errors {}.",
+  "rca of the issue": "RealDialog: onOpenChange only fires on overlay/Esc/X close; programmatic setOpen(false) from cancel/success does not reset local `word` state, and the component stays mounted, so the text persists. _queue: Mongo find() without sort returns natural order."
+}

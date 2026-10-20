@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="15" time="3.510" timestamp="2026-10-20T11:42:26.204170+00:00" hostname="agent-env-c989ae37-ec10-423c-b496-404b5ae18fff"><testcase classname="tests.test_bybit_real_api_iter30.TestKeysEnv" name="test_setup_bybit_executor" time="0.283" /><testcase classname="tests.test_bybit_real_api_iter30.TestKeysEnv" name="test_save_demo_and_real_keys_masked" time="0.378" /><testcase classname="tests.test_bybit_real_api_iter30.TestKeysEnv" name="test_invalid_key_env_422" time="0.125" /><testcase classname="tests.test_bybit_real_api_iter30.TestKeysEnv" name="test_real_key_change_resets_real_ok" time="0.255" /><testcase classname="tests.test_bybit_real_api_iter30.TestEnvSwitch" name="test_wrong_word_409[body0]" time="0.141" /><testcase classname="tests.test_bybit_real_api_iter30.TestEnvSwitch" name="test_wrong_word_409[body1]" time="0.129" /><testcase classname="tests.test_bybit_real_api_iter30.TestEnvSwitch" name="test_wrong_word_409[body2]" time="0.134" /><testcase classname="tests.test_bybit_real_api_iter30.TestEnvSwitch" name="test_bad_env_422" time="0.148" /><testcase classname="tests.test_bybit_real_api_iter30.TestEnvSwitch" name="test_live_order_blocks" time="0.120" /><testcase classname="tests.test_bybit_real_api_iter30.TestEnvSwitch" name="test_switch_real_case_insensitive_and_cleanup" time="0.283" /><testcase classname="tests.test_bybit_real_api_iter30.TestConfirm" name="test_unknown_404" time="0.139" /><testcase classname="tests.test_bybit_real_api_iter30.TestConfirm" name="test_no_then_ok" time="0.758" /><testcase classname="tests.test_bybit_real_api_iter30.TestConfirm" name="test_back_to_demo_no_word" time="0.256" /><testcase classname="tests.test_bybit_real_api_iter30.TestConfirm" name="test_back_to_mt5_and_alerts_toggle" time="0.125" /><testcase classname="tests.test_bybit_real_api_iter30.TestEtf" name="test_shape_and_sanity" time="0.138"><failure message="AssertionError: assert 'errors' in {'total': {'n': 188, 'compared': 159, 'out_session': 102, 'not_traded': 29, ...}, 'etf': {'IWM': {'n': 51, 'compared':...ssion': 0, 'not_traded': 7, ...}, 'вне сессии': {'n': 102, 'compared': 80, 'out_session': 102, 'not_traded': 22, ...}}}">self = &lt;test_bybit_real_api_iter30.TestEtf object at 0xfc95226a9990&gt;
+
+    def test_shape_and_sanity(self):
+        d = None
+        for _ in range(30):
+            d = requests.get(f"{API}/backtest/etf", timeout=30).json()
+            if not d["running"]:
+                break
+            time.sleep(5)
+        assert d["running"] is False and d["last"], d
+        last = d["last"]
+        rows, sm = last["rows"], last["summary"]
+        assert len(rows) &gt; 50
+        for k in ("total", "etf", "src", "session", "errors"):
+&gt;           assert k in sm
+E           AssertionError: assert 'errors' in {'total': {'n': 188, 'compared': 159, 'out_session': 102, 'not_traded': 29, ...}, 'etf': {'IWM': {'n': 51, 'compared':...ssion': 0, 'not_traded': 7, ...}, 'вне сессии': {'n': 102, 'compared': 80, 'out_session': 102, 'not_traded': 22, ...}}}
+
+tests/test_bybit_real_api_iter30.py:139: AssertionError</failure></testcase></testsuite></testsuites>

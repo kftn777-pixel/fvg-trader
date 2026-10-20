@@ -35,8 +35,9 @@ const REAL_WORD = "РЕАЛЬНЫЙ";
 
 const RealDialog = ({ open, setOpen, onGo }) => {
   const [word, setWord] = useState("");
+  useEffect(() => { if (open) setWord(""); }, [open]);
   return (
-    <Dialog open={open} onOpenChange={(v) => { setOpen(v); setWord(""); }}>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent data-testid="bb-real-dialog" className="bg-[#111111] border border-red-500/50 text-white">
         <DialogHeader>
           <DialogTitle className="text-red-300">Переключить на РЕАЛЬНЫЙ счёт Bybit?</DialogTitle>

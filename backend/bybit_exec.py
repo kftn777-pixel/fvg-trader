@@ -83,6 +83,8 @@ async def save(patch):
     c = {**cur, **patch, "keys": keys}
     if keys["real"] != cur["keys"]["real"]:
         c["real_ok"] = False
+        async for o in db.ea_orders.find({"status": "confirm"}, {"_id": 0, "oid": 1}):
+            await at._set(o["oid"], "cancelled", "ключ реального счёта изменён — ордер не отправлен")
     await save_settings({"bybit": {**{k: c[k] for k in DEFAULT}, "keys": keys}})
     if c["margin"] != cur["margin"] or c["env"] != cur["env"] or keys[c["env"]] != cur["keys"][c["env"]]:
         await db.ea_state.update_one({"_id": "bybit"}, {"$unset": {"margin_set": "", "margin_error": ""}})
@@ -458,7 +460,7 @@ async def commands(cfg, pos):
 
 async def _queue(cfg, c, equity, dd):
     active = {o.get("bybit_symbol") async for o in db.ea_orders.find({"bybit": True, "status": {"$in": LIVE}}, {"bybit_symbol": 1})}
-    async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
+    async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}).sort("created_at", 1):
         if not c["enabled"] and o["source"] != "test":
             continue
         if dd:

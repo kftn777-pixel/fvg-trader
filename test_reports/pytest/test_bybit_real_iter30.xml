@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="14" time="0.747" timestamp="2026-10-20T11:41:47.325711+00:00" hostname="agent-env-c989ae37-ec10-423c-b496-404b5ae18fff"><testcase classname="tests.test_bybit_real_iter30.TestKeys" name="test_legacy_top_level_key_is_demo" time="0.492" /><testcase classname="tests.test_bybit_real_iter30.TestKeys" name="test_save_migrates_and_real_key_resets_real_ok" time="0.006" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_set_env_cancels_confirm_and_unsets_state" time="0.004" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_oldest_queued_gets_confirm" time="0.009"><failure message="AssertionError: oldest order should be asked first, got a=confirm b=queued&#10;assert ('confirm', 'queued') == ('queued', 'confirm')&#10;  &#10;  At index 0 diff: 'confirm' != 'queued'&#10;  Use -v to get more diff">self = &lt;test_bybit_real_iter30.TestRealGate object at 0xffa3a3aaba50&gt;
+
+    def test_oldest_queued_gets_confirm(self):
+        clear_orders()
+        SENT.clear()
+        a = run(at._enqueue("main", new_id(), "XAUUSD", "XAUUSD", "long", "market", 2400, 2380, 2440, 0, "auto"))
+        b = run(at._enqueue("main", new_id(), "EURUSD", "EURUSD", "long", "market", 1.1, 1.09, 1.12, 0, "auto"))
+        # make b the OLDEST by created_at while a is inserted first
+        run(db.ea_orders.update_one({"oid": b["oid"]}, {"$set": {"created_at": "2020-01-01T00:00:00+00:00"}}))
+        run(bx.tick())
+        sa, sb = run(order(a["oid"]))["status"], run(order(b["oid"]))["status"]
+&gt;       assert (sa, sb) == ("queued", "confirm"), f"oldest order should be asked first, got a={sa} b={sb}"
+E       AssertionError: oldest order should be asked first, got a=confirm b=queued
+E       assert ('confirm', 'queued') == ('queued', 'confirm')
+E         
+E         At index 0 diff: 'confirm' != 'queued'
+E         Use -v to get more diff
+
+tests/test_bybit_real_iter30.py:98: AssertionError</failure></testcase><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_confirm_counts_in_active_dedup_and_max_open" time="0.015" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_confirm_unknown_or_not_confirm_none" time="0.004" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_app_exit_cancels_confirm" time="0.002" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_halt_cancels_confirm" time="0.019" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_drop_confirm_on_executor_switch" time="0.010" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_callback_already_handled_and_dispatch" time="0.012" /><testcase classname="tests.test_bybit_real_iter30.TestRealGate" name="test_dd_halt_rejects_instead_of_asking" time="0.011" /><testcase classname="tests.test_bybit_real_iter30.TestAlertsExtra" name="test_mt5_uses_ea_state_and_watch" time="0.007" /><testcase classname="tests.test_bybit_real_iter30.TestAlertsExtra" name="test_check_sends_once_only_when_enabled" time="0.008" /><testcase classname="tests.test_bybit_real_iter30.TestAlertsExtra" name="test_switch_clears_other_incident" time="0.005" /></testsuite></testsuites>
