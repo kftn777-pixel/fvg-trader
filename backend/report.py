@@ -1,9 +1,11 @@
+import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from core import db, get_settings
 from trades import exposure, notify, fmt
 
 MSK = ZoneInfo("Europe/Moscow")
+log = logging.getLogger(__name__)
 
 
 async def build_daily_report():
@@ -48,4 +50,10 @@ async def send_daily_report(run_id=None):
     mid = await notify(text)
     await db.reports.update_one({"run_id": run_id or f"manual-{datetime.now(timezone.utc).isoformat()}"},
                                 {"$set": {"sent_at": datetime.now(timezone.utc).isoformat(), "message_id": mid, **data}}, upsert=True)
+    if run_id:
+        import autotrade
+        try:
+            await autotrade.send_daily()
+        except Exception:  # noqa: BLE001
+            log.exception("autotrade daily summary failed")
     return text, mid

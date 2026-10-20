@@ -8,6 +8,8 @@ import breakout as bo
 
 H4 = 4 * 3600
 MATCH_WINDOW = 10 * 3600
+GROUP = {"tp": "closed", "sl": "closed", "timeout": "closed", "rule_exit": "closed", "open": "open", "pending": "pending", "dfvg_wait": "pending",
+         "no_fill": "cancelled"}
 
 
 class _Rows(HTMLParser):
@@ -80,10 +82,21 @@ def _col(h, *names):
     return next((i for i, c in enumerate(h) if any(c == n or c.startswith(n) for n in names)), None)
 
 
+def _period(rows):
+    """Tester header 'Period: H4 (2024.01.01 - 2024.06.30)' -> (t0, t1 end of day) or None."""
+    for r in rows[:60]:
+        if r and r[0].lower().startswith(("period", "период")):
+            ds = re.findall(r"\d{4}\.\d{2}\.\d{2}", " ".join(r))
+            if len(ds) >= 2:
+                return [_ts(ds[0] + " 00:00"), _ts(ds[1] + " 00:00") + 86400 - 1]
+    return None
+
+
 def parse(raw):
     rows = _Rows()
     rows.feed(_decode(raw))
     rows = [r for r in rows.rows if r]
+    period = _period(rows)
     dh, deals = _table(rows, [("deal", "сделка"), ("direction", "направление"), ("profit", "прибыль")])
     if not dh:
         raise ValueError("в отчёте не найдена таблица сделок (Deals / Сделки) — сохраните отчёт тестера как HTML")
@@ -115,7 +128,7 @@ def parse(raw):
             trades.append(t)
     if not trades:
         raise ValueError("в отчёте нет закрытых сделок")
-    return trades
+    return trades, period
 
 
 def _base(s):
@@ -123,58 +136,67 @@ def _base(s):
 
 
 async def save(name, raw, app_symbol=None):
-    trades = parse(raw)
+    trades, period = parse(raw)
     mt5_sym = trades[0]["symbol"]
     if not app_symbol:
         cfg = await bo.config()
         b = _base(mt5_sym)
         app_symbol = next((s for s in cfg["symbols"] if _base(s) == b or b.startswith(_base(s)) or _base(s).startswith(b)), None)
     doc = {"id": new_id(), "name": name, "uploaded_at": now_iso(), "mt5_symbol": mt5_sym, "app_symbol": app_symbol,
-           "trades": trades, "summary": metrics([t["r"] for t in trades if t["r"] is not None]),
+           "trades": trades, "period": period, "summary": metrics([t["r"] for t in trades if t["r"] is not None]),
            "profit": round(sum(t["profit"] or 0 for t in trades), 2)}
     await db.mt5_reports.insert_one(dict(doc))
     doc.pop("_id", None)
     return doc
 
 
+def _app(e):
+    tr = e["trade"]
+    g = GROUP.get(tr["status"]) or ("closed" if tr.get("result_r") is not None else "pending")
+    return {"id": e["id"], "entry_t": tr["entry_t"], "entry": tr["entry"], "sl": tr["sl"], "tp": tr["tp"], "status": tr["status"],
+            "r": tr["result_r"], "direction": tr["direction"], "group": g}
+
+
 async def compare(rid):
+    """MT5 report has closed trades only -> counts/R are compared on closed app trades of the report period; open, pending,
+    cancelled and out-of-period app trades are reported separately."""
     rep = await db.mt5_reports.find_one({"id": rid}, {"_id": 0})
     if not rep:
         return None
     mt = rep["trades"]
-    t0, t1 = min(t["entry_time"] for t in mt) - 86400, max(t["exit_time"] or t["entry_time"] for t in mt) + 86400
-    app = [e for e in bo.dedupe(await db.breakouts.find({"symbol": rep["app_symbol"], "trade.rr": {"$ne": None}}, {"_id": 0}).to_list(5000))
-           if t0 <= e["trade"]["entry_t"] + H4 <= t1]
+    per = rep.get("period")
+    t0, t1 = per or (min(t["entry_time"] for t in mt) - 86400, max(t["exit_time"] or t["entry_time"] for t in mt) + 86400)
+    allev = [_app(e) for e in bo.dedupe(await db.breakouts.find({"symbol": rep["app_symbol"], "trade.rr": {"$ne": None}}, {"_id": 0}).to_list(5000))]
+    app = [a for a in allev if t0 <= a["entry_t"] + H4 <= t1]
     used, rows = set(), []
     for t in mt:
         best = None
-        for e in app:
-            if e["id"] in used or e["trade"]["direction"] != t["direction"]:
+        for a in app:
+            if a["id"] in used or a["group"] not in ("closed", "open") or a["direction"] != t["direction"]:
                 continue
-            dt = abs(t["entry_time"] - (e["trade"]["entry_t"] + H4))
+            dt = abs(t["entry_time"] - (a["entry_t"] + H4))
             if dt <= MATCH_WINDOW and (not best or dt < best[0]):
-                best = (dt, e)
+                best = (dt, a)
         if best:
-            e = best[1]
-            used.add(e["id"])
-            rows.append({"match": "both", "mt5": t, "app": {"id": e["id"], "entry_t": e["trade"]["entry_t"], "entry": e["trade"]["entry"],
-                         "sl": e["trade"]["sl"], "tp": e["trade"]["tp"], "status": e["trade"]["status"], "r": e["trade"]["result_r"]},
-                         "offset_h": round((t["entry_time"] - e["trade"]["entry_t"] - H4) / 3600, 1)})
+            a = best[1]
+            used.add(a["id"])
+            rows.append({"match": "both", "mt5": t, "app": a, "offset_h": round((t["entry_time"] - a["entry_t"] - H4) / 3600, 1)})
         else:
             rows.append({"match": "mt5_only", "mt5": t, "app": None})
-    for e in app:
-        if e["id"] not in used:
-            rows.append({"match": "app_only", "mt5": None, "app": {"id": e["id"], "entry_t": e["trade"]["entry_t"], "entry": e["trade"]["entry"],
-                         "sl": e["trade"]["sl"], "tp": e["trade"]["tp"], "status": e["trade"]["status"], "r": e["trade"]["result_r"],
-                         "direction": e["trade"]["direction"]}})
+    rows += [{"match": "app_only", "mt5": None, "app": a} for a in app if a["id"] not in used]
     rows.sort(key=lambda r: (r["mt5"] or {}).get("entry_time") or (r["app"]["entry_t"] + H4))
     both = [r for r in rows if r["match"] == "both"]
     same = [r for r in both if r["app"]["r"] is not None and r["mt5"]["r"] is not None and (r["app"]["r"] > 0) == (r["mt5"]["r"] > 0)]
-    return {"report": {k: rep[k] for k in ("id", "name", "uploaded_at", "mt5_symbol", "app_symbol", "summary", "profit")},
+    closed = [a for a in app if a["group"] == "closed"]
+    grp = {g: sum(1 for a in app if a["group"] == g) for g in ("open", "pending", "cancelled")}
+    return {"report": {k: rep.get(k) for k in ("id", "name", "uploaded_at", "mt5_symbol", "app_symbol", "summary", "profit")},
+            "period": [t0, t1], "period_from": "report" if per else "trades",
             "mt5": metrics([t["r"] for t in mt if t["r"] is not None]),
-            "app": metrics([e["trade"]["result_r"] for e in app if e["trade"]["result_r"] is not None]),
+            "app": metrics([a["r"] for a in closed if a["r"] is not None]),
+            "closed": {"mt5": len(mt), "app": len(closed), "matched": sum(1 for r in both if r["app"]["group"] == "closed")},
+            "groups": grp, "outside": {"before": sum(1 for a in allev if a["entry_t"] + H4 < t0), "after": sum(1 for a in allev if a["entry_t"] + H4 > t1)},
             "matched": len(both), "mt5_only": sum(1 for r in rows if r["match"] == "mt5_only"),
-            "app_only": sum(1 for r in rows if r["match"] == "app_only"), "same_outcome": len(same),
+            "app_only": sum(1 for r in rows if r["match"] == "app_only" and r["app"]["group"] == "closed"), "same_outcome": len(same),
             "match_rate": round(len(both) / max(len(mt), 1) * 100, 1), "rows": rows}
 
 

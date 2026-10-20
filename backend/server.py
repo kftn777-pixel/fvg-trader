@@ -861,9 +861,16 @@ async def sync_status():
     return await datasync.status()
 
 
+def _secs(sections: Optional[str]):
+    return [x for x in (sections or "").split(",") if x] or None
+
+
 @api.get("/sync/export")
-async def sync_export():
-    raw, fp = await datasync.export_bundle()
+async def sync_export(sections: Optional[str] = None):
+    try:
+        raw, fp = await datasync.export_bundle(_secs(sections))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     fn = f"fvg_trader_data_{now_iso()[:16].replace(':', '').replace('-', '')}.json.gz"
     return Response(raw, media_type="application/gzip", headers={"Content-Disposition": f'attachment; filename="{fn}"',
                                                                   "X-Fingerprint": json.dumps(fp)})
@@ -877,9 +884,16 @@ async def sync_preview(file: UploadFile = File(...)):
         raise HTTPException(400, str(e))
 
 
+class SyncSections(BaseModel):
+    sections: List[str] = Field(default_factory=list)
+
+
 @api.post("/sync/apply")
-async def sync_apply():
-    res = await datasync.apply()
+async def sync_apply(body: Optional[SyncSections] = None):
+    try:
+        res = await datasync.apply((body.sections if body else None) or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if not res:
         raise HTTPException(409, "сначала загрузите файл-пакет")
     return res
@@ -891,6 +905,82 @@ async def sync_restore():
     if not res:
         raise HTTPException(409, "резервной копии нет")
     return res
+
+
+@api.post("/sync/key")
+async def sync_key_new():
+    return await datasync.set_key(True)
+
+
+@api.delete("/sync/key")
+async def sync_key_off():
+    return await datasync.set_key(False)
+
+
+async def _sync_auth(x_sync_key: Optional[str]):
+    if not await datasync.key_ok(x_sync_key or ""):
+        raise HTTPException(403, "неверный ключ или доступ по ключу выключен")
+
+
+@api.get("/sync/remote/manifest")
+async def sync_remote_manifest(x_sync_key: Optional[str] = Header(None)):
+    await _sync_auth(x_sync_key)
+    return await datasync.manifest()
+
+
+@api.get("/sync/remote/data")
+async def sync_remote_data(col: str, page: int = Query(0, ge=0), x_sync_key: Optional[str] = Header(None)):
+    await _sync_auth(x_sync_key)
+    try:
+        return Response(await datasync.page(col, page), media_type="application/gzip", headers={"X-Install-Id": await datasync.install_id()})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class RemoteSrc(BaseModel):
+    url: str
+    key: str
+
+
+class PullPage(RemoteSrc):
+    col: str
+    page: int = Field(0, ge=0)
+
+
+class PullFinish(BaseModel):
+    url: str
+    sections: List[str]
+    totals: dict = Field(default_factory=dict)
+
+
+@api.post("/sync/remote-check")
+async def sync_remote_check(body: RemoteSrc):
+    try:
+        return await datasync.remote_manifest(body.url, body.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/sync/pull/begin")
+async def sync_pull_begin(body: SyncSections):
+    try:
+        await datasync.backup(datasync._sel(body.sections))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@api.post("/sync/pull")
+async def sync_pull(body: PullPage):
+    try:
+        return await datasync.pull(body.url, body.key, body.col, body.page)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/sync/pull/finish")
+async def sync_pull_finish(body: PullFinish):
+    return await datasync.pull_finish(body.url, body.sections, body.totals)
 
 
 @api.get("/stopopt")
@@ -1377,8 +1467,10 @@ async def instruments_toggle(scope: Literal["main", "bo"], group: Literal["indic
 
 
 @api.get("/ea/poll")
-async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0):
-    txt = await autotrade.poll(token, account, balance, equity, open_oids, dd)
+async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
+                  ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = ""):
+    info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300]}
+    txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info)
     if txt is None:
         raise HTTPException(403, "bad token")
     return PlainTextResponse(txt)
@@ -1387,8 +1479,9 @@ async def ea_poll(token: str, account: str = "", balance: float = 0, equity: flo
 @api.post("/ea/report")
 async def ea_report(request: Request):
     f = {k: v[0] for k, v in parse_qs((await request.body()).decode("utf-8", "ignore")).items()}
+    num = lambda k: float(f.get(k) or 0)  # noqa: E731
     ok = await autotrade.report(f.get("token", ""), f.get("oid", ""), f.get("status", ""), f.get("ticket", ""),
-                                float(f.get("price") or 0), float(f.get("lots") or 0), f.get("note", ""))
+                                num("price"), num("lots"), f.get("note", ""), num("profit"), num("open"), f.get("reason", ""), f.get("deal", ""))
     if not ok:
         raise HTTPException(403, "bad token")
     return PlainTextResponse("OK")
@@ -1404,6 +1497,7 @@ class AutoCfg(BaseModel):
     suffix: Optional[str] = None
     symbol_map: Optional[dict] = None
     demo_ok: Optional[bool] = None
+    daily_summary: Optional[bool] = None
 
 
 @api.get("/autotrade/state")
@@ -1442,19 +1536,37 @@ class TestOrder(BaseModel):
 
 @api.post("/autotrade/test")
 async def autotrade_test(body: TestOrder):
-    """Safe pending BUY LIMIT 3% below price to verify the bridge on a demo account."""
+    """Safe pending BUY LIMIT 3% below price to verify the bridge on a demo account (works before autotrading is enabled)."""
     c = await autotrade.config()
-    if not c["enabled"]:
-        raise HTTPException(422, "включите автоторговлю")
+    if c["halted"]:
+        raise HTTPException(422, "включён «Стоп всё» — сначала нажмите «Возобновить»")
+    sym = norm_symbol(body.symbol.strip())
+    if not sym:
+        raise HTTPException(422, "укажите инструмент, например EURUSD")
     try:
-        h4, _ = await get_candles(body.symbol.strip().upper(), "H4", 50)
+        h4, _ = await get_candles(sym, "H4", 50)
         px = h4[-1]["c"]
     except Exception:  # noqa: BLE001
-        raise HTTPException(422, f"нет котировок для {body.symbol}")
-    o = await autotrade._enqueue("test", new_id(), body.symbol, f"ТЕСТ {body.symbol}", "long", "limit", px * 0.97, px * 0.96, px * 0.99, 0, "test")
+        raise HTTPException(422, f"инструмент «{sym}» не найден в котировках приложения — укажите его как в приложении (EURUSD, XAUUSD, US500)")
+    o = await autotrade._enqueue("test", new_id(), sym, f"ТЕСТ {sym}", "long", "limit", px * 0.97, px * 0.96, px * 0.99, 0, "test")
     if not o:
-        raise HTTPException(422, "не поставлено: лимит открытых сделок или стоп")
+        raise HTTPException(422, f"не поставлено: уже {c['max_open']} активных ордеров (лимит «Макс. открытых»)")
     return o
+
+
+@api.get("/autotrade/daily")
+async def autotrade_daily():
+    return {"text": await autotrade.daily_text()}
+
+
+@api.post("/autotrade/daily/send")
+async def autotrade_daily_send():
+    res = await autotrade.send_daily(force=True)
+    if not res:
+        raise HTTPException(422, "сводки нет: автоторговля выключена и за сегодня нет ордеров")
+    if not res["message_id"]:
+        raise HTTPException(502, "Telegram не принял сообщение — проверьте настройки Telegram")
+    return res
 
 
 @api.get("/autotrade/ea.mq5")
@@ -1463,7 +1575,7 @@ async def autotrade_ea(url: str):
     src = (ROOT / "mql5" / "FVG_Bybit_Bridge.mq5").read_text(encoding="utf-8")
     u = urlparse(url)
     src = src.replace("{{URL}}", url.rstrip("/")).replace("{{TOKEN}}", c["token"]).replace("{{HOST}}", f"{u.scheme}://{u.netloc}")
-    return Response(src.encode("utf-8"), media_type="text/plain; charset=utf-8",
+    return Response(b"\xef\xbb\xbf" + src.encode("utf-8"), media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="FVG_Bybit_Bridge.mq5"'})
 
 

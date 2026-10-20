@@ -3,60 +3,34 @@ import { Download, Upload, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate, BACKEND_URL } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
+import { Fingerprint } from "@/components/sync/Fingerprint";
+import { SectionList, fmtTotals, toggleIn } from "@/components/sync/SectionList";
+import { SyncKey } from "@/components/sync/SyncKey";
+import { SyncPull } from "@/components/sync/SyncPull";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-const sg = (v) => `${v > 0 ? "+" : ""}${v}R`;
-const SET_RU = { engine: "движок (стратегии, блокировки, стопы, трейлинг)", breakout: "пробои (фильтры, правила, вход, отключённые)", pairs: "список пар",
-  disabled_pairs: "отключённые пары", pruned_blocked: "связки, отключённые кнопкой", risk_limit_pct: "лимит риска", default_risk_pct: "риск по умолчанию",
-  limit_cancel_bars: "отмена лимитки", candle_source: "источник свечей", tv_exchange: "биржа TradingView", signal_source: "источник сигналов" };
-const COL_RU = { improvements: "пакеты самоулучшения", bo_packages: "пакеты пробоев", stop_packages: "пакеты стопов", bo_config_history: "таймлайн настроек",
-  bo_rollbacks: "журнал возвратов", prune_log: "история отключений", bo_rules_runs: "анализ правил", stop_runs: "подбор стопа", bo_entry_runs: "самоанализ входа",
-  bo_thresholds: "сравнение порогов ATR", backtest_runs: "запуски бэктеста", self_analysis: "самоанализ" };
-const btn = "flex items-center gap-2 h-9 px-3 text-xs rounded-sm border border-[#262626] hover:border-neutral-500 disabled:opacity-40";
+const btn = "flex items-center gap-2 h-9 px-3 text-xs rounded-sm border border-[#262626] hover:border-neutral-500 disabled:opacity-40 transition-colors";
+const ACTION = { import: "загружен файл", pull: "забрано с другой установки", restore: "возврат как было" };
 
-export const Fingerprint = ({ fp, testId }) => (
-  <div data-testid={testId} className="font-mono text-xs space-y-0.5">
-    <div className="text-white">{fp.trades} сделок · {sg(fp.total_r)} · настройки #{fp.settings_hash}</div>
-    <div className="text-neutral-400">{Object.entries(fp.strategies).map(([k, v]) => `${k} ${v.n}/${sg(v.total_r)}`).join(" · ")}</div>
-    <div className="text-neutral-500">пробои: {fp.breakouts.events} событий · {fp.breakouts.closed} сделок · {sg(fp.breakouts.total_r)}</div>
-  </div>
+const sum = (totals) => Object.values(totals || {}).reduce((a, t) => ({ added: a.added + (t.added || 0), updated: a.updated + (t.updated || 0), skipped: a.skipped + (t.skipped || 0) }), { added: 0, updated: 0, skipped: 0 });
+
+const Log = ({ log, names }) => (
+  <ol className="mt-3 space-y-0.5" data-testid="sync-log">{log.map((l, i) => (
+    <li key={i} className="text-xs font-mono text-neutral-500">
+      {fmtDate(l.at)} · {ACTION[l.action] || l.action}{l.source ? ` (${l.source})` : ""}
+      {l.sections ? ` · ${l.sections.map((s) => names[s] || s).join(", ")}` : ""}{l.totals && Object.keys(l.totals).length ? ` · ${fmtTotals(sum(l.totals))}` : ""}
+    </li>
+  ))}</ol>
 );
 
-const Cmp = ({ label, a, b }) => (
-  <tr className="border-t border-[#1a1a1a]">
-    <td className="py-1 text-xs text-neutral-400">{label}</td><td className="font-mono text-xs">{a}</td>
-    <td className={`font-mono text-xs ${String(a) !== String(b) ? "text-amber-300" : "text-neutral-500"}`}>{b}</td>
-  </tr>
-);
-
-const Preview = ({ p }) => (
-  <div className="space-y-3 text-neutral-300">
-    <div className="text-xs text-neutral-500">Пакет выгружен {fmtDate(p.bundle_at)}</div>
-    <table className="w-full" data-testid="sync-compare">
-      <thead><tr className="text-[10px] uppercase tracking-wider text-neutral-500 text-left"><th className="font-medium" /><th className="font-medium">Сейчас</th><th className="font-medium">После загрузки</th></tr></thead>
-      <tbody>
-        <Cmp label="Сделки бэктеста и CSV" a={`${p.now.trades} · ${sg(p.now.total_r)}`} b={`${p.after.trades} · ${sg(p.after.total_r)}`} />
-        {Object.keys(p.now.strategies).map((k) => <Cmp key={k} label={k} a={`${p.now.strategies[k].n} · ${sg(p.now.strategies[k].total_r)}`} b={`${p.after.strategies[k].n} · ${sg(p.after.strategies[k].total_r)}`} />)}
-        <Cmp label="История пробоев" a={`${p.now.breakouts.events} · ${sg(p.now.breakouts.total_r)}`} b={`${p.after.breakouts.events} · ${sg(p.after.breakouts.total_r)}`} />
-        <Cmp label="Настройки" a={`#${p.now.settings_hash}`} b={`#${p.after.settings_hash}`} />
-        {Object.entries(p.collections).filter(([, v]) => v.now !== v.after).map(([k, v]) => <Cmp key={k} label={COL_RU[k] || k} a={v.now} b={v.after} />)}
-      </tbody>
-    </table>
-    <div className="text-xs" data-testid="sync-settings-changed">Изменятся настройки: {p.settings_changed.length ? p.settings_changed.map((k) => SET_RU[k] || k).join(", ") : "без изменений"}</div>
-    <div className="text-[11px] text-neutral-500">Не трогаются: форвард-сделки этой версии, демо, Telegram, аварийная пауза. Перед заменой сохраняется резервная копия.</div>
-  </div>
-);
-
-export const DataSyncPanel = () => {
-  const [st, setSt] = useState(null);
+const FileSync = ({ st, setSt }) => {
+  const [exp, setExp] = useState(st.sections.map((s) => s.key));
   const [pv, setPv] = useState(null);
+  const [sel, setSel] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState("");
   const ref = useRef(null);
-  const load = useCallback(() => api.get("/sync/status").then((r) => setSt(r.data)), []);
-  useEffect(() => { load(); }, [load]);
   const pick = async (e) => {
     const f = e.target.files?.[0];
     e.target.value = "";
@@ -66,50 +40,86 @@ export const DataSyncPanel = () => {
       const fd = new FormData();
       fd.append("file", f);
       const r = await api.post("/sync/preview", fd);
-      setPv(r.data); setAsk("apply");
+      setPv(r.data); setSel(r.data.sections.map((s) => s.key));
     } catch (er) { toast.error(errMsg(er)); } finally { setBusy(false); }
   };
-  const run = async (path, msg) => {
+  const apply = async () => {
     setBusy(true);
-    try { const r = await api.post(path); setSt(r.data); toast.success(msg); } catch (er) { toast.error(errMsg(er)); } finally { setBusy(false); setPv(null); }
+    try { const r = await api.post("/sync/apply", { sections: sel }); setSt(r.data); toast.success(`Файл загружен: ${fmtTotals(sum(r.data.totals))}`); }
+    catch (er) { toast.error(errMsg(er)); } finally { setBusy(false); setPv(null); }
   };
-  if (!st) return null;
   return (
-    <Panel title="Перенос данных · предпросмотр → опубликованная версия" testId="sync-panel">
-      <p className="text-sm text-neutral-400 mb-4 max-w-4xl">
-        У опубликованной версии своя база: при публикации копируется только код. Поэтому бэктест, CSV, история пробоев, стопы, правила и отключения там другие, и статистика расходится.
-        Выгрузите файл здесь (в предпросмотре) и загрузите его в Настройках опубликованной версии — отпечатки ниже должны совпасть. Форвард-сделки у каждой версии свои.
-      </p>
-      <div className="grid md:grid-cols-[1fr_auto] gap-6 items-start">
-        <div>
-          <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Отпечаток этой версии</div>
-          <Fingerprint fp={st.fingerprint} testId="sync-fingerprint" />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <a data-testid="sync-export-button" href={`${BACKEND_URL}/api/sync/export`} download className={btn}><Download className="w-3.5 h-3.5" />Выгрузить данные</a>
-          <button data-testid="sync-import-button" disabled={busy} onClick={() => ref.current?.click()} className={btn}><Upload className="w-3.5 h-3.5" />{busy ? "Обработка…" : "Загрузить данные"}</button>
-          <input ref={ref} data-testid="sync-file-input" type="file" accept=".gz,.json,application/gzip" className="hidden" onChange={pick} />
-          <button data-testid="sync-restore-button" disabled={!st.backup_at || busy} onClick={() => setAsk("restore")} className={`${btn} border-amber-500/50 text-amber-200`}>
-            <Undo2 className="w-3.5 h-3.5" />Вернуть как было</button>
-        </div>
+    <div className="border border-[#262626] p-4 space-y-3" data-testid="sync-file">
+      <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500">Файлом (если установки не видят друг друга)</div>
+      <SectionList items={st.sections} sel={exp} onToggle={toggleIn(setExp)} testPrefix="sync-export" />
+      <div className="flex flex-wrap gap-2">
+        <a data-testid="sync-export-button" href={exp.length ? `${BACKEND_URL}/api/sync/export?sections=${exp.join(",")}` : undefined} download
+          className={`${btn} ${exp.length ? "" : "pointer-events-none opacity-40"}`}><Download className="w-3.5 h-3.5" />Выгрузить файл ({exp.length})</a>
+        <button data-testid="sync-import-button" disabled={busy} onClick={() => ref.current?.click()} className={btn}><Upload className="w-3.5 h-3.5" />{busy ? "Обработка…" : "Загрузить файл"}</button>
+        <input ref={ref} data-testid="sync-file-input" type="file" accept=".gz,.json,application/gzip" className="hidden" onChange={pick} />
       </div>
-      {st.backup_at && <div data-testid="sync-backup-info" className="text-xs text-neutral-500 mt-3">Резервная копия от {fmtDate(st.backup_at)}</div>}
-      <div className="text-[11px] text-neutral-600 mt-2">Если обе версии шлют сигналы в один Telegram и дубли не нужны — включите аварийную паузу в предпросмотре.</div>
-      {st.log.length > 0 && <ol className="mt-3 space-y-0.5" data-testid="sync-log">{st.log.map((l, i) => (
-        <li key={i} className="text-xs font-mono text-neutral-500">{fmtDate(l.at)} · {l.action === "import" ? "загружен пакет" : "возврат"} от {fmtDate(l.bundle_at)} · {l.fingerprint.trades} сд · {sg(l.fingerprint.total_r)}</li>
-      ))}</ol>}
-      <AlertDialog open={!!ask} onOpenChange={(o) => { if (!o) { setAsk(""); setPv(null); } }}>
+      <AlertDialog open={!!pv} onOpenChange={(o) => { if (!o) setPv(null); }}>
         <AlertDialogContent className="bg-[#0a0a0a] border-[#262626] max-w-2xl" data-testid="sync-confirm-dialog">
           <AlertDialogHeader>
-            <AlertDialogTitle>{ask === "restore" ? "Вернуть данные, какими они были до загрузки?" : "Заменить данные этой версии?"}</AlertDialogTitle>
+            <AlertDialogTitle>Загрузить разделы из файла?</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div>{ask === "apply" && pv ? <Preview p={pv} /> : <span className="text-neutral-400">Восстановятся сделки бэктеста/CSV, история пробоев, пакеты и настройки из резервной копии от {fmtDate(st.backup_at)}.</span>}</div>
+              <div className="space-y-3 text-neutral-300">
+                <div className="text-xs text-neutral-500">Пакет выгружен {fmtDate(pv?.bundle_at)}</div>
+                {pv && <SectionList items={pv.sections.map((s) => ({ ...s, info: s.unit === "параметров" ? `${s.n} параметров` : `${s.n} записей · новых ${s.new} · совпадает ${s.existing}` }))} sel={sel} onToggle={toggleIn(setSel)} testPrefix="sync-import" />}
+                <div className="text-[11px] text-neutral-500">Новые записи добавятся, совпадающие обновятся, ничего не удаляется. Перед загрузкой сохраняется резервная копия выбранных разделов.</div>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel data-testid="sync-cancel">Отмена</AlertDialogCancel>
-            <AlertDialogAction data-testid="sync-confirm" onClick={() => (ask === "restore" ? run("/sync/restore", "Данные возвращены") : run("/sync/apply", "Данные заменены — отпечаток обновлён"))}>
-              {ask === "restore" ? "Вернуть" : "Заменить"}</AlertDialogAction>
+            <AlertDialogAction data-testid="sync-confirm" disabled={!sel.length || busy} onClick={apply}>Загрузить ({sel.length})</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+};
+
+export const DataSyncPanel = () => {
+  const [st, setSt] = useState(null);
+  const [ask, setAsk] = useState(false);
+  const load = useCallback(() => api.get("/sync/status").then((r) => setSt(r.data)), []);
+  useEffect(() => { load(); }, [load]);
+  const restore = async () => {
+    try { const r = await api.post("/sync/restore"); setSt(r.data); toast.success("Данные возвращены"); } catch (er) { toast.error(errMsg(er)); }
+  };
+  if (!st) return null;
+  const names = Object.fromEntries(st.sections.map((s) => [s.key, s.name]));
+  return (
+    <Panel title="Синхронизация данных между установками" testId="sync-panel">
+      <p className="text-sm text-neutral-400 mb-4 max-w-4xl">
+        У каждой установки (preview и опубликованная) своя база. Перенесите бэктест, историю пробоев, правила, Vision-модели и настройки в один клик:
+        на источнике создайте ключ, на приёмнике введите адрес и ключ, отметьте разделы и нажмите «Загрузить». Форвард-сделки у каждой установки свои.
+      </p>
+      <div className="mb-4">
+        <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Отпечаток этой установки</div>
+        <Fingerprint fp={st.fingerprint} testId="sync-fingerprint" />
+      </div>
+      <div className="grid lg:grid-cols-2 gap-4">
+        <SyncKey st={st} onChange={setSt} />
+        <SyncPull onDone={setSt} />
+      </div>
+      <div className="mt-4"><FileSync st={st} setSt={setSt} /></div>
+      <div className="flex flex-wrap items-center gap-3 mt-4">
+        <button data-testid="sync-restore-button" disabled={!st.backup_at} onClick={() => setAsk(true)} className={`${btn} border-amber-500/50 text-amber-200`}>
+          <Undo2 className="w-3.5 h-3.5" />Вернуть как было</button>
+        {st.backup_at && <span data-testid="sync-backup-info" className="text-xs text-neutral-500">Резервная копия от {fmtDate(st.backup_at)} · {st.backup_sections.map((s) => names[s] || s).join(", ")}</span>}
+      </div>
+      {st.log.length > 0 && <Log log={st.log} names={names} />}
+      <AlertDialog open={ask} onOpenChange={setAsk}>
+        <AlertDialogContent className="bg-[#0a0a0a] border-[#262626]" data-testid="sync-restore-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Вернуть данные, какими они были до последней загрузки?</AlertDialogTitle>
+            <AlertDialogDescription className="text-neutral-400">Разделы «{st.backup_sections.map((s) => names[s] || s).join(", ")}» вернутся к копии от {fmtDate(st.backup_at)}. Свои ордера автоторговли этой установки не затрагиваются.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="sync-restore-cancel">Отмена</AlertDialogCancel>
+            <AlertDialogAction data-testid="sync-restore-confirm" onClick={restore}>Вернуть</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -7,6 +7,27 @@ import { Panel, Metric, RValue } from "@/components/Primitives";
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) : "—");
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const MATCH = { both: ["Совпала", "text-emerald-300"], mt5_only: ["Только MT5", "text-amber-300"], app_only: ["Только приложение", "text-blue-300"] };
+const APP_GROUP = { open: ["Открыта в приложении", "text-sky-300"], pending: ["Лимитка в приложении", "text-neutral-400"], cancelled: ["Отменена (не исполнилась)", "text-neutral-500"] };
+const day = (t) => (t ? new Date(t * 1000).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "UTC" }) : "—");
+const label = (r) => (r.match === "app_only" && APP_GROUP[r.app.group]) || MATCH[r.match];
+
+const Groups = ({ c }) => {
+  const g = c.groups || {};
+  const notClosed = (g.open || 0) + (g.pending || 0);
+  return (
+    <div className="space-y-1 text-xs" data-testid="mt5-groups">
+      <div className="text-neutral-300" data-testid="mt5-closed-line">
+        Закрытые за период {day(c.period?.[0])} – {day(c.period?.[1])}{c.period_from === "trades" ? " (по сделкам отчёта)" : ""}:
+        <span className="font-mono text-white"> MT5 {c.closed?.mt5 ?? c.mt5.n} · приложение {c.closed?.app ?? c.app.n} · совпало {c.closed?.matched ?? c.matched}</span>
+      </div>
+      {notClosed > 0 && <div className="text-sky-300" data-testid="mt5-open-line">Открытые {g.open || 0} и ожидающие (лимитки) {g.pending || 0} — ещё не закрыты, в отчёте MT5 их нет. В сравнение количества и R они не входят.</div>}
+      {g.cancelled > 0 && <div className="text-neutral-500" data-testid="mt5-cancelled-line">Отменённые {g.cancelled} — лимитка не исполнилась, сделки не было.</div>}
+      {c.outside && c.outside.before + c.outside.after > 0 && (
+        <div className="text-neutral-500" data-testid="mt5-outside-line">Вне периода отчёта: {c.outside.before} раньше и {c.outside.after} позже — в сравнение не попали.</div>
+      )}
+    </div>
+  );
+};
 
 const Compare = ({ c }) => (
   <div className="space-y-4" data-testid="mt5-compare">
@@ -14,10 +35,11 @@ const Compare = ({ c }) => (
       <Metric testId="mt5-matched" label="Совпало сделок" value={`${c.matched}`} sub={`${c.match_rate}% сделок MT5`} />
       <Metric testId="mt5-same" label="Тот же исход" value={c.same_outcome} sub="плюс/минус совпал" />
       <Metric testId="mt5-only" label="Только в MT5" value={c.mt5_only} />
-      <Metric testId="app-only" label="Только в приложении" value={c.app_only} />
-      <Metric testId="mt5-total" label="MT5 итог" value={`${c.mt5.total_r}R`} sub={`${c.mt5.n} сд. · PF ${c.mt5.pf}`} />
-      <Metric testId="app-total" label="Приложение итог" value={`${c.app.total_r}R`} sub={`${c.app.n} сд. · PF ${c.app.pf}`} />
+      <Metric testId="app-only" label="Только в приложении" value={c.app_only} sub="закрытые" />
+      <Metric testId="mt5-total" label="MT5 итог" value={`${c.mt5.total_r}R`} sub={`${c.mt5.n} закрытых · PF ${c.mt5.pf}`} />
+      <Metric testId="app-total" label="Приложение итог" value={`${c.app.total_r}R`} sub={`${c.app.n} закрытых · PF ${c.app.pf}`} />
     </div>
+    <Groups c={c} />
     <div className="overflow-x-auto scroll-thin max-h-[420px]">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-[#0f0f0f]"><tr className="text-[11px] uppercase tracking-wider text-neutral-500 text-left">
@@ -25,7 +47,7 @@ const Compare = ({ c }) => (
           <th className="font-normal text-right">Стоп MT5 / прил.</th><th className="font-normal text-right">R MT5</th><th className="font-normal text-right">R прил.</th><th className="font-normal text-right">Сдвиг, ч</th>
         </tr></thead>
         <tbody>{c.rows.map((r, i) => {
-          const [l, cl] = MATCH[r.match];
+          const [l, cl] = label(r);
           return (
             <tr key={i} data-testid={`mt5-row-${i}`} className="border-t border-[#1a1a1a]">
               <td className={`py-1.5 text-xs ${cl}`}>{l}</td>
@@ -41,7 +63,7 @@ const Compare = ({ c }) => (
         })}</tbody>
       </table>
     </div>
-    <p className="text-[11px] text-neutral-600">Сделки сопоставляются по инструменту, стороне и времени входа (±10 ч — учитывает часовой пояс сервера брокера; «Сдвиг» показывает его). Время входа в приложении = открытие свечи H4 после подтверждения FVG. R в MT5 считается от стопа ордера. «Приложение итог» — только закрытые сделки; в строках «Только приложение» могут быть и открытые.</p>
+    <p className="text-[11px] text-neutral-600">Сделки сопоставляются по инструменту, стороне и времени входа (±10 ч — учитывает часовой пояс сервера брокера; «Сдвиг» показывает его). Время входа в приложении = открытие свечи H4 после подтверждения FVG. R в MT5 считается от стопа ордера. В отчёте MT5 только закрытые сделки, поэтому количество и итог сравниваются только по закрытым сделкам приложения за тот же период; открытые, лимитки и отменённые показаны отдельно.</p>
   </div>
 );
 

@@ -1,12 +1,42 @@
 """Bybit MT5 auto-trading bridge: signals -> order queue -> EA (polls /api/ea/poll, reports via /api/ea/report).
 Semi-auto: order is queued when the user presses 'Вошёл'/'Взял'. Full auto: every new signal is queued."""
+import logging
+import math
 import secrets
 from datetime import datetime, timezone
-from core import db, new_id, now_iso, get_settings, save_settings
+from zoneinfo import ZoneInfo
+from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 
+log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
-           "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False}
+           "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True}
 ACTIVE = ["queued", "sent", "placed", "filled"]
+MSK = ZoneInfo("Europe/Moscow")
+EA_VERSION = 2
+SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок"}
+RETCODE = {10004: "реквота", 10006: "брокер отклонил запрос", 10007: "запрос отменён", 10011: "ошибка обработки запроса",
+           10012: "запрос отменён по таймауту", 10013: "неправильный запрос", 10014: "неправильный объём (лот)", 10015: "неправильная цена",
+           10016: "неправильные стопы — SL/TP слишком близко к цене", 10017: "торговля по символу запрещена", 10018: "рынок закрыт",
+           10019: "недостаточно средств (маржи)", 10020: "цены изменились", 10021: "нет котировок", 10022: "неверный срок действия ордера",
+           10024: "слишком частые запросы", 10026: "автоторговля запрещена сервером брокера", 10027: "в терминале выключена «Алготорговля»",
+           10029: "ордер или позиция заморожены", 10030: "неподдерживаемый тип исполнения", 10031: "нет связи с торговым сервером",
+           10033: "достигнут лимит отложенных ордеров", 10034: "достигнут лимит объёма по символу", 10040: "достигнут лимит позиций"}
+EXPLAIN = {"lot_too_small": "лот меньше минимального — увеличьте риск на сделку или депозит",
+           "max_open": "в терминале уже максимум открытых сделок", "halted_or_daily_loss": "«Стоп всё» или достигнут дневной стоп",
+           "algo_off": "в терминале выключена «Алготорговля» (кнопка на панели MT5)"}
+REASON = {"sl": "SL", "tp": "TP", "so": "стоп-аут", "expert": "команде", "manual": "вручную"}
+
+
+def explain(note):
+    note = (note or "").strip()
+    head, _, rest = note.partition(" ")
+    if head.startswith("retcode_"):
+        code = head[8:]
+        txt = RETCODE.get(int(code), f"код {code}") if code.isdigit() else note
+        return f"{txt} (код {code}{', ' + rest if rest else ''})"
+    if head.startswith("unknown_symbol_"):
+        return f"символ {head[15:]} не найден в терминале — проверьте суффикс или «Свои названия символов»"
+    return EXPLAIN.get(head, note)
 
 
 async def config():
@@ -24,35 +54,49 @@ async def save(patch):
     return c
 
 
-def mt5_symbol(c, app_sym):
+def _base(app_sym):
     import instruments
-    base = instruments.BYBIT.get(app_sym) or app_sym.split(":")[-1]
+    return instruments.BYBIT.get(app_sym) or app_sym.split(":")[-1]
+
+
+def mt5_symbol(c, app_sym):
+    base = _base(app_sym)
     return c["symbol_map"].get(base) or (base + c["suffix"])
+
+
+def digits(app_sym):
+    return max(0, round(-math.log10(pip_size(_base(app_sym))))) + 1
 
 
 async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, be_at, via):
     c = await config()
-    if not c["enabled"] or c["halted"] or (source != "test" and not c["sources"].get(source)):
-        if via == "manual":
-            why = "автоторговля выключена" if not c["enabled"] else "стоп всё" if c["halted"] else "источник сигналов выключен"
-            await _log(source, ref, app_sym, "skipped", f"«Вошёл» не отправлено в MT5: {why}")
+    test = source == "test"
+    why = "halted" if c["halted"] else None
+    if not why and not test:
+        why = "disabled" if not c["enabled"] else None if c["sources"].get(source) else "source_off"
+    if why:
+        if via in ("manual", "auto"):
+            pre = "«Вошёл» не отправлено в MT5" if via == "manual" else "сигнал не отправлен в MT5"
+            await _log(source, ref, app_sym, why, f"{pre}: {SKIP[why]}")
         return None
     if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}}, {"_id": 1}):
         return None
     if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}}) >= c["max_open"]:
-        await _log(source, ref, app_sym, "skipped", f"лимит открытых сделок {c['max_open']}")
+        if not test:
+            await _log(source, ref, app_sym, "max_open", f"лимит открытых сделок {c['max_open']}")
         return None
-    entry, sl, tp, be_at = (float(f"{x:.7g}") if x else x for x in (entry, sl, tp, be_at))
+    dg = digits(app_sym)
+    entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": mt5_symbol(c, app_sym),
-         "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "via": via, "status": "queued",
+         "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
          "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди для EA"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
 
 
-async def _log(source, ref, app_sym, status, note):
-    await db.ea_orders.insert_one({"id": new_id(), "oid": "", "source": source, "ref": ref, "app_symbol": app_sym, "symbol": app_sym, "status": status,
-                                   "created_at": now_iso(), "events": [{"at": now_iso(), "status": status, "note": note}]})
+async def _log(source, ref, app_sym, reason, note):
+    await db.ea_orders.insert_one({"id": new_id(), "oid": "", "source": source, "ref": ref, "app_symbol": app_sym, "symbol": app_sym, "status": "skipped",
+                                   "reason": reason, "created_at": now_iso(), "events": [{"at": now_iso(), "status": "skipped", "note": note}]})
 
 
 async def on_main(tid, via):
@@ -102,26 +146,35 @@ def _f(x):
     return f"{x:.10g}" if x else "0"
 
 
-async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0):
+async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, info=None):
     """Plain-text protocol for MQL5: CFG|risk|max_open|daily_loss|halted, ORDER|..., MANAGE|oid|be_at, CMD|id|oid|action."""
     c = await config()
     if token != c["token"]:
         return None
     now = datetime.now(timezone.utc).isoformat()
-    await db.ea_state.update_one({"_id": "ea"}, {"$set": {"at": now, "account": account, "balance": balance, "equity": equity, "dd_halt": bool(dd)}}, upsert=True)
+    await db.ea_state.update_one({"_id": "ea"}, {"$set": {"at": now, "account": account, "balance": balance, "equity": equity,
+                                                         "dd_halt": bool(dd), **(info or {})}}, upsert=True)
     live = {x for x in open_oids.split(",") if x}
     stale = (datetime.now(timezone.utc).timestamp() - 90)
+    old = datetime.fromtimestamp(stale - 15 * 60 + 90, timezone.utc).isoformat()
+    async for o in db.ea_orders.find({"status": "queued", "source": "test", "created_at": {"$lt": old}}, {"_id": 0, "oid": 1}):
+        await _set(o["oid"], "cancelled", "тестовый ордер устарел (15 мин без советника)")
     async for o in db.ea_orders.find({"status": "sent"}, {"_id": 0, "oid": 1, "sent_at": 1}):
         if o["oid"] not in live and (o.get("sent_at") or 0) < stale:
             await _set(o["oid"], "rejected", "нет подтверждения от EA за 90 с")
     async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1}):
         if o["oid"] not in live:
-            await _set(o["oid"], "closed", "позиции/ордера больше нет в терминале")
+            if o["status"] == "placed":
+                await _set(o["oid"], "cancelled", "лимитки больше нет в терминале (снята или истекла)")
+            else:
+                await _set(o["oid"], "closed", "позиции больше нет в терминале", closed_at=now_iso())
     for x in live:
         await db.ea_orders.update_one({"oid": x, "status": "placed"}, {"$set": {"status": "filled"}, "$push": {"events": {"at": now_iso(), "status": "filled", "note": "в терминале"}}})
     lines = [f"CFG|{c['risk_pct']}|{c['max_open']}|{c['daily_loss_pct']}|{1 if c['halted'] else 0}"]
-    if c["enabled"] and not c["halted"]:
+    if not c["halted"]:
         async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
+            if not c["enabled"] and o["source"] != "test":
+                continue
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
     async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}, "be_at": {"$gt": 0}}, {"_id": 0, "oid": 1, "be_at": 1}):
@@ -132,19 +185,54 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0):
     return "\n".join(lines) + "\n"
 
 
-async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note=""):
+async def _cmd_done(cid, note):
+    await db.ea_commands.update_one({"id": cid}, {"$set": {"status": "done", "note": note}})
+    cmd = await db.ea_commands.find_one({"id": cid}, {"_id": 0, "oid": 1})
+    if not cmd:
+        return
+    if cmd["oid"] == "*":
+        async for o in db.ea_orders.find({"status": {"$in": ["sent", "placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1}):
+            filled = o["status"] == "filled"
+            await _set(o["oid"], "closed" if filled else "cancelled", f"Стоп всё: {'позиция закрыта' if filled else 'ордер снят'} EA",
+                       cmd_done=True, **({"closed_at": now_iso()} if filled else {}))
+        return
+    o = await db.ea_orders.find_one({"oid": cmd["oid"]}, {"_id": 0, "status": 1})
+    if o and o["status"] in ("sent", "placed", "filled"):
+        filled = o["status"] == "filled"
+        await _set(cmd["oid"], "closed" if filled else "cancelled", f"выполнено EA: {note}", cmd_done=True, **({"closed_at": now_iso()} if filled else {}))
+
+
+async def _closed(oid, ticket, price, profit, open_price, reason, deal):
+    o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0}) or (ticket and await db.ea_orders.find_one({"ticket": ticket}, {"_id": 0}))
+    if not o or (deal and deal in (o.get("close_deals") or [])):
+        return
+    entry = open_price or o.get("fill_price") or o.get("entry")
+    risk = abs(entry - o["sl"]) if entry and o.get("sl") else 0
+    r = round((price - entry) / risk * (1 if o["direction"] == "long" else -1), 2) if risk and price else None
+    total = round((o.get("profit") or 0) + profit, 2) if o.get("close_deals") else round(profit, 2)
+    why = f" по {REASON.get(reason, reason)}" if reason else ""
+    await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"status": "closed", "profit": total, "exit_price": price, "r": r, "fill_price": entry,
+                                                               "closed_at": now_iso(), "close_reason": reason},
+                                                      "$push": {"close_deals": deal or new_id(), "events": {"at": now_iso(), "status": "closed", "note": f"закрыта{why}: {total:+.2f}"}}})
+
+
+async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note="", profit=0.0, open_price=0.0, reason="", deal=""):
     c = await config()
     if token != c["token"]:
         return False
     if status == "cmd_done":
-        await db.ea_commands.update_one({"id": oid}, {"$set": {"status": "done", "note": note}})
-        cmd = await db.ea_commands.find_one({"id": oid}, {"_id": 0, "oid": 1})
-        if cmd and cmd["oid"] != "*":
-            o = await db.ea_orders.find_one({"oid": cmd["oid"]}, {"_id": 0, "status": 1})
-            if o and o["status"] in ("sent", "placed", "filled"):
-                await _set(cmd["oid"], "cancelled" if o["status"] != "filled" else "closed", f"выполнено EA: {note}")
+        await _cmd_done(oid, note)
+        return True
+    if status == "closed":
+        await _closed(oid, ticket, price, profit, open_price, reason, deal)
         return True
     extra = {k: v for k, v in (("ticket", ticket), ("fill_price", price), ("lots", lots)) if v}
+    if status == "rejected":
+        txt = explain(note)
+        o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0, "symbol": 1})
+        await db.ea_state.update_one({"_id": "ea"}, {"$set": {"last_error": {"at": now_iso(), "text": txt, "symbol": (o or {}).get("symbol", "")}}}, upsert=True)
+        await _set(oid, status, txt, raw_error=note, **extra)
+        return True
     await _set(oid, status, note or status, **extra)
     return True
 
@@ -155,15 +243,103 @@ async def halt(on):
         await db.ea_commands.delete_many({"action": "closeall", "status": "new"})
     if on:
         async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0, "oid": 1}):
-            await _set(o["oid"], "cancelled", "Стоп всё")
+            await _set(o["oid"], "cancelled", "Стоп всё: снято из очереди")
         await db.ea_commands.insert_one({"id": new_id(), "oid": "*", "action": "closeall", "status": "new", "note": "Стоп всё", "at": now_iso()})
     return c
+
+
+def _was(o, *st):
+    return any(e["status"] in st for e in o.get("events") or [])
+
+
+def _checklist(c, ea, online, tests):
+    placed = any(_was(t, "placed", "filled") for t in tests)
+    removed = any(t.get("cmd_done") and _was(t, "placed", "filled") for t in tests)
+    steps = [("online", "Советник вышел на связь", online), ("demo", "Счёт демо", ea.get("mode") == "demo"),
+             ("placed", "Тестовый ордер поставлен в терминале", placed), ("removed", "Тестовый ордер снят по команде из приложения", removed)]
+    ready = all(s[2] for s in steps)
+    steps.append(("semi", "Можно включать полуавтомат", ready and c["enabled"]))
+    return [{"key": k, "label": lb, "ok": ok} for k, lb, ok in steps], ready
 
 
 async def state():
     c = await config()
     ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0}) or {}
     online = bool(ea.get("at")) and (datetime.now(timezone.utc) - datetime.fromisoformat(ea["at"])).total_seconds() < 60
-    orders = await db.ea_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
-    return {"config": c, "ea": {**ea, "online": online}, "orders": orders,
+    orders = await db.ea_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    for o in orders:
+        if "digits" not in o and o.get("app_symbol"):
+            o["digits"] = digits(o["app_symbol"])
+    tests = [o for o in orders if o["source"] == "test"]
+    steps, ready = _checklist(c, ea, online, tests)
+    errors = [{"at": o["events"][-1]["at"], "symbol": o["symbol"], "text": o["events"][-1]["note"]} for o in orders if o["status"] == "rejected"][:5]
+    return {"config": c, "ea": {**ea, "online": online, "outdated": bool(ea.get("at")) and int(ea.get("ver") or 0) < EA_VERSION},
+            "orders": orders, "checklist": steps, "ready": ready, "errors": errors,
             "open": await db.ea_orders.count_documents({"status": {"$in": ACTIVE}})}
+
+
+def _money(x, cur=""):
+    return f"{x:+,.2f}".replace(",", " ") + (f" {cur}" if cur else "")
+
+
+def _by_src(xs):
+    m = sum(1 for o in xs if o["source"] == "main")
+    return f"{len(xs)} (движок {m} · пробои {len(xs) - m})"
+
+
+async def daily_text():
+    c = await config()
+    now = datetime.now(MSK)
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+    base = {"foreign": {"$ne": True}, "source": {"$ne": "test"}}
+    day = await db.ea_orders.find({**base, "created_at": {"$gte": start}}, {"_id": 0}).to_list(3000)
+    closed = await db.ea_orders.find({**base, "status": "closed", "closed_at": {"$gte": start}}, {"_id": 0}).to_list(500)
+    opened = await db.ea_orders.find({**base, "status": {"$in": ["placed", "filled"]}}, {"_id": 0}).to_list(100)
+    if not c["enabled"] and not day and not closed:
+        return None
+    ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0}) or {}
+    cur = ea.get("currency", "")
+    sent = [o for o in day if _was(o, "sent")]
+    filled = [o for o in sent if _was(o, "filled") or o.get("fill_price")]
+    skipped = [o for o in day if o["status"] == "skipped"]
+    rejected = [o for o in day if o["status"] == "rejected"]
+    lines = [f"<b>🤖 Автоторговля · {now:%d.%m.%Y}</b>"]
+    if ea.get("at"):
+        kind = {"demo": "ДЕМО", "real": "РЕАЛЬНЫЙ", "contest": "конкурс"}.get(ea.get("mode"), "тип неизвестен")
+        lines.append(f"Счёт {ea.get('account') or '—'} ({kind}) · баланс {ea.get('balance', 0):,.2f} · средства {ea.get('equity', 0):,.2f} {cur}".replace(",", " "))
+    if not sent and not closed and not opened:
+        lines.append(f"Сделок не было · пропущено сигналов: {len(skipped)}")
+        return "\n".join(lines)
+    lines.append(f"Отправлено ордеров: {_by_src(sent)} · исполнено: {_by_src(filled)}")
+    money = [o["profit"] for o in closed if o.get("profit") is not None]
+    rs = [o["r"] for o in closed if o.get("r") is not None]
+    lines.append(f"<b>Итог дня: {_money(sum(money), cur) if money else 'н/д'} · {sum(rs):+.2f}R</b> · закрыто {len(closed)}")
+    for o in closed:
+        p = o.get("profit")
+        mark = "✓" if (p or 0) > 0 else "✗" if (p or 0) < 0 else "•"
+        why = f" ({REASON.get(o.get('close_reason'), o.get('close_reason'))})" if o.get("close_reason") else ""
+        r = f" · {o['r']:+.2f}R" if o.get("r") is not None else ""
+        lines.append(f"  {mark} {o['symbol']} {o['direction'].upper()} {_money(p, cur) if p is not None else 'прибыль н/д'}{r}{why}")
+    lines += ["", f"<b>Открытые позиции ({len(opened)}):</b>"]
+    lines += [f"  {o['symbol']} {o['direction'].upper()} @ {o.get('fill_price') or o['entry']} · {'в позиции' if o['status'] == 'filled' else 'лимитка'}"
+              for o in opened] or ["  нет"]
+    if skipped:
+        groups = {}
+        for o in skipped:
+            k = SKIP.get(o.get("reason")) or o["events"][-1]["note"]
+            groups[k] = groups.get(k, 0) + 1
+        lines += ["", f"<b>Пропущено сигналов: {len(skipped)}</b>"] + [f"  · {k} — {n}" for k, n in sorted(groups.items(), key=lambda x: -x[1])]
+    if rejected:
+        lines += ["", f"<b>Отклонено ({len(rejected)}):</b>"] + [f"  · {o['symbol']}: {o['events'][-1]['note']}" for o in rejected]
+    return "\n".join(lines)
+
+
+async def send_daily(force=False):
+    from trades import notify
+    c = await config()
+    if not c["daily_summary"] and not force:
+        return None
+    text = await daily_text()
+    if not text:
+        return None
+    return {"text": text, "message_id": await notify(text)}

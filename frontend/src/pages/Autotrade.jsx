@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, OctagonX, Play, Send, X } from "lucide-react";
+import { Download, OctagonX, Play, X } from "lucide-react";
+import { EaConnect } from "@/components/autotrade/EaConnect";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
@@ -8,7 +9,12 @@ import { Switch } from "@/components/ui/switch";
 const API = process.env.REACT_APP_BACKEND_URL;
 const ST = { queued: ["в очереди", "text-neutral-300"], sent: ["отправлено в EA", "text-sky-300"], placed: ["лимитка в терминале", "text-sky-300"],
   filled: ["в позиции", "text-emerald-400"], closed: ["закрыта", "text-neutral-500"], rejected: ["отклонено EA", "text-red-400"],
-  cancelled: ["отменено", "text-neutral-500"], skipped: ["пропущено", "text-amber-400"] };
+  cancelled: ["отменено", "text-neutral-500"], skipped: ["пропущено", "text-amber-400"], synced: ["из другой установки", "text-neutral-600"] };
+const px = (x, d) => (x ? Number(x).toFixed(d ?? 5) : "—");
+const Result = ({ o }) => (o.profit == null && o.r == null ? "—" : (
+  <span className={(o.profit ?? o.r) > 0 ? "text-emerald-400" : (o.profit ?? o.r) < 0 ? "text-red-400" : "text-neutral-400"}>
+    {o.profit != null ? `${o.profit > 0 ? "+" : ""}${o.profit.toFixed(2)}` : ""}{o.r != null ? ` · ${o.r > 0 ? "+" : ""}${o.r}R` : ""}
+  </span>));
 const SRC = { main: "Движок", bo: "Пробой W", test: "Тест" };
 
 const Num = ({ label, value, step, onSave, testId, suffix }) => {
@@ -32,17 +38,6 @@ const Toggle = ({ label, hint, checked, onChange, testId }) => (
   </label>
 );
 
-const EaStatus = ({ ea }) => (
-  <div data-testid="at-ea-status" className={`border p-4 ${ea.online ? "border-emerald-500/50 bg-emerald-500/5" : "border-[#262626]"}`}>
-    <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">EA в терминале Bybit MT5</div>
-    <div className={`font-display text-xl font-bold ${ea.online ? "text-emerald-400" : "text-neutral-400"}`}>{ea.online ? "на связи" : "не подключён"}</div>
-    <div className="font-mono text-xs text-neutral-500 mt-1">
-      {ea.at ? `счёт ${ea.account || "—"} · баланс ${ea.balance} · средства ${ea.equity} · последний опрос ${fmtDate(ea.at)}` : "EA ещё ни разу не выходил на связь"}
-      {ea.dd_halt && <span className="text-red-400"> · дневной лимит убытка достигнут — новые входы заблокированы</span>}
-    </div>
-  </div>
-);
-
 const Orders = ({ orders: all, onCancel }) => {
   const [showSkipped, setShowSkipped] = useState(false);
   const skipped = all.filter((o) => o.status === "skipped").length;
@@ -55,7 +50,7 @@ const Orders = ({ orders: all, onCancel }) => {
     </label>}
     <table className="w-full text-sm" data-testid="at-orders">
       <thead><tr className="text-[10px] uppercase tracking-wider text-neutral-500 text-left">
-        {["Время", "Источник", "Инструмент MT5", "Сторона", "Тип", "Вход", "SL", "TP", "Лот", "Статус", ""].map((h) => <th key={h} className="pb-2 font-medium">{h}</th>)}
+        {["Время", "Источник", "Инструмент MT5", "Сторона", "Тип", "Вход", "SL", "TP", "Лот", "Итог", "Статус", ""].map((h) => <th key={h} className="pb-2 font-medium">{h}</th>)}
       </tr></thead>
       <tbody>{orders.map((o) => {
         const [l, c] = ST[o.status] || [o.status, ""];
@@ -67,8 +62,9 @@ const Orders = ({ orders: all, onCancel }) => {
             <td className="font-mono text-xs">{o.symbol}</td>
             <td className={`text-xs ${o.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{o.direction ? o.direction.toUpperCase() : "—"}</td>
             <td className="text-xs">{o.type === "limit" ? "лимит" : o.type ? "рынок" : "—"}</td>
-            <td className="font-mono text-xs">{o.entry ?? "—"}</td><td className="font-mono text-xs">{o.sl ?? "—"}</td><td className="font-mono text-xs">{o.tp ?? "—"}</td>
+            <td className="font-mono text-xs">{px(o.fill_price || o.entry, o.digits)}</td><td className="font-mono text-xs">{px(o.sl, o.digits)}</td><td className="font-mono text-xs">{px(o.tp, o.digits)}</td>
             <td className="font-mono text-xs">{o.lots || "—"}</td>
+            <td className="font-mono text-xs" data-testid={`at-result-${o.oid || o.id}`}><Result o={o} /></td>
             <td className={`text-xs ${c}`} title={last?.note}>{l}{last?.note && last.note !== o.status ? <span className="block text-[10px] text-neutral-500">{last.note}</span> : null}</td>
             <td>{["sent", "placed", "filled"].includes(o.status) && <button data-testid={`at-close-${o.oid}`} onClick={() => onCancel(o.oid)} className="text-neutral-500 hover:text-red-400" title="Закрыть / снять"><X className="w-4 h-4" /></button>}</td>
           </tr>
@@ -100,8 +96,7 @@ export default function Autotrade() {
           ? <button data-testid="at-resume-button" onClick={() => act(() => api.post("/autotrade/halt", { on: false }), "Торговля возобновлена")} className="flex items-center gap-2 h-10 px-4 border border-emerald-500/60 text-emerald-300 hover:bg-emerald-500/10"><Play className="w-4 h-4" />Возобновить</button>
           : <button data-testid="at-halt-button" onClick={() => act(() => api.post("/autotrade/halt", { on: true }), "Стоп всё: очередь очищена, EA закроет все позиции и снимет ордера")} className="flex items-center gap-2 h-10 px-4 bg-red-600 hover:bg-red-500 text-white font-semibold"><OctagonX className="w-4 h-4" />Стоп всё</button>}
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <EaStatus ea={d.ea} />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="border border-[#262626] p-4" data-testid="at-summary">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Сейчас</div>
           <div className="font-display text-xl font-bold">{c.halted ? <span className="text-red-400">остановлено</span> : c.enabled ? (c.full_auto ? "полный автомат" : "полуавтомат") : <span className="text-neutral-400">выключено</span>}</div>
@@ -110,9 +105,11 @@ export default function Autotrade() {
         <div className="border border-[#262626] p-4">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Советник для MT5</div>
           <a data-testid="at-download-ea" href={`${API}/api/autotrade/ea.mq5?url=${encodeURIComponent(API)}`} className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400"><Download className="w-4 h-4" />Скачать FVG_Bybit_Bridge.mq5</a>
-          <div className="text-xs text-neutral-500 mt-2">Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
+          <div className="text-xs text-neutral-500 mt-2">Версия 2: тип счёта, понятные ошибки и прибыль по закрытым сделкам — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
         </div>
       </div>
+      <EaConnect d={d} testSym={testSym} setTestSym={setTestSym} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
+        onTest={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь")} />
       <Panel title="Режим и защита" testId="at-config">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-4">
@@ -122,6 +119,11 @@ export default function Autotrade() {
               hint="Каждый новый сигнал, прошедший фильтры приложения, исполняется без нажатия." />
             <Toggle testId="at-src-main" label="Сигналы основного движка" checked={!!c.sources.main} onChange={(v) => save({ sources: { ...c.sources, main: v } })} hint="Лимит/рынок как в приложении, перенос в безубыток по правилу движка." />
             <Toggle testId="at-src-bo" label="Сигналы пробоев W-фрактала" checked={!!c.sources.bo} onChange={(v) => save({ sources: { ...c.sources, bo: v } })} hint="Вход по первому H4 FVG после пробоя (и после выхода из D FVG, если правило включено)." />
+            <div className="flex items-start gap-3">
+              <Toggle testId="at-daily-switch" label="Дневная сводка в Telegram" checked={c.daily_summary !== false} onChange={(v) => save({ daily_summary: v }, v ? "Сводка автоторговли включена" : "Сводка автоторговли выключена")}
+                hint="Отдельным сообщением вместе с дневным отчётом (Пн–Пт 21:00 МСК): ордера, итог в деньгах и R, баланс, открытые позиции, пропуски и ошибки." />
+              <button data-testid="at-daily-send" onClick={() => act(() => api.post("/autotrade/daily/send"), "Сводка отправлена в Telegram")} className="shrink-0 h-8 px-2 text-xs border border-[#262626] hover:border-neutral-500 text-neutral-300">Отправить сейчас</button>
+            </div>
           </div>
           <div className="space-y-4">
             <div className="flex flex-wrap gap-6">
@@ -138,22 +140,16 @@ export default function Autotrade() {
                 onBlur={(e) => save({ symbol_map: Object.fromEntries(e.target.value.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1])) }, "Названия сохранены")}
                 className="bg-[#0e0e0e] border border-[#262626] p-2 font-mono text-xs text-white focus:border-[#3b82f6] outline-none" />
             </label>
-            <div className="flex items-end gap-2">
-              <label className="flex flex-col gap-1 text-xs text-neutral-500">Проверка на демо
-                <input data-testid="at-test-symbol" value={testSym} onChange={(e) => setTestSym(e.target.value.toUpperCase())} className="w-32 h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-sm text-white outline-none" />
-              </label>
-              <button data-testid="at-test-button" onClick={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь")} className="flex items-center gap-2 h-9 px-3 text-sm border border-[#262626] hover:border-neutral-500"><Send className="w-4 h-4" />Тестовый ордер</button>
-            </div>
           </div>
         </div>
       </Panel>
       <Panel title="Как подключить" testId="at-howto">
         <ol className="text-sm text-neutral-400 space-y-1 list-decimal pl-5 max-w-4xl">
-          <li>Откройте демо-счёт Bybit MT5 (TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно.</li>
+          <li>Откройте демо-счёт Bybit MT5 (TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>
           <li>Сервис → Настройки → Советники: включите «Разрешить алгоритмическую торговлю» и «Разрешить WebRequest», добавьте адрес <code className="text-sky-300">{API}</code>.</li>
           <li>Скачайте советник, положите в MQL5/Experts, откройте в MetaEditor и нажмите «Компилировать».</li>
           <li>Перетащите FVG_Bybit_Bridge на любой график. Статус выше станет «на связи».</li>
-          <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её крестиком в таблице. Затем включайте полуавтомат.</li>
+          <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её крестиком в таблице. Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
         </ol>
       </Panel>
       <Panel title={`Ордера · ${d.orders.length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={(oid) => act(() => api.post(`/autotrade/cancel/${oid}`), "Команда закрыть отправлена в EA")} /></Panel>
