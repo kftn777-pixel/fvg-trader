@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, OctagonX, Play, X } from "lucide-react";
 import { EaConnect } from "@/components/autotrade/EaConnect";
+import { BybitPanel } from "@/components/autotrade/BybitPanel";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
@@ -101,15 +102,31 @@ export default function Autotrade() {
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Сейчас</div>
           <div className="font-display text-xl font-bold">{c.halted ? <span className="text-red-400">остановлено</span> : c.enabled ? (c.full_auto ? "полный автомат" : "полуавтомат") : <span className="text-neutral-400">выключено</span>}</div>
           <div className="font-mono text-xs text-neutral-500 mt-1">активных ордеров {d.open} из {c.max_open} · риск {c.risk_pct}% · дневной стоп {c.daily_loss_pct}%</div>
+          <div className="flex gap-1 mt-3" data-testid="at-executor">
+            {[["mt5", "MT5 (советник)"], ["bybit", "API Bybit"]].map(([k, l]) => (
+              <button key={k} data-testid={`at-exec-${k}`} onClick={() => k !== c.executor && save({ executor: k }, `Исполнение: ${l}`)}
+                className={`h-8 px-3 text-xs border transition-colors ${c.executor === k ? "border-[#3b82f6] bg-[#3b82f6]/15 text-sky-200" : "border-[#262626] text-neutral-400 hover:border-neutral-500"}`}>{l}</button>
+            ))}
+          </div>
         </div>
+        {c.executor === "bybit" ? (
+          <div className="border border-[#262626] p-4 text-xs text-neutral-400" data-testid="at-bybit-note">
+            <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Исполнение через API Bybit</div>
+            Ордера ставит сервер приложения через ваш прокси — терминал и включённый компьютер не нужны. Советник MT5, если он запущен, новых ордеров не получает. Лимиты, «Стоп всё» и дневная сводка общие.
+          </div>
+        ) : (
         <div className="border border-[#262626] p-4">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Советник для MT5</div>
           <a data-testid="at-download-ea" href={`${API}/api/autotrade/ea.mq5?url=${encodeURIComponent(API)}`} className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400"><Download className="w-4 h-4" />Скачать FVG_Bybit_Bridge.mq5</a>
           <div className="text-xs text-neutral-500 mt-2">Версия 2: тип счёта, понятные ошибки и прибыль по закрытым сделкам — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
         </div>
+        )}
       </div>
-      <EaConnect d={d} testSym={testSym} setTestSym={setTestSym} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
-        onTest={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь")} />
+      {c.executor === "bybit"
+        ? <BybitPanel d={d} testSym={testSym} setTestSym={setTestSym} reload={load} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
+            onTest={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь — Bybit получит её в течение 15 с")} />
+        : <EaConnect d={d} testSym={testSym} setTestSym={setTestSym} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
+            onTest={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь")} />}
       <Panel title="Режим и защита" testId="at-config">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-4">
@@ -143,7 +160,7 @@ export default function Autotrade() {
           </div>
         </div>
       </Panel>
-      <Panel title="Как подключить" testId="at-howto">
+      {c.executor !== "bybit" && <Panel title="Как подключить" testId="at-howto">
         <ol className="text-sm text-neutral-400 space-y-1 list-decimal pl-5 max-w-4xl">
           <li>Откройте демо-счёт Bybit MT5 (TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>
           <li>Сервис → Настройки → Советники: включите «Разрешить алгоритмическую торговлю» и «Разрешить WebRequest», добавьте адрес <code className="text-sky-300">{API}</code>.</li>
@@ -151,8 +168,8 @@ export default function Autotrade() {
           <li>Перетащите FVG_Bybit_Bridge на любой график. Статус выше станет «на связи».</li>
           <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её крестиком в таблице. Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
         </ol>
-      </Panel>
-      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={(oid) => act(() => api.post(`/autotrade/cancel/${oid}`), "Команда закрыть отправлена в EA")} /></Panel>
+      </Panel>}
+      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={(oid) => act(() => api.post(`/autotrade/cancel/${oid}`), c.executor === "bybit" ? "Команда закрыть отправлена в Bybit" : "Команда закрыть отправлена в EA")} /></Panel>
     </div>
   );
 }

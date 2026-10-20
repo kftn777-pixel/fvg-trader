@@ -60,7 +60,7 @@ const Problems = ({ ea, errors }) => (
   </div>
 );
 
-const Checklist = ({ steps }) => (
+export const Checklist = ({ steps }) => (
   <ol className="space-y-2" data-testid="at-checklist">
     {steps.map((s, i) => (
       <li key={s.key} data-testid={`at-step-${s.key}`} data-ok={s.ok ? "true" : "false"} className={`flex items-center gap-3 text-sm ${s.ok ? "text-emerald-300" : "text-neutral-400"}`}>
@@ -72,19 +72,23 @@ const Checklist = ({ steps }) => (
   </ol>
 );
 
+export const TestOrder = ({ d, testSym, setTestSym, onTest, onEnable }) => (
+  <div className="flex items-end gap-2 flex-wrap">
+    <label className="flex flex-col gap-1 text-xs text-neutral-500">Тестовый ордер (лимитка BUY на 3% ниже цены)
+      <input data-testid="at-test-symbol" value={testSym} onChange={(e) => setTestSym(e.target.value.toUpperCase())} className="w-32 h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-sm text-white outline-none focus:border-[#3b82f6]" />
+    </label>
+    <button data-testid="at-test-button" onClick={onTest} className="flex items-center gap-2 h-9 px-3 text-sm border border-[#262626] hover:border-neutral-500"><Send className="w-4 h-4" />Тестовый ордер</button>
+    {d.ready && !d.config.enabled && <button data-testid="at-enable-semi" onClick={onEnable} className="h-9 px-3 text-sm bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Включить полуавтомат</button>}
+  </div>
+);
+
 export const EaConnect = ({ d, testSym, setTestSym, onTest, onEnable }) => (
   <Panel title="Подключение EA" testId="at-connect">
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div><Status ea={d.ea} /><Problems ea={d.ea} errors={d.errors} /></div>
       <div className="space-y-4">
         <Checklist steps={d.checklist} />
-        <div className="flex items-end gap-2 flex-wrap">
-          <label className="flex flex-col gap-1 text-xs text-neutral-500">Тестовый ордер (лимитка BUY на 3% ниже цены)
-            <input data-testid="at-test-symbol" value={testSym} onChange={(e) => setTestSym(e.target.value.toUpperCase())} className="w-32 h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-sm text-white outline-none focus:border-[#3b82f6]" />
-          </label>
-          <button data-testid="at-test-button" onClick={onTest} className="flex items-center gap-2 h-9 px-3 text-sm border border-[#262626] hover:border-neutral-500"><Send className="w-4 h-4" />Тестовый ордер</button>
-          {d.ready && !d.config.enabled && <button data-testid="at-enable-semi" onClick={onEnable} className="h-9 px-3 text-sm bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Включить полуавтомат</button>}
-        </div>
+        <TestOrder d={d} testSym={testSym} setTestSym={setTestSym} onTest={onTest} onEnable={onEnable} />
         <p className="text-[11px] text-neutral-600">Тестовый ордер уходит в терминал, даже если автоторговля выключена. Когда он появится в MT5, снимите его крестиком в таблице ордеров — так проверяется команда из приложения.</p>
       </div>
     </div>

@@ -42,6 +42,7 @@ import mt5report
 import vision
 import instruments
 import autotrade
+import bybit_exec
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -1499,6 +1500,16 @@ class AutoCfg(BaseModel):
     symbol_map: Optional[dict] = None
     demo_ok: Optional[bool] = None
     daily_summary: Optional[bool] = None
+    executor: Optional[Literal["mt5", "bybit"]] = None
+
+
+class BybitCfg(BaseModel):
+    env: Optional[Literal["demo"]] = None
+    key: Optional[str] = None
+    secret: Optional[str] = None
+    proxy: Optional[str] = None
+    margin: Optional[Literal["cross", "isolated"]] = None
+    leverage: Optional[float] = Field(None, ge=1, le=100)
 
 
 @api.get("/autotrade/state")
@@ -1555,6 +1566,20 @@ async def autotrade_test(body: TestOrder):
     return o
 
 
+@api.put("/autotrade/bybit")
+async def autotrade_bybit_cfg(body: BybitCfg):
+    d = body.model_dump()
+    if d.get("proxy") and not d["proxy"].startswith(("http://", "https://", "socks5://")) and "***" not in d["proxy"]:
+        raise HTTPException(422, "адрес прокси вида http://логин:пароль@IP:порт")
+    c, warn = await bybit_exec.save({k: (v.strip() if isinstance(v, str) else v) for k, v in d.items()})
+    return {**bybit_exec.public(c), "warning": warn}
+
+
+@api.post("/autotrade/bybit/check")
+async def autotrade_bybit_check():
+    return await bybit_exec.check()
+
+
 @api.get("/autotrade/daily")
 async def autotrade_daily():
     return {"text": await autotrade.daily_text()}
@@ -1601,3 +1626,4 @@ async def startup():
     for t in instruments.BYBIT:
         await db.breakouts.update_many({"symbol": t}, {"$set": {"name": bo.label(t)}})
     asyncio.create_task(housekeeping_loop())
+    asyncio.create_task(bybit_exec.loop())

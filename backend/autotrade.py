@@ -9,7 +9,8 @@ from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
-           "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True}
+           "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
+           "executor": "mt5"}
 ACTIVE = ["queued", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
 EA_VERSION = 2
@@ -146,6 +147,12 @@ def _f(x):
     return f"{x:.10g}" if x else "0"
 
 
+async def cancel_stale_tests(who):
+    old = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - 15 * 60, timezone.utc).isoformat()
+    async for o in db.ea_orders.find({"status": "queued", "source": "test", "created_at": {"$lt": old}}, {"_id": 0, "oid": 1}):
+        await _set(o["oid"], "cancelled", f"тестовый ордер устарел (15 мин без {who})")
+
+
 async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, info=None, open_pos=None, open_ord=None):
     """Plain-text protocol for MQL5: CFG|risk|max_open|daily_loss|halted, ORDER|..., MANAGE|oid|be_at, CMD|id|oid|action."""
     c = await config()
@@ -154,18 +161,18 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     now = datetime.now(timezone.utc).isoformat()
     await db.ea_state.update_one({"_id": "ea"}, {"$set": {"at": now, "account": account, "balance": balance, "equity": equity,
                                                          "dd_halt": bool(dd), **(info or {})}}, upsert=True)
+    if c["executor"] != "mt5":
+        return f"CFG|{c['risk_pct']}|{c['max_open']}|{c['daily_loss_pct']}|1\n"
     split = lambda v: {x for x in (v or "").split(",") if x}  # noqa: E731
     v2 = open_pos is not None or open_ord is not None
     pos = split(open_pos) if v2 else split(open_oids)
     live = pos | split(open_ord)
     stale = (datetime.now(timezone.utc).timestamp() - 90)
-    old = datetime.fromtimestamp(stale - 15 * 60 + 90, timezone.utc).isoformat()
-    async for o in db.ea_orders.find({"status": "queued", "source": "test", "created_at": {"$lt": old}}, {"_id": 0, "oid": 1}):
-        await _set(o["oid"], "cancelled", "тестовый ордер устарел (15 мин без советника)")
-    async for o in db.ea_orders.find({"status": "sent"}, {"_id": 0, "oid": 1, "sent_at": 1}):
+    await cancel_stale_tests("советника")
+    async for o in db.ea_orders.find({"status": "sent", "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "sent_at": 1}):
         if o["oid"] not in live and (o.get("sent_at") or 0) < stale:
             await _set(o["oid"], "rejected", "нет подтверждения от EA за 90 с")
-    async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1}):
+    async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "status": 1}):
         if o["oid"] not in live:
             if o["status"] == "placed":
                 await _set(o["oid"], "cancelled", "лимитки больше нет в терминале (снята или истекла)")
@@ -188,7 +195,7 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     return "\n".join(lines) + "\n"
 
 
-async def _cmd_done(cid, note):
+async def _cmd_done(cid, note, who="EA"):
     await db.ea_commands.update_one({"id": cid}, {"$set": {"status": "done", "note": note}})
     cmd = await db.ea_commands.find_one({"id": cid}, {"_id": 0, "oid": 1})
     if not cmd:
@@ -196,21 +203,22 @@ async def _cmd_done(cid, note):
     if cmd["oid"] == "*":
         async for o in db.ea_orders.find({"status": {"$in": ["sent", "placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1}):
             filled = o["status"] == "filled"
-            await _set(o["oid"], "closed" if filled else "cancelled", f"Стоп всё: {'позиция закрыта' if filled else 'ордер снят'} EA",
+            await _set(o["oid"], "closed" if filled else "cancelled", f"Стоп всё: {'позиция закрыта' if filled else 'ордер снят'} ({who})",
                        cmd_done=True, **({"closed_at": now_iso()} if filled else {}))
         return
     o = await db.ea_orders.find_one({"oid": cmd["oid"]}, {"_id": 0, "status": 1})
     if o and o["status"] in ("sent", "placed", "filled"):
         filled = o["status"] == "filled"
-        await _set(cmd["oid"], "closed" if filled else "cancelled", f"выполнено EA: {note}", cmd_done=True, **({"closed_at": now_iso()} if filled else {}))
+        await _set(cmd["oid"], "closed" if filled else "cancelled", f"выполнено {who}: {note}", cmd_done=True, **({"closed_at": now_iso()} if filled else {}))
 
 
-async def _closed(oid, ticket, price, profit, open_price, reason, deal):
+async def _closed(oid, ticket, price, profit, open_price, reason, deal, sl=None):
     o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0}) or (ticket and await db.ea_orders.find_one({"ticket": ticket}, {"_id": 0}))
     if not o or (deal and deal in (o.get("close_deals") or [])):
         return
     entry = open_price or o.get("fill_price") or o.get("entry")
-    risk = abs(entry - o["sl"]) if entry and o.get("sl") else 0
+    sl = sl or o.get("sl")
+    risk = abs(entry - sl) if entry and sl else 0
     r = round((price - entry) / risk * (1 if o["direction"] == "long" else -1), 2) if risk and price else None
     total = round((o.get("profit") or 0) + profit, 2) if o.get("close_deals") else round(profit, 2)
     why = f" по {REASON.get(reason, reason)}" if reason else ""
@@ -265,6 +273,17 @@ def _checklist(c, ea, online, tests):
     return [{"key": k, "label": lb, "ok": ok} for k, lb, ok in steps], ready
 
 
+def _checklist_bybit(c, cfg, st, online, tests):
+    placed = any(_was(t, "placed", "filled") and t.get("bybit") for t in tests)
+    removed = any(t.get("cmd_done") and t.get("bybit") and _was(t, "placed", "filled") for t in tests)
+    steps = [("keys", "API-ключ, секрет и прокси указаны", bool(cfg["key"] and cfg["secret"] and cfg["proxy"])),
+             ("online", "Связь с Bybit есть, баланс читается", online), ("demo", "Демо-счёт Bybit", cfg["env"] == "demo"),
+             ("placed", "Тестовый ордер поставлен на Bybit", placed), ("removed", "Тестовый ордер снят по команде из приложения", removed)]
+    ready = all(s[2] for s in steps[1:])
+    steps.append(("semi", "Можно включать полуавтомат", ready and c["enabled"]))
+    return [{"key": k, "label": lb, "ok": ok} for k, lb, ok in steps], ready
+
+
 async def state():
     c = await config()
     ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0}) or {}
@@ -274,7 +293,17 @@ async def state():
         if "digits" not in o and o.get("app_symbol"):
             o["digits"] = digits(o["app_symbol"])
     own = [o for o in orders if not o.get("foreign")]
-    steps, ready = _checklist(c, ea, online, [o for o in own if o["source"] == "test"])
+    tests = [o for o in own if o["source"] == "test"]
+    if c["executor"] == "bybit":
+        import bybit_exec as bx
+        bcfg = await bx.config()
+        bst = await db.ea_state.find_one({"_id": "bybit"}, {"_id": 0}) or {}
+        b_on = bool(bst.get("at")) and not bst.get("error") and (datetime.now(timezone.utc) - datetime.fromisoformat(bst["at"])).total_seconds() < 120
+        steps, ready = _checklist_bybit(c, bcfg, bst, b_on, tests)
+        errors = [{"at": o["events"][-1]["at"], "symbol": o["symbol"], "text": o["events"][-1]["note"]} for o in own if o["status"] == "rejected"][:5]
+        return {"config": c, "ea": {**ea, "online": online}, "bybit": {**bx.public(bcfg), "state": {**bst, "online": b_on}}, "orders": orders,
+                "checklist": steps, "ready": ready, "errors": errors, "open": await db.ea_orders.count_documents({"status": {"$in": ACTIVE}})}
+    steps, ready = _checklist(c, ea, online, tests)
     errors = [{"at": o["events"][-1]["at"], "symbol": o["symbol"], "text": o["events"][-1]["note"]} for o in own if o["status"] == "rejected"][:5]
     return {"config": c, "ea": {**ea, "online": online, "outdated": bool(ea.get("at")) and int(ea.get("ver") or 0) < EA_VERSION},
             "orders": orders, "checklist": steps, "ready": ready, "errors": errors,
@@ -300,7 +329,7 @@ async def daily_text():
     opened = await db.ea_orders.find({**base, "status": {"$in": ["placed", "filled"]}}, {"_id": 0}).to_list(100)
     if not c["enabled"] and not day and not closed:
         return None
-    ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0}) or {}
+    ea = await db.ea_state.find_one({"_id": "bybit" if c["executor"] == "bybit" else "ea"}, {"_id": 0}) or {}
     cur = ea.get("currency", "")
     sent = [o for o in day if _was(o, "sent")]
     filled = [o for o in sent if _was(o, "filled") or o.get("fill_price")]

@@ -17,7 +17,7 @@ SETTINGS_KEYS = ["risk_limit_pct", "default_risk_pct", "limit_cancel_bars", "can
 VISION_KEYS = ["vision_main", "vision_arch", "vision_thr"]
 RULE_COLS = ["improvements", "bo_packages", "stop_packages", "bo_config_history", "bo_rollbacks", "prune_log", "bo_rules_runs",
              "stop_runs", "bo_entry_runs", "bo_thresholds", "backtest_runs", "self_analysis"]
-AT_SKIP = {"token", "enabled", "full_auto", "halted", "demo_ok"}
+AT_SKIP = {"token", "enabled", "full_auto", "halted", "demo_ok", "executor"}
 ACTIVE = {"queued", "sent", "placed", "filled"}
 TRADES_Q = {"source": {"$nin": ["live", "demo"]}}
 BO_Q = {"backfill": True}
