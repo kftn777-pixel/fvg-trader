@@ -212,3 +212,15 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - 2026-06: threshold scan (_scan: block lowest X% P(TP) on test, both halves, R/trade, rec ≤30%), strong = top-20% P(TP) (mark mode). settings.vision_thr[arch][kind]; config mode block|mark (bo: filters.vision_mode). Endpoints PUT /api/vision/thr/{kind}, POST /api/vision/rescore-resnet, PUT /api/vision/{kind} {mode}. Telegram: "💪 Сильный сетап". Result ResNet main: no cut ≤30% improves R; strong top-20%: TP 17.3% vs 8.5%, 0.39R vs 0.23R/trade. Active: arch=resnet, main mode=mark, thr none.
 - 2026-06 deploy fix: build ignored --extra-index-url → torch/torchvision pinned as direct wheel URLs (download.pytorch.org/whl/cpu, cp311 manylinux_2_28 x86_64 + aarch64 via platform_machine markers). Don't regenerate requirements.txt with plain pip freeze (it would write torch==…+cpu again) — re-apply the URL lines.
 - 2026-06 deploy fix v2: platform regenerates requirements via pip freeze → torch removed from venv/requirements. ResNet inference = onnxruntime (models/vision_resnet18.onnx + .json id). Training torch lives in /root/torchlib (sys.path injected in vision_resnet._torch), preview only; prod train-resnet → 422. NEVER pip install torch into the venv.
+
+## 2026-06 — Автоторговля Bybit MT5 (вкладка /autotrade)
+- autotrade.py: settings.autotrade {enabled, full_auto, risk_pct, max_open, daily_loss_pct, halted, sources{main,bo}, suffix, symbol_map, token}; collections ea_orders (oid 10-hex = MT5 comment), ea_commands, ea_state.
+- Hooks: main «Взял» (TG d:took / PATCH decision) → on_main; bo «Вошёл» (b:entered) → on_bo; full_auto: main setup notify / bo fvg & dfvg_entry notify → auto(); app cancels (main cancel/gap_skip, bo no_fill) → cmd cancel; bo timeout/rule_exit → cmd close.
+- EA protocol (text): GET /api/ea/poll?token&account&balance&equity&open_oids&dd → CFG|risk|max_open|daily_loss|halted, ORDER|oid|sym|dir|type|entry|sl|tp, MANAGE|oid|be_at, CMD|id|oid|cancel/close/closeall. POST /api/ea/report (form) status placed/filled/rejected/cmd_done. Stale 'sent' >90s → rejected.
+- MQL5 template backend/mql5/FVG_Bybit_Bridge.mq5 (URL/TOKEN injected by GET /api/autotrade/ea.mq5?url=). Risk-% lot sizing, BE, daily loss stop (GlobalVariable day start balance), closeall.
+- Other API: GET /api/autotrade/state, PUT /api/autotrade/config, POST /api/autotrade/halt {on}, /token, /cancel/{oid}, /test {symbol} (BUY LIMIT −3%). autotrade settings NOT in datasync (token per env). Default: disabled.
+
+## 2026-06 (fork)
+- Fixed F811 duplicate imports in server.py (Request, PlainTextResponse)
+- Autotrade orders table: skipped orders hidden by default, toggle "Показать пропущенные (N)"
+- Pending: MT5 vs app trade count clarification (P2), Data Sync phases 2-3 (P2)

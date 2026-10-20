@@ -33,12 +33,16 @@ def mt5_symbol(c, app_sym):
 async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, be_at, via):
     c = await config()
     if not c["enabled"] or c["halted"] or (source != "test" and not c["sources"].get(source)):
+        if via == "manual":
+            why = "автоторговля выключена" if not c["enabled"] else "стоп всё" if c["halted"] else "источник сигналов выключен"
+            await _log(source, ref, app_sym, "skipped", f"«Вошёл» не отправлено в MT5: {why}")
         return None
     if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}}, {"_id": 1}):
         return None
     if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}}) >= c["max_open"]:
         await _log(source, ref, app_sym, "skipped", f"лимит открытых сделок {c['max_open']}")
         return None
+    entry, sl, tp, be_at = (float(f"{x:.7g}") if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "via": via, "status": "queued",
          "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди для EA"}]}
@@ -106,6 +110,10 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0):
     now = datetime.now(timezone.utc).isoformat()
     await db.ea_state.update_one({"_id": "ea"}, {"$set": {"at": now, "account": account, "balance": balance, "equity": equity, "dd_halt": bool(dd)}}, upsert=True)
     live = {x for x in open_oids.split(",") if x}
+    stale = (datetime.now(timezone.utc).timestamp() - 90)
+    async for o in db.ea_orders.find({"status": "sent"}, {"_id": 0, "oid": 1, "sent_at": 1}):
+        if o["oid"] not in live and (o.get("sent_at") or 0) < stale:
+            await _set(o["oid"], "rejected", "нет подтверждения от EA за 90 с")
     async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1}):
         if o["oid"] not in live:
             await _set(o["oid"], "closed", "позиции/ордера больше нет в терминале")
@@ -115,7 +123,7 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0):
     if c["enabled"] and not c["halted"]:
         async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
-            await _set(o["oid"], "sent", "отправлено в EA")
+            await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
     async for o in db.ea_orders.find({"status": {"$in": ["placed", "filled"]}, "be_at": {"$gt": 0}}, {"_id": 0, "oid": 1, "be_at": 1}):
         lines.append(f"MANAGE|{o['oid']}|{_f(o['be_at'])}")
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
@@ -130,6 +138,11 @@ async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note=""):
         return False
     if status == "cmd_done":
         await db.ea_commands.update_one({"id": oid}, {"$set": {"status": "done", "note": note}})
+        cmd = await db.ea_commands.find_one({"id": oid}, {"_id": 0, "oid": 1})
+        if cmd and cmd["oid"] != "*":
+            o = await db.ea_orders.find_one({"oid": cmd["oid"]}, {"_id": 0, "status": 1})
+            if o and o["status"] in ("sent", "placed", "filled"):
+                await _set(cmd["oid"], "cancelled" if o["status"] != "filled" else "closed", f"выполнено EA: {note}")
         return True
     extra = {k: v for k, v in (("ticket", ticket), ("fill_price", price), ("lots", lots)) if v}
     await _set(oid, status, note or status, **extra)
@@ -138,8 +151,11 @@ async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note=""):
 
 async def halt(on):
     c = await save({"halted": on})
+    if not on:
+        await db.ea_commands.delete_many({"action": "closeall", "status": "new"})
     if on:
-        await db.ea_orders.update_many({"status": "queued"}, {"$set": {"status": "cancelled"}})
+        async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0, "oid": 1}):
+            await _set(o["oid"], "cancelled", "Стоп всё")
         await db.ea_commands.insert_one({"id": new_id(), "oid": "*", "action": "closeall", "status": "new", "note": "Стоп всё", "at": now_iso()})
     return c
 

@@ -42,8 +42,6 @@ import mt5report
 import vision
 import instruments
 import autotrade
-from fastapi import Request
-from fastapi.responses import PlainTextResponse
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -1448,8 +1446,11 @@ async def autotrade_test(body: TestOrder):
     c = await autotrade.config()
     if not c["enabled"]:
         raise HTTPException(422, "включите автоторговлю")
-    h4, _ = await get_candles(body.symbol, "H4", 50)
-    px = h4[-1]["c"]
+    try:
+        h4, _ = await get_candles(body.symbol.strip().upper(), "H4", 50)
+        px = h4[-1]["c"]
+    except Exception:  # noqa: BLE001
+        raise HTTPException(422, f"нет котировок для {body.symbol}")
     o = await autotrade._enqueue("test", new_id(), body.symbol, f"ТЕСТ {body.symbol}", "long", "limit", px * 0.97, px * 0.96, px * 0.99, 0, "test")
     if not o:
         raise HTTPException(422, "не поставлено: лимит открытых сделок или стоп")

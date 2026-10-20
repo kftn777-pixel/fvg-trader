@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the Bybit MT5 autotrade bridge, simulating the EA with HTTP calls. The new test_autotrade.py has 10 tests and all pass when run serially (-n 0). Passing: state defaults; config persists and risk_pct=10 returns 422; test order returns 422 when disabled; with enabled=true, the test order is a BUY LIMIT ~3% below price with sl<entry<tp. Poll sends CFG|0.5|5|3.0|0, then the ORDER line once (status sent) and not again; bad token returns 403 on poll and report. Report placed returns OK and stores ticket and lots. Poll with open_oids moves placed to filled. Cancel queues CMD|id|oid|close, cmd_done is acknowledged, and a poll without open_oids marks the order closed. Halt sets CFG last field 1, sends CMD|..|*|closeall, sends no ORDER lines and cancels queued orders; resume sets it back to 0. max_open=1 blocks the second order with 422. ea.mq5 has URL, token and host filled in with no placeholders left. PATCH decision 'took' on a pending main trade queues a 'main' limit order (the trade's decision was restored). In the UI, every requested testid is present and works: nav to /autotrade, enable/full-auto/source switches, risk input saves on blur, suffix and symbol_map persist (the next order was EURUSD.s), the test button shows success and error toasts, halt to resume swaps the buttons, and at-close-<oid> sends the close command. No page errors. Cleanup done: config reset (enabled/full_auto/halted false, risk 0.5, max_open 5, daily_loss 3, suffix '', symbol_map {}); all test ea_orders, ea_commands and ea_state were deleted (they were empty before testing).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/autotrade/test", "issue": "An unknown symbol (e.g. ZZZFAKE) returns 500 Internal Server Error: candles.CandlesUnavailable is not caught. The handler should catch it and return 422/400 with the message."},
+      {"endpoint": "autotrade.poll / app_exit (orders in 'sent' status)", "issue": "An order in 'sent' status never leaves ACTIVE unless the EA reports back. If the EA's report WebRequest fails, or the user cancels before the ack, the order stays 'sent' forever and counts toward max_open, so it permanently blocks new orders. Reproduced: after cancel, a 'sent' order kept status sent; the max_open test failed until a manual report. Fix: in poll, reconcile 'sent' orders older than ~60s that are not in open_oids (mark them rejected/lost). For a cancel on a 'sent' order, also mark it cancelled once the cmd is done."},
+      {"endpoint": "autotrade.halt", "issue": "update_many sets queued orders to 'cancelled' without pushing an event, so the UI shows 'отменено' with the stale note 'в очереди для EA'. Also the closeall command is delivered even if the user resumes before the EA polls (halt then resume, and the next poll still has CMD *|closeall). This may be intended, but it is surprising."},
+      {"endpoint": "autotrade._enqueue", "issue": "When enabled=false, halted, or the source is off, a semi-auto 'Вошёл'/'Взял' is dropped silently: no log row and no Telegram/app feedback. The user won't know the order was not sent to MT5."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Autotrade Num inputs", "issue": "If the save fails validation (e.g. risk 10), the error toast appears but the input keeps showing the invalid value. useEffect([value]) doesn't reset it because value didn't change.", "selector": "[data-testid='at-risk']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/autotrade orders table", "issues": ["Raw float precision for main-engine orders (SL 6098.133928571428); round to symbol digits", "'пропущено' log rows (limit reached) show dashes in every column and clutter the table"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_autotrade.py", "/app/test_reports/pytest/pytest_iter26.xml"],
+  "action_items": [
+    "Catch CandlesUnavailable in POST /api/autotrade/test and return 422",
+    "Reconcile stuck 'sent' orders (timeout / not in open_oids) so they don't block max_open forever",
+    "Push an event note when halt cancels queued orders",
+    "Optional: give user feedback when the 'Вошёл' hook skips (disabled/halted/source off)",
+    "Optional (EA): position tracking relies on the order comment = oid. Some brokers rewrite or truncate comments, which would cause false 'closed' marks and break MANAGE/CMD. Consider tracking by ticket (already reported) as a fallback. Report() body is not URL-encoded (note/symbol containing '+'/'&')."
+  ],
+  "critical_code_review_comments": [
+    "The EA token is exposed through unauthenticated GET /api/autotrade/state and ea.mq5. The app has no auth, so anyone with the URL can poll/report or download the EA with the token. Acceptable only for a single-user preview.",
+    "The poll's 'closed' reconciliation trusts open_oids fully: an EA bug or truncated URL (many open positions make a long GET query) would mark every placed/filled order closed",
+    "Daily loss is enforced only in the EA (equity vs a GlobalVariable day-start balance); the backend just displays dd_halt"
+  ],
+  "updated_files": ["/app/backend/tests/test_autotrade.py"],
+  "success_rate": {"backend": "100% of requested flows (10/10 tests); 1 extra edge case (unknown symbol) returns 500", "frontend": "100%"},
+  "seed_data_creation": "none (all test orders/commands/ea_state removed; config reset to defaults)",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_autotrade.py with `-n 0`: pytest.ini enables xdist, and the shared global autotrade state makes parallel runs interfere. The tests simulate the EA via /api/ea/poll and /api/ea/report. The hook test sets user_decision='took' on a real pending trade and then resets it to null. The token stayed 225Oi65AQHA4f9hWHWTa_M9h (not rotated).",
+  "test_credentials": "none required"
+}

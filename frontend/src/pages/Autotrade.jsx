@@ -17,7 +17,7 @@ const Num = ({ label, value, step, onSave, testId, suffix }) => {
   return (
     <label className="flex flex-col gap-1 text-xs text-neutral-500">{label}
       <div className="flex items-center gap-2">
-        <input data-testid={testId} type="number" step={step} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => Number(v) !== value && onSave(Number(v))}
+        <input data-testid={testId} type="number" step={step} value={v} onChange={(e) => setV(e.target.value)} onBlur={async () => { if (Number(v) !== value && !(await onSave(Number(v)))) setV(value); }}
           className="w-24 h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-sm text-white focus:border-[#3b82f6] outline-none" />
         <span className="text-neutral-500">{suffix}</span>
       </div>
@@ -43,8 +43,16 @@ const EaStatus = ({ ea }) => (
   </div>
 );
 
-const Orders = ({ orders, onCancel }) => (
+const Orders = ({ orders: all, onCancel }) => {
+  const [showSkipped, setShowSkipped] = useState(false);
+  const skipped = all.filter((o) => o.status === "skipped").length;
+  const orders = showSkipped ? all : all.filter((o) => o.status !== "skipped");
+  return (
   <div className="overflow-x-auto scroll-thin max-h-[32rem]">
+    {skipped > 0 && <label className="flex items-center gap-2 text-xs text-neutral-400 mb-2 cursor-pointer" data-testid="at-show-skipped">
+      <input type="checkbox" checked={showSkipped} onChange={(e) => setShowSkipped(e.target.checked)} data-testid="at-show-skipped-toggle" />
+      Показать пропущенные ({skipped})
+    </label>}
     <table className="w-full text-sm" data-testid="at-orders">
       <thead><tr className="text-[10px] uppercase tracking-wider text-neutral-500 text-left">
         {["Время", "Источник", "Инструмент MT5", "Сторона", "Тип", "Вход", "SL", "TP", "Лот", "Статус", ""].map((h) => <th key={h} className="pb-2 font-medium">{h}</th>)}
@@ -69,14 +77,15 @@ const Orders = ({ orders, onCancel }) => (
     </table>
     {!orders.length && <div className="text-sm text-neutral-500 py-4" data-testid="at-orders-empty">Ордеров пока нет.</div>}
   </div>
-);
+  );
+};
 
 export default function Autotrade() {
   const [d, setD] = useState(null);
   const [testSym, setTestSym] = useState("EURUSD");
   const load = useCallback(() => api.get("/autotrade/state").then((r) => setD(r.data)), []);
   useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id); }, [load]);
-  const save = async (patch, msg) => { try { await api.put("/autotrade/config", patch); if (msg) toast(msg); await load(); } catch (e) { toast.error(errMsg(e)); } };
+  const save = async (patch, msg) => { try { await api.put("/autotrade/config", patch); if (msg) toast(msg); await load(); return true; } catch (e) { toast.error(errMsg(e)); return false; } };
   const act = async (fn, msg) => { try { await fn(); if (msg) toast(msg); await load(); } catch (e) { toast.error(errMsg(e)); } };
   if (!d) return null;
   const c = d.config;
