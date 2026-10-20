@@ -83,7 +83,7 @@ class TestBybitSettings:
         r = put_bb(key="", secret="", proxy="http://fvg:***@127.0.0.1:9", margin="cross", leverage=3)
         assert r.status_code == 200, r.text
         raw = mdb.settings.find_one({"_id": "main"})["bybit"]
-        assert raw["key"] == "TESTKEY1234" and raw["secret"] == "TESTSECRET" and raw["proxy"] == PROXY
+        assert raw["keys"]["demo"] == {"key": "TESTKEY1234", "secret": "TESTSECRET"} and raw["proxy"] == PROXY and "key" not in raw
         assert raw["margin"] == "cross" and raw["leverage"] == 3
 
     @pytest.mark.parametrize("proxy", ["ftp://x:1", "127.0.0.1:8888", "fvg:pass@1.2.3.4:8888"])
@@ -96,7 +96,7 @@ class TestBybitSettings:
         assert r.status_code == 200 and "***" in r.json()["proxy"]
         assert put_bb(proxy=PROXY).status_code == 200
 
-    @pytest.mark.parametrize("body", [{"leverage": 0}, {"leverage": 101}, {"env": "real"}, {"env": "testnet"}, {"margin": "portfolio"}])
+    @pytest.mark.parametrize("body", [{"leverage": 0}, {"leverage": 101}, {"key_env": "testnet"}, {"key_env": "live"}, {"margin": "portfolio"}])
     def test_validation_422(self, body):
         assert put_bb(**body).status_code == 422
 

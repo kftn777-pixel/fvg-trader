@@ -8,6 +8,7 @@ import { TradeExplorer } from "@/components/stats/TradeExplorer";
 import { PrunePanel } from "@/components/stats/PrunePanel";
 import { StopOptPanel } from "@/components/stats/StopOptPanel";
 import { VisionPanel } from "@/components/VisionPanel";
+import { EtfComparePanel } from "@/components/stats/EtfComparePanel";
 import { GroupToggles } from "@/components/GroupToggles";
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
@@ -138,6 +139,7 @@ export default function Statistics() {
           </div>
           <StopOptPanel />
           <VisionPanel kind="main" />
+          <EtfComparePanel />
           <PrunePanel source={source} onChanged={() => setTick((x) => x + 1)} />
           <TradeExplorer source={source} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
         </>

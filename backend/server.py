@@ -43,6 +43,8 @@ import vision
 import instruments
 import autotrade
 import bybit_exec
+import etf_compare
+import at_alerts
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -1501,10 +1503,11 @@ class AutoCfg(BaseModel):
     demo_ok: Optional[bool] = None
     daily_summary: Optional[bool] = None
     executor: Optional[Literal["mt5", "bybit"]] = None
+    alerts: Optional[bool] = None
 
 
 class BybitCfg(BaseModel):
-    env: Optional[Literal["demo"]] = None
+    key_env: Optional[Literal["demo", "real"]] = None
     key: Optional[str] = None
     secret: Optional[str] = None
     proxy: Optional[str] = None
@@ -1523,6 +1526,8 @@ async def autotrade_cfg(body: AutoCfg):
     blocked = await autotrade.switch_blocked(patch.get("executor"))
     if blocked:
         raise HTTPException(409, blocked)
+    if patch.get("executor"):
+        await autotrade.drop_confirm(patch["executor"])
     return await autotrade.save(patch)
 
 
@@ -1584,6 +1589,43 @@ async def autotrade_bybit_check():
     return await bybit_exec.check()
 
 
+class BybitEnv(BaseModel):
+    env: Literal["demo", "real"]
+    confirm: str = ""
+
+
+@api.post("/autotrade/bybit/env")
+async def autotrade_bybit_env(body: BybitEnv):
+    try:
+        return bybit_exec.public(await bybit_exec.set_env(body.env, body.confirm))
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+class ConfirmOrder(BaseModel):
+    ok: bool
+
+
+@api.post("/autotrade/confirm/{oid}")
+async def autotrade_confirm(oid: str, body: ConfirmOrder):
+    if not await bybit_exec.confirm(oid, body.ok):
+        raise HTTPException(404, "ордер не ждёт подтверждения")
+    return {"ok": True}
+
+
+@api.post("/backtest/etf/run")
+async def etf_run():
+    if etf_compare.running():
+        raise HTTPException(409, "сравнение уже идёт")
+    asyncio.create_task(etf_compare.run())
+    return {"ok": True}
+
+
+@api.get("/backtest/etf")
+async def etf_last():
+    return {"running": etf_compare.running(), "last": await db.etf_compare.find_one({"_id": "last"}, {"_id": 0})}
+
+
 @api.get("/autotrade/daily")
 async def autotrade_daily():
     return {"text": await autotrade.daily_text()}
@@ -1631,3 +1673,4 @@ async def startup():
         await db.breakouts.update_many({"symbol": t}, {"$set": {"name": bo.label(t)}})
     asyncio.create_task(housekeeping_loop())
     asyncio.create_task(bybit_exec.loop())
+    asyncio.create_task(at_alerts.loop())

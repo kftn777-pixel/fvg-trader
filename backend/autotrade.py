@@ -10,8 +10,8 @@ from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
-           "executor": "mt5"}
-ACTIVE = ["queued", "sent", "placed", "filled"]
+           "executor": "mt5", "alerts": True}
+ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
 EA_VERSION = 2
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок"}
@@ -53,6 +53,12 @@ async def save(patch):
     c = {**(await config()), **patch}
     await save_settings({"autotrade": c})
     return c
+
+
+async def drop_confirm(new):
+    if new != (await config())["executor"]:
+        async for o in db.ea_orders.find({"status": "confirm"}, {"_id": 0, "oid": 1}):
+            await _set(o["oid"], "cancelled", "исполнитель переключён — ордер не отправлен")
 
 
 async def switch_blocked(new):
@@ -149,7 +155,7 @@ async def app_exit(source, ref, action, note):
     o = await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE}}, {"_id": 0})
     if not o:
         return
-    if o["status"] == "queued":
+    if o["status"] in ("queued", "confirm"):
         await _set(o["oid"], "cancelled", note)
         return
     await db.ea_commands.insert_one({"id": new_id(), "oid": o["oid"], "action": action, "status": "new", "note": note, "at": now_iso()})
@@ -272,7 +278,7 @@ async def halt(on):
     if not on:
         await db.ea_commands.delete_many({"action": "closeall", "status": "new"})
     if on:
-        async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0, "oid": 1}):
+        async for o in db.ea_orders.find({"status": {"$in": ["queued", "confirm"]}}, {"_id": 0, "oid": 1}):
             await _set(o["oid"], "cancelled", "Стоп всё: снято из очереди")
         await db.ea_commands.insert_one({"id": new_id(), "oid": "*", "action": "closeall", "status": "new", "note": "Стоп всё", "at": now_iso()})
     return c
@@ -295,8 +301,9 @@ def _checklist(c, ea, online, tests):
 def _checklist_bybit(c, cfg, st, online, tests):
     placed = any(_was(t, "placed", "filled") and t.get("bybit") for t in tests)
     removed = any(t.get("cmd_done") and t.get("bybit") and _was(t, "placed", "filled") for t in tests)
+    acc = ("demo", "Демо-счёт Bybit", True) if cfg["env"] == "demo" else ("demo", "Реальный счёт: первый ордер подтверждён", cfg["real_ok"])
     steps = [("keys", "API-ключ, секрет и прокси указаны", bool(cfg["key"] and cfg["secret"] and cfg["proxy"])),
-             ("online", "Связь с Bybit есть, баланс читается", online), ("demo", "Демо-счёт Bybit", cfg["env"] == "demo"),
+             ("online", "Связь с Bybit есть, баланс читается", online), acc,
              ("placed", "Тестовый ордер поставлен на Bybit", placed), ("removed", "Тестовый ордер снят по команде из приложения", removed)]
     ready = all(s[2] for s in steps[1:])
     steps.append(("semi", "Можно включать полуавтомат", ready and c["enabled"]))

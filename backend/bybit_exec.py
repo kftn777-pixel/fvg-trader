@@ -14,7 +14,9 @@ from core import db, now_iso, get_settings, save_settings
 
 log = logging.getLogger(__name__)
 URLS = {"demo": "https://api-demo.bybit.com", "real": "https://api.bybit.com"}
-DEFAULT = {"env": "demo", "key": "", "secret": "", "proxy": "", "margin": "cross", "leverage": 5}
+DEFAULT = {"env": "demo", "proxy": "", "margin": "cross", "leverage": 5, "real_ok": False}
+ENVS = ("demo", "real")
+REAL_WORD = "РЕАЛЬНЫЙ"
 MARGIN = {"cross": "REGULAR_MARGIN", "isolated": "ISOLATED_MARGIN"}
 INDEX_ETF = {"US500": "SPYUSDT", "NAS100": "QQQUSDT", "US30": "DIAUSDT", "US2000": "IWMUSDT"}
 COMMODITY = {"XAUUSD": "XAUUSDT", "XAGUSD": "XAGUSDT", "USOIL": "CLUSDT", "UKOIL": "BZUSDT", "NGAS": "NGUSDT", "COPPER": "HGUSDT",
@@ -42,13 +44,22 @@ class BybitError(Exception):
 
 
 async def config():
-    s = await get_settings()
-    return {**DEFAULT, **(s.get("bybit") or {})}
+    """Separate key pairs per account type; key/secret of the active env are exposed as cfg['key'] / cfg['secret']."""
+    raw = (await get_settings()).get("bybit") or {}
+    c = {**DEFAULT, **{k: v for k, v in raw.items() if k not in ("key", "secret", "keys")}}
+    keys = {e: {"key": "", "secret": "", **((raw.get("keys") or {}).get(e) or {})} for e in ENVS}
+    if raw.get("key") and not keys["demo"]["key"]:
+        keys["demo"] = {"key": raw["key"], "secret": raw.get("secret", "")}
+    return {**c, "keys": keys, **keys[c["env"]]}
+
+
+def _mask(k):
+    return f"…{k[-4:]}" if k else ""
 
 
 def public(cfg):
-    k = cfg["key"]
-    return {**{x: cfg[x] for x in ("env", "margin", "leverage")}, "key": f"…{k[-4:]}" if k else "", "has_secret": bool(cfg["secret"]),
+    return {**{x: cfg[x] for x in ("env", "margin", "leverage", "real_ok")}, "key": _mask(cfg["key"]), "has_secret": bool(cfg["secret"]),
+            "keys": {e: {"key": _mask(v["key"]), "has_secret": bool(v["secret"])} for e, v in cfg["keys"].items()},
             "proxy": _mask_proxy(cfg["proxy"])}
 
 
@@ -62,13 +73,76 @@ def _mask_proxy(p):
 
 async def save(patch):
     cur = await config()
-    patch = {k: v for k, v in patch.items() if v is not None and not (k in ("secret", "key") and v == "") and not (k == "proxy" and "***" in v)}
-    c = {**cur, **patch}
-    await save_settings({"bybit": c})
-    if any(c[k] != cur[k] for k in ("margin", "key", "env")):
+    ke = patch.pop("key_env", None) or cur["env"]
+    keys = {e: dict(v) for e, v in cur["keys"].items()}
+    for k in ("key", "secret"):
+        if patch.get(k):
+            keys[ke][k] = patch[k]
+        patch.pop(k, None)
+    patch = {k: v for k, v in patch.items() if v is not None and not (k == "proxy" and "***" in v)}
+    c = {**cur, **patch, "keys": keys}
+    if keys["real"] != cur["keys"]["real"]:
+        c["real_ok"] = False
+    await save_settings({"bybit": {**{k: c[k] for k in DEFAULT}, "keys": keys}})
+    if c["margin"] != cur["margin"] or c["env"] != cur["env"] or keys[c["env"]] != cur["keys"][c["env"]]:
         await db.ea_state.update_one({"_id": "bybit"}, {"$unset": {"margin_set": "", "margin_error": ""}})
     _lev.clear()
+    return await config()
+
+
+async def set_env(env, word=""):
+    """Demo <-> real. Real needs the typed word; refused while the current account still has live orders."""
+    cur = await config()
+    if env == cur["env"]:
+        return cur
+    if env == "real" and word.strip().upper() != REAL_WORD:
+        raise ValueError(f"для реального счёта введите слово {REAL_WORD}")
+    n = await db.ea_orders.count_documents({"bybit": True, "status": {"$in": LIVE}, "foreign": {"$ne": True}})
+    if n:
+        raise ValueError(f"Переключение запрещено: на {'демо' if cur['env'] == 'demo' else 'реальном'} счёте Bybit активных ордеров и позиций — {n}. "
+                         "Закройте их (крестик в таблице или «Стоп всё») и дождитесь подтверждения.")
+    async for o in db.ea_orders.find({"status": "confirm"}, {"_id": 0, "oid": 1}):
+        await at._set(o["oid"], "cancelled", "счёт Bybit переключён — ордер не отправлен")
+    c = await save({"env": env, "real_ok": False})
+    await db.ea_state.update_one({"_id": "bybit"}, {"$unset": {k: "" for k in ("at", "balance", "equity", "available", "account", "mode", "day",
+                                                                               "day_start", "dd_halt", "margin_set", "margin_error")}}, upsert=True)
     return c
+
+
+async def _ask(o):
+    """First order on the real account waits for an explicit confirmation (app or Telegram)."""
+    from trades import notify
+    await at._set(o["oid"], "confirm", "первый ордер на РЕАЛЬНОМ счёте — ждёт подтверждения")
+    kind = "лимит" if o["type"] == "limit" else "рынок"
+    txt = (f"⚠️ <b>Первый ордер на РЕАЛЬНОМ счёте Bybit</b>\n{o['symbol']} {o['direction'].upper()} · {kind} · вход {o['entry']} · SL {o['sl']} · TP {o['tp']}\n"
+           "Подтвердите кнопкой ниже или в приложении (Автоторговля). После подтверждения следующие ордера пойдут автоматически.")
+    kb = {"inline_keyboard": [[{"text": "✅ Подтвердить", "callback_data": f"x:ok:{o['oid']}"}, {"text": "✖ Отклонить", "callback_data": f"x:no:{o['oid']}"}]]}
+    await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"confirm_msg": await notify(txt, markup=kb)}})
+
+
+async def confirm(oid, ok, via="приложение"):
+    o = await db.ea_orders.find_one({"oid": oid, "status": "confirm"}, {"_id": 0})
+    if not o:
+        return None
+    if ok:
+        await save({"real_ok": True})
+        await at._set(oid, "queued", f"подтверждено ({via}) — уходит на реальный счёт Bybit")
+    else:
+        await at._set(oid, "cancelled", f"отклонено ({via}) — на реальный счёт не отправлено")
+    return o
+
+
+async def on_callback(cb):
+    from telegram_client import answer_callback, edit_markup
+    _, act, oid = cb["data"].split(":", 2)
+    o = await confirm(oid, act == "ok", "Telegram")
+    try:
+        await answer_callback(cb["id"], ("Подтверждено — ордер уходит на Bybit" if act == "ok" else "Отклонено") if o else "Ордер уже обработан")
+        msg = cb.get("message") or {}
+        if msg:
+            await edit_markup(msg["chat"]["id"], msg["message_id"], {"inline_keyboard": []})
+    except Exception as e:  # noqa: BLE001
+        log.warning("confirm callback reply failed: %s", e)
 
 
 async def call(cfg, method, path, params=None, body=None, signed=True):
@@ -390,6 +464,10 @@ async def _queue(cfg, c, equity, dd):
         if dd:
             await _reject(o, f"достигнут дневной стоп {c['daily_loss_pct']}% — новые входы заблокированы до завтра (МСК)")
             continue
+        if cfg["env"] == "real" and not cfg["real_ok"]:
+            if not await db.ea_orders.find_one({"status": "confirm"}, {"_id": 1}):
+                await _ask(o)
+            break
         try:
             sym = await place(cfg, o, equity, active)
         except BybitError as e:

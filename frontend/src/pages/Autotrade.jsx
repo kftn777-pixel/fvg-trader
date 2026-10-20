@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, OctagonX, Play, X } from "lucide-react";
 import { EaConnect } from "@/components/autotrade/EaConnect";
-import { BybitPanel } from "@/components/autotrade/BybitPanel";
+import { BybitPanel, ConfirmBanner } from "@/components/autotrade/BybitPanel";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Switch } from "@/components/ui/switch";
 
 const API = process.env.REACT_APP_BACKEND_URL;
-const ST = { queued: ["в очереди", "text-neutral-300"], sent: ["отправлено в EA", "text-sky-300"], placed: ["лимитка в терминале", "text-sky-300"],
+const ST = { queued: ["в очереди", "text-neutral-300"], confirm: ["ждёт подтверждения", "text-amber-300"], sent: ["отправлено в EA", "text-sky-300"], placed: ["лимитка в терминале", "text-sky-300"],
   filled: ["в позиции", "text-emerald-400"], closed: ["закрыта", "text-neutral-500"], rejected: ["отклонено EA", "text-red-400"],
   cancelled: ["отменено", "text-neutral-500"], skipped: ["пропущено", "text-amber-400"], synced: ["из другой установки", "text-neutral-600"] };
 const ST_BYBIT = { sent: "отправлено в Bybit", placed: "лимитка на Bybit", rejected: "отклонено Bybit" };
@@ -103,13 +103,14 @@ export default function Autotrade() {
         <div>
           <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Автоторговля</h1>
           <p className="text-neutral-500 text-sm mt-2 max-w-3xl" data-testid="at-subtitle">{bb
-            ? "Исполнение через API Bybit: сервер приложения раз в 15 с ставит ордера на фьючерсы TradFi (USDT) с нашими SL/TP, считает объём по риску, переносит стоп в безубыток и снимает/закрывает сделку, когда её отменяет приложение. Сейчас — только демо-счёт."
+            ? "Исполнение через API Bybit: сервер приложения раз в 15 с ставит ордера на фьючерсы TradFi (USDT) с нашими SL/TP, считает объём по риску, переносит стоп в безубыток и снимает/закрывает сделку, когда её отменяет приложение. Демо или реальный счёт — переключатель в блоке подключения; первый реальный ордер ждёт вашего подтверждения."
             : "Мост в Bybit MT5: советник FVG_Bybit_Bridge в вашем терминале раз в несколько секунд забирает сигналы, открывает сделку с нашими SL/TP, считает лот по риску, переносит стоп в безубыток и снимает/закрывает сделку, когда её отменяет приложение. Сначала проверьте на демо-счёте."}</p>
         </div>
         {c.halted
           ? <button data-testid="at-resume-button" onClick={() => act(() => api.post("/autotrade/halt", { on: false }), "Торговля возобновлена")} className="flex items-center gap-2 h-10 px-4 border border-emerald-500/60 text-emerald-300 hover:bg-emerald-500/10"><Play className="w-4 h-4" />Возобновить</button>
           : <button data-testid="at-halt-button" onClick={() => act(() => api.post("/autotrade/halt", { on: true }), bb ? "Стоп всё: очередь очищена, сервер закроет все позиции и снимет ордера на Bybit" : "Стоп всё: очередь очищена, EA закроет все позиции и снимет ордера")} className="flex items-center gap-2 h-10 px-4 bg-red-600 hover:bg-red-500 text-white font-semibold"><OctagonX className="w-4 h-4" />Стоп всё</button>}
       </div>
+      <ConfirmBanner orders={d.orders} reload={load} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="border border-[#262626] p-4" data-testid="at-summary">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Сейчас</div>
@@ -149,6 +150,8 @@ export default function Autotrade() {
               hint="Каждый новый сигнал, прошедший фильтры приложения, исполняется без нажатия." />
             <Toggle testId="at-src-main" label="Сигналы основного движка" checked={!!c.sources.main} onChange={(v) => save({ sources: { ...c.sources, main: v } })} hint="Лимит/рынок как в приложении, перенос в безубыток по правилу движка." />
             <Toggle testId="at-src-bo" label="Сигналы пробоев W-фрактала" checked={!!c.sources.bo} onChange={(v) => save({ sources: { ...c.sources, bo: v } })} hint="Вход по первому H4 FVG после пробоя (и после выхода из D FVG, если правило включено)." />
+            <Toggle testId="at-alerts-switch" label="Предупреждения в Telegram" checked={c.alerts !== false} onChange={(v) => save({ alerts: v }, v ? "Предупреждения включены" : "Предупреждения выключены")}
+              hint={`Дневной стоп, нет связи с ${bb ? "API Bybit" : "советником MT5"} больше 5 минут и «связь восстановлена» — по одному сообщению на случай.`} />
             <div className="flex items-start gap-3">
               <Toggle testId="at-daily-switch" label="Дневная сводка в Telegram" checked={c.daily_summary !== false} onChange={(v) => save({ daily_summary: v }, v ? "Сводка автоторговли включена" : "Сводка автоторговли выключена")}
                 hint="Отдельным сообщением вместе с дневным отчётом (Пн–Пт 21:00 МСК): ордера, итог в деньгах и R, баланс, открытые позиции, пропуски и ошибки." />

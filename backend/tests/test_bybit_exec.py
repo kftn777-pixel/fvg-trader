@@ -70,7 +70,7 @@ def sim(at_snapshot, mdb):
     bx._spec.update(at=0, map={})
     for c in ("ea_orders", "ea_commands", "ea_state"):
         mdb[c].delete_many({})
-    run(at.save({"executor": "bybit", "enabled": False, "halted": False, "risk_pct": 0.5, "max_open": 5}))
+    run(at.save({"executor": "bybit", "enabled": False, "halted": False, "risk_pct": 0.5, "max_open": 5, "alerts": False}))
     run(bx.save({"key": "k", "secret": "s", "proxy": "http://u:p@1.2.3.4:8888", "leverage": 5}))
     yield
     bx.call = orig
@@ -235,3 +235,88 @@ class TestEdge:
         assert run(order(a["oid"]))["status"] == "filled"
         run(bx.tick())
         assert run(order(a["oid"]))["status"] == "closed"
+
+
+class TestReal:
+    def test_env_switch_requires_word_and_no_live_orders(self):
+        run(db.ea_orders.update_many({"status": {"$in": ["queued", "confirm", "sent", "placed", "filled"]}}, {"$set": {"status": "cancelled"}}))
+        with pytest.raises(ValueError):
+            run(bx.set_env("real", "нет"))
+        a = run(at._enqueue("main", new_id(), "XAUUSD", "XAUUSD", "long", "market", 2400, 2380, 2440, 0, "auto"))
+        run(bx.tick())
+        assert run(order(a["oid"]))["status"] == "filled"
+        with pytest.raises(ValueError, match="Переключение запрещено"):
+            run(bx.set_env("real", "РЕАЛЬНЫЙ"))
+        run(db.ea_orders.update_one({"oid": a["oid"]}, {"$set": {"status": "closed"}}))
+        F["pos"].clear()
+        c = run(bx.set_env("real", "реальный"))
+        assert c["env"] == "real" and c["real_ok"] is False and c["key"] == "" and c["keys"]["demo"]["key"] == "k"
+        st = run(db.ea_state.find_one({"_id": "bybit"}, {"_id": 0}))
+        assert "at" not in st and "day_start" not in st
+
+    def test_real_keys_separate_and_first_order_waits(self, monkeypatch):
+        sent = []
+
+        async def fake_notify(text, reply_to=None, markup=None):
+            sent.append((text, markup))
+            return 777
+        import trades
+        monkeypatch.setattr(trades, "notify", fake_notify)
+        run(bx.save({"key": "RK", "secret": "RS", "key_env": "real"}))
+        c = run(bx.config())
+        assert c["key"] == "RK" and c["keys"]["demo"]["key"] == "k" and bx.public(c)["keys"]["real"]["key"] == "…RK"
+        a = run(at._enqueue("main", new_id(), "XAUUSD", "XAUUSD", "long", "market", 2400, 2380, 2440, 0, "auto"))
+        b = run(at._enqueue("main", new_id(), "EURUSD", "EURUSD", "long", "market", 1.1, 1.09, 1.12, 0, "auto"))
+        n_create = sum(1 for x in F["calls"] if x[0] == "/v5/order/create")
+        run(bx.tick())
+        run(bx.tick())
+        assert run(order(a["oid"]))["status"] == "confirm" and run(order(b["oid"]))["status"] == "queued"
+        assert sum(1 for x in F["calls"] if x[0] == "/v5/order/create") == n_create
+        assert len(sent) == 1 and "РЕАЛЬНОМ" in sent[0][0] and sent[0][1]["inline_keyboard"][0][0]["callback_data"] == f"x:ok:{a['oid']}"
+        assert run(order(a["oid"]))["confirm_msg"] == 777
+
+    def test_confirm_via_telegram_then_auto(self, monkeypatch):
+        import telegram_client as tg
+
+        async def noop(*a, **k):
+            return None
+        monkeypatch.setattr(tg, "answer_callback", noop)
+        monkeypatch.setattr(tg, "edit_markup", noop)
+        o = run(db.ea_orders.find_one({"status": "confirm"}, {"_id": 0}))
+        run(bx.on_callback({"id": "1", "data": f"x:ok:{o['oid']}", "message": {"chat": {"id": 1}, "message_id": 777}}))
+        assert run(bx.config())["real_ok"] is True
+        run(bx.tick())
+        assert run(order(o["oid"]))["status"] == "filled"
+        assert run(db.ea_orders.count_documents({"status": "queued", "source": "main"})) == 0
+
+    def test_reject_and_back_to_demo(self):
+        run(bx.save({"real_ok": False}))
+        a = run(at._enqueue("main", new_id(), "US500", "US500", "long", "market", 6000, 5940, 6120, 0, "auto"))
+        run(bx.tick())
+        assert run(order(a["oid"]))["status"] == "confirm"
+        assert run(bx.confirm(a["oid"], False)) and run(order(a["oid"]))["status"] == "cancelled"
+        assert run(bx.config())["real_ok"] is False
+        run(db.ea_orders.update_many({"bybit": True, "status": {"$in": ["sent", "placed", "filled"]}}, {"$set": {"status": "closed"}}))
+        F["pos"].clear()
+        c = run(bx.set_env("demo"))
+        assert c["env"] == "demo" and c["key"] == "k"
+
+
+class TestAlerts:
+    def test_offline_restore_and_daily_stop_once(self):
+        import at_alerts
+        from datetime import datetime, timedelta, timezone
+        run(at.save({"executor": "bybit", "enabled": True, "alerts": False}))
+        run(db.ea_state.delete_one({"_id": "alerts"}))
+        old = (datetime.now(timezone.utc) - timedelta(minutes=7)).isoformat()
+        run(db.ea_state.update_one({"_id": "bybit"}, {"$set": {"at": old, "error": "нет связи с Bybit через прокси: ConnectError", "dd_halt": False}}, upsert=True))
+        out, upd, on = run(at_alerts.messages())
+        assert on is False and len(out) == 1 and "нет связи — API Bybit" in out[0] and "ConnectError" in out[0]
+        run(db.ea_state.update_one({"_id": "alerts"}, {"$set": upd}, upsert=True))
+        assert run(at_alerts.messages())[0] == []
+        run(db.ea_state.update_one({"_id": "bybit"}, {"$set": {"at": datetime.now(timezone.utc).isoformat(), "error": "", "dd_halt": True, "day_start": 10000, "equity": 9600}}))
+        out, upd, _ = run(at_alerts.messages())
+        assert len(out) == 2 and "связь восстановлена" in out[0] and "Дневной стоп" in out[1]
+        run(db.ea_state.update_one({"_id": "alerts"}, {"$set": upd}, upsert=True))
+        assert run(at_alerts.messages())[0] == []
+        run(db.ea_state.delete_one({"_id": "alerts"}))

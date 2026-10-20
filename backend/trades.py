@@ -252,6 +252,9 @@ async def handle_tg_update(u):
     if cb and (cb.get("data") or "").startswith("b:"):
         import breakout
         return await breakout.on_callback(cb)
+    if cb and (cb.get("data") or "").startswith("x:"):
+        import bybit_exec
+        return await bybit_exec.on_callback(cb)
     if not cb or not (cb.get("data") or "").startswith("d:"):
         return
     _, decision, tid = cb["data"].split(":", 2)

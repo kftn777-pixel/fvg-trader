@@ -8,7 +8,7 @@ import time
 import websockets
 
 WS = "wss://data.tradingview.com/socket.io/websocket"
-TF = {"H4": ("240", 14400), "D": ("1D", 86400), "W": ("1W", 604800)}
+TF = {"H1": ("60", 3600), "H4": ("240", 14400), "D": ("1D", 86400), "W": ("1W", 604800)}
 
 
 def _msg(f, p):
