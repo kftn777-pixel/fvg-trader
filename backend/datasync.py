@@ -6,7 +6,7 @@ from bson import json_util
 from core import db, get_settings, now_iso, new_id, STRATEGIES
 
 SETTINGS_KEYS = ["risk_limit_pct", "default_risk_pct", "limit_cancel_bars", "candle_source", "tv_exchange", "signal_source", "engine",
-                 "pairs", "breakout", "disabled_pairs", "pruned_blocked", "groups", "vision_main", "vision_arch"]
+                 "pairs", "breakout", "disabled_pairs", "pruned_blocked", "groups", "vision_main", "vision_arch", "vision_thr"]
 COLLECTIONS = ["improvements", "bo_packages", "stop_packages", "bo_config_history", "bo_rollbacks", "prune_log", "bo_rules_runs",
                "stop_runs", "bo_entry_runs", "bo_thresholds", "backtest_runs", "self_analysis", "vision_models"]
 TRADES_Q = {"source": {"$nin": ["live", "demo"]}}

@@ -49,13 +49,45 @@ const PairTable = ({ kind, m, pairs, onToggle }) => (
   </table>
 );
 
+const Scan = ({ kind, m, thr, onApply }) => (
+  <div className="mt-4" data-testid={`vision-${kind}-scan`}>
+    <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Порог: отсеять X% сделок с самой низкой вероятностью тейка (тест 30%)</div>
+    <div className="overflow-x-auto scroll-thin"><table className="w-full text-sm">
+      <thead><tr className="text-[10px] uppercase tracking-wider text-neutral-500 text-left">
+        <th className="pb-2 font-medium">Отсеять</th><th className="pb-2 font-medium">Порог P(тейк)</th><th className="pb-2 font-medium">Отсеяно</th><th className="pb-2 font-medium">Итог R</th>
+        <th className="pb-2 font-medium">Разница</th><th className="pb-2 font-medium">1-я / 2-я половина</th><th className="pb-2 font-medium">R на сделку</th><th className="pb-2 font-medium">Тейков у оставленных</th><th />
+      </tr></thead>
+      <tbody>{m.scan.map((x) => {
+        const cur = Math.abs(x.thr - thr) < 1e-4;
+        return (
+          <tr key={x.pct} className={`border-t border-[#1a1a1a] ${cur ? "bg-[#3b82f6]/10" : ""}`} data-testid={`vision-${kind}-scan-${x.pct}`}>
+            <td className="py-1.5 font-mono text-xs">{x.pct}%{m.rec_pct === x.pct && <span className="ml-2 text-emerald-400 font-sans">лучший ≤30%</span>}</td>
+            <td className="font-mono text-xs">{x.pct ? `${Math.round(x.thr * 1000) / 10}%` : "—"}</td>
+            <td className="font-mono text-xs">{x.blocked}</td>
+            <td className={`font-mono text-xs ${tone(x.with)}`}>{sg(x.with)}</td>
+            <td className={`font-mono text-xs ${tone(x.delta)}`}>{sg(x.delta)}</td>
+            <td className="font-mono text-xs"><span className={tone(x.h1)}>{sg(x.h1)}</span> / <span className={tone(x.h2)}>{sg(x.h2)}</span></td>
+            <td className="font-mono text-xs">{x.exp_without}R → <span className={x.exp_with > x.exp_without ? "text-emerald-400" : "text-red-400"}>{x.exp_with}R</span></td>
+            <td className="font-mono text-xs">{x.tp_kept}%</td>
+            <td>{cur ? <span className="text-xs text-sky-300">действует</span> : <button data-testid={`vision-${kind}-scan-apply-${x.pct}`} onClick={() => onApply(x.pct ? x.thr : -1)} className="text-xs px-2 h-7 border border-[#262626] hover:border-neutral-500">Применить</button>}</td>
+          </tr>
+        );
+      })}</tbody>
+    </table></div>
+    {m.strong && <div className="text-sm border-l-2 border-emerald-500 pl-3 mt-3" data-testid={`vision-${kind}-strong`}>
+      «Сильный сетап» = верхние 20% по вероятности тейка (P ≥ {Math.round(m.strong.thr * 1000) / 10}%, обычно ≈{Math.round(m.strong.p_median * 100)}%): {m.strong.top.n} сделок, тейков {m.strong.top.tp_rate}%, {m.strong.top.exp}R на сделку
+      против {m.strong.rest.tp_rate}% и {m.strong.rest.exp}R у остальных ({m.strong.rest.n}).
+    </div>}
+  </div>
+);
+
 const Forward = ({ kind, f }) => (
   <div data-testid={`vision-${kind}-forward`} className="text-sm border-l-2 border-[#3b82f6] pl-3 mt-3">
     Форвард (живые сигналы): {f.n ? <>прогнозов <b>{f.n}</b>, закрыто {f.closed} · совпало с фактом <b>{f.hit}</b> ({f.acc}%) · уверенных {f.conf}, из них верно {f.conf_hit} · «ждёт стоп» {f.blocked}</> : "живых прогнозов пока нет — статистика начнёт копиться с новыми сигналами"}. Итог приходит в Telegram каждое воскресенье.
   </div>
 );
 
-const Report = ({ kind, m, cfg, put, f, arch }) => {
+const Report = ({ kind, m, cfg, put, f, arch, lv, onApply }) => {
   const toggle = (s) => put({ pairs: cfg.pairs.includes(s) ? cfg.pairs.filter((x) => x !== s) : [...cfg.pairs, s] });
   const v2 = m.version === 2;
   const edge = v2 ? m.acc_test - m.base_test : -1;
@@ -64,7 +96,7 @@ const Report = ({ kind, m, cfg, put, f, arch }) => {
       <Box testId={`vision-${kind}-acc`} label="Тейк раньше стопа · сбаланс. точность" value={`${m.acc_test}%`} cls={edge > 0 ? "text-emerald-400" : "text-red-400"}
         sub={`50% = случайно · ${m.n_test_labeled} сделок · тейков ${m.tp_rate ?? "—"}% · у отсеянных ${m.tp_rate_blocked ?? "—"}% / у оставленных ${m.tp_rate_kept ?? "—"}%`} />
       <Box testId={`vision-${kind}-without`} label="Тест · без фильтра" value={sg(m.without.total_r)} cls={tone(m.without.total_r)} sub={`${m.without.n} сд · WR ${m.without.winrate}% · PF ${m.without.pf}`} />
-      <Box testId={`vision-${kind}-with`} label="Тест · с фильтром (все пары)" value={sg(m.with.total_r)} cls={tone(m.with.total_r)} sub={`${m.with.n} сд · WR ${m.with.winrate}% · PF ${m.with.pf} · отсеяно ${m.n_checked ?? 0}`} />
+      <Box testId={`vision-${kind}-with`} label="Тест · жёсткий порог P(тейк)<40%" value={sg(m.with.total_r)} cls={tone(m.with.total_r)} sub={`${m.with.n} сд · WR ${m.with.winrate}% · PF ${m.with.pf} · отсеяно ${m.n_checked ?? 0}`} />
       <Box testId={`vision-${kind}-delta`} label="Разница · все / рекомендованные" value={<><span className={tone(m.delta_all)}>{sg(m.delta_all)}</span> <span className="text-neutral-600">/</span> <span className={tone(m.delta_selected)}>{sg(m.delta_selected)}</span></>}
         sub={`дообучено на ${m.n_train} сделках до ${day(m.split_t)}`} />
     </div>
@@ -78,6 +110,7 @@ const Report = ({ kind, m, cfg, put, f, arch }) => {
       {m.confirm.delta > 0 ? " — эффект подтвердился." : " — не подтвердилось: выигрыш на «рекомендованных» парах, скорее всего, случайность."}
       {edge <= 1 && <div className="text-xs text-amber-400 mt-1">Точность почти не выше «всегда угадывать самый частый исход» — сеть пока не видит устойчивого рисунка.</div>}
     </div>}
+    {m.scan ? <Scan kind={kind} m={m} thr={lv?.thr ?? -2} onApply={onApply} /> : <div className="text-xs text-amber-400 mt-3">Подбора порога для этой модели нет — переобучите её.</div>}
     <Forward kind={kind} f={f} />
     <Examples kind={kind} m={m} arch={arch} />
     <div className="overflow-x-auto scroll-thin max-h-96 mt-4"><PairTable kind={kind} m={m} pairs={cfg.pairs} onToggle={toggle} /></div>
@@ -101,6 +134,10 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
   const train = async (url) => {
     try { await api.post(url); toast("Обучение запущено — ход виден на кнопке"); setTimeout(load, 800); } catch (e) { toast.error(errMsg(e)); }
   };
+  const applyThr = async (thr) => {
+    try { await api.put(`/vision/thr/${kind}`, { thr }); toast("Порог сохранён"); await load(); onChanged(); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const setMode = (mode) => put({ mode }, mode === "mark" ? "Режим «метка»: сделки не запрещаются, сильные сетапы помечаются в Telegram" : "Режим «запрет»: сделки ниже порога не открываются");
   const setArch = async (a) => {
     try { await api.put("/vision/arch", { arch: a }); toast(`В фильтре теперь: ${d.archs[a]} — переразмечаю пробои`); await load(); onChanged(); } catch (e) { toast.error(errMsg(e)); }
   };
@@ -128,6 +165,11 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
           <button key={a} data-testid={`vision-${kind}-arch-${a}`} disabled={!models[a] || (a === "resnet" && !d.resnet_file)} onClick={() => setArch(a)}
             className={`h-8 px-3 text-xs border transition-colors duration-150 disabled:opacity-40 ${d.arch === a ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] text-neutral-400 hover:text-white"}`}>{l}</button>
         ))}
+        <span className="text-xs text-neutral-500 ml-4 mr-1">Режим:</span>
+        {[["block", "Запрет ниже порога"], ["mark", "Метка «сильный сетап»"]].map(([k2, l]) => (
+          <button key={k2} data-testid={`vision-${kind}-mode-${k2}`} onClick={() => setMode(k2)}
+            className={`h-8 px-3 text-xs border transition-colors duration-150 ${(cfg.mode || "block") === k2 ? "border-emerald-500 bg-emerald-500/10 text-white" : "border-[#262626] text-neutral-400 hover:text-white"}`}>{l}</button>
+        ))}
         <span className="text-xs text-neutral-500 ml-4 mr-1">Показать отчёт:</span>
         {Object.entries(d.archs).map(([a, l]) => (
           <button key={a} data-testid={`vision-${kind}-view-${a}`} onClick={() => setView(a)}
@@ -141,7 +183,7 @@ export const VisionPanel = ({ kind, onChanged = () => {} }) => {
         {" "}<b className="text-neutral-200">ResNet-18</b> (заранее обучена на миллионах фото ImageNet): цветной скриншот 224×224 — сверху 56 свечей H4 с FVG-прямоугольниками, линиями несбитых фракталов, TP и SL, снизу 32 недели W; учится только на сделках бэктеста; обучается по кнопке, веса сохраняются в бэкенде и уезжают на сервер при публикации.
         Обе учатся на первых 70% времени и проверяются на последних 30%; шорт зеркально развёрнут в лонг. Фильтр срабатывает только когда выбранная модель <b className="text-neutral-200">уверена &gt;60%, что будет стоп</b>.
       </p>
-      {m ? <Report kind={kind} m={m} cfg={cfg} put={put} f={d.forward[kind]} arch={v} /> : <div className="text-sm text-neutral-500" data-testid={`vision-${kind}-empty`}>Модель «{d.archs[v]}» ещё не обучена — нажмите кнопку обучения.</div>}
+      {m ? <Report kind={kind} m={m} cfg={cfg} put={put} f={d.forward[kind]} arch={v} lv={v === d.arch ? d[kind].levels : null} onApply={applyThr} /> : <div className="text-sm text-neutral-500" data-testid={`vision-${kind}-empty`}>Модель «{d.archs[v]}» ещё не обучена — нажмите кнопку обучения.</div>}
     </Panel>
   );
 };

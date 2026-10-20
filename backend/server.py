@@ -1252,6 +1252,11 @@ async def pine():
 class VisionPatch(BaseModel):
     on: Optional[bool] = None
     pairs: Optional[List[str]] = None
+    mode: Optional[Literal["block", "mark"]] = None
+
+
+class ThrBody(BaseModel):
+    thr: float
 
 
 @api.get("/vision/state")
@@ -1298,9 +1303,35 @@ async def vision_arch(body: ArchBody):
     return {"arch": await vision.set_arch(body.arch)}
 
 
+@api.put("/vision/mode/{kind}")
+async def vision_mode(kind: Literal["main", "bo"], body: VisionPatch):
+    return await vision.set_config(kind, mode=body.mode)
+
+
 @api.put("/vision/{kind}")
 async def vision_set(kind: Literal["main", "bo"], body: VisionPatch):
-    return await vision.set_config(kind, body.on, [p.strip().upper() for p in body.pairs] if body.pairs is not None else None)
+    return await vision.set_config(kind, body.on, [p.strip().upper() for p in body.pairs] if body.pairs is not None else None, body.mode)
+
+
+@api.put("/vision/thr/{kind}")
+async def vision_thr(kind: Literal["main", "bo"], body: ThrBody):
+    return await vision.set_thr(kind, body.thr)
+
+
+@api.post("/vision/rescore-resnet")
+async def vision_rescore():
+    import vision_resnet as vr
+    if vision._state["running"]:
+        raise HTTPException(409, "обучение уже идёт")
+    if not vr.OUT.exists():
+        raise HTTPException(422, "ResNet-18 ещё не обучена")
+    vision._state.update(running=True, kind="resnet", stage="запуск")
+
+    async def go():
+        vision._state["running"] = False
+        await vision.train_resnet(retrain=False)
+    asyncio.create_task(go())
+    return {"status": "started"}
 
 
 @api.get("/vision/example/{kind}/{i}")

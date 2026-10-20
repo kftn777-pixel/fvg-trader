@@ -135,6 +135,35 @@ def _bacc(xs):
     return round(float(np.mean(hs)) * 100, 1) if hs else 0
 
 
+SCAN = (0, 5, 10, 15, 20, 25, 30, 40, 50)
+
+
+def _scan(te):
+    """Block the lowest X% of P(TP) on the test set: R effect for each X (plus both halves of the test, for honesty)."""
+    qs = sorted(q for _, q in te)
+    trd = [(r, q) for r, q in te if r["rep"]]
+    half = len(trd) // 2
+    out = []
+    for pct in SCAN:
+        thr = qs[min(len(qs) - 1, int(len(qs) * pct / 100))] if pct and qs else -1.0
+        keep = [(r["r"], q >= thr) for r, q in trd]
+        allr, kr = [x for x, _ in keep], [x for x, a in keep if a]
+        d = lambda xs: round(sum(x for x, a in xs if a) - sum(x for x, _ in xs), 2)  # noqa: E731
+        out.append({"pct": pct, "thr": round(float(thr), 4), "blocked": len(allr) - len(kr), "without": round(sum(allr), 2), "with": round(sum(kr), 2),
+                    "delta": d(keep), "exp_without": round(sum(allr) / len(allr), 3) if allr else 0, "exp_with": round(sum(kr) / len(kr), 3) if kr else 0,
+                    "tp_kept": round(sum(1 for r, q in trd if q >= thr and r["y"]) / max(1, len(kr)) * 100, 1),
+                    "h1": d(keep[:half]), "h2": d(keep[half:])})
+    ok = [x for x in out if 0 < x["pct"] <= 30 and x["delta"] > 0]
+    rec = max(ok, key=lambda x: x["delta"]) if ok else None
+    s_thr = qs[int(len(qs) * 0.8)] if qs else 1.0
+    st = [r for r, q in trd if q >= s_thr]
+    rest = [r for r, q in trd if q < s_thr]
+    f = lambda xs: {"n": len(xs), "tp_rate": round(sum(r["y"] for r in xs) / len(xs) * 100, 1) if xs else 0,  # noqa: E731
+                    "exp": round(sum(r["r"] for r in xs) / len(xs), 3) if xs else 0, "total": round(sum(r["r"] for r in xs), 2)}
+    return {"scan": out, "rec_pct": rec["pct"] if rec else None, "rec_thr": rec["thr"] if rec else None,
+            "strong": {"thr": round(float(s_thr), 4), "p_median": round(float(qs[len(qs) // 2]), 4) if qs else 0.5, "top": f(st), "rest": f(rest)}}
+
+
 def _report(rows, p, split):
     te = [(r, q) for r, q in zip(rows, p) if r["t"] >= split]
     acc, base = _bacc(te), 50.0
@@ -160,7 +189,7 @@ def _report(rows, p, split):
     confirm = {"pairs": len(p1), "n": len(h2), "delta": round(k(h2)["total_r"] - m(h2)["total_r"], 2)}
     allv = [(r["r"], ag) for r, ag in trd]
     sel = [(r["r"], ag) for r, ag in trd if r["symbol"] in pairs]
-    return {"acc_test": acc, "base_test": base, "acc_conf": acc_conf, "tp_rate": wr,
+    return {**_scan(te), "acc_test": acc, "base_test": base, "acc_conf": acc_conf, "tp_rate": wr,
             "tp_rate_blocked": round(sum(lo) / len(lo) * 100, 1) if lo else None, "tp_rate_kept": round(sum(hi) / len(hi) * 100, 1) if hi else None, "n_conf": len(cf), "n_test_labeled": len(te), "n_test_trades": len(trd),
             "n_checked": sum(1 for _, ag in trd if not ag),
             "without": m(allv), "with": k(allv), "delta_all": round(k(allv)["total_r"] - m(allv)["total_r"], 2),
@@ -213,9 +242,23 @@ async def _tag_bo(rows, p, mid, split):
         await db.breakouts.update_one({"id": r["id"]}, {"$set": {"vision": _tag(q, mid, r["t"], r["t"] >= split)}})
 
 
-def _tag(q, mid, t, oos=True):
+def _tag(q, mid, t, oos=True, lv=None):
+    lv = lv or {"thr": 1 - CONF, "strong": 2.0, "mode": "block", "median": 0.5}
     return {"p": round(float(q), 3), "agree": bool(q >= 0.5), "confident": bool(abs(q - 0.5) > CONF - 0.5),
-            "block": bool(_block(q)), "model": mid, "t": t, "oos": oos, "target": "tp_before_sl"}
+            "block": bool(lv["mode"] == "block" and q < lv["thr"]), "strong": bool(q >= lv["strong"]), "thr": lv["thr"], "median": lv["median"],
+            "mode": lv["mode"], "model": mid, "t": t, "oos": oos, "target": "tp_before_sl"}
+
+
+async def levels(kind):
+    """Active thresholds: block below thr (chosen by user or recommended ≤30% cut), mark 'strong' at the top-20% P(TP)."""
+    a, s = await arch(), await get_settings()
+    q = {"kind": kind, "arch": "resnet"} if a == "resnet" else {"kind": kind, "arch": {"$ne": "resnet"}}
+    doc = await db.vision_models.find_one(q, {"rec_thr": 1, "strong": 1, "scan": 1}, sort=[("at", -1)]) or {}
+    thr = ((s.get("vision_thr") or {}).get(a) or {}).get(kind)
+    st = doc.get("strong") or {}
+    dflt = doc["rec_thr"] if doc.get("rec_thr") is not None else (-1.0 if doc.get("scan") else 1 - CONF)
+    return {"thr": thr if thr is not None else dflt,
+            "strong": st.get("thr", 2.0), "median": st.get("p_median", 0.5), "mode": (await config(kind)).get("mode", "block")}
 
 
 def png(img):
@@ -260,9 +303,13 @@ def text(v):
     if not v or v.get("target") != "tp_before_sl":
         return ""
     head = f"🧠 Фото-модель: тейк раньше стопа — {round(v['p'] * 100)}%"
-    if not v["confident"]:
-        return head + f" · не уверена (порог {round(CONF * 100)}%) — не учитывается"
-    return head + (" · ✅ за сделку" if v["agree"] else " · ⚠️ ждёт стоп")
+    if "strong" not in v:
+        return head
+    if v["strong"]:
+        return f"💪 <b>Сильный сетап</b> · {head[2:]} (обычно ≈{round(v['median'] * 100)}%)"
+    if v["p"] < v["thr"]:
+        return head + (" · ⚠️ ниже порога — фильтр не пускает" if v["mode"] == "block" else " · ⚠️ ниже обычного")
+    return head + " · обычный сетап"
 
 
 async def arch():
@@ -300,12 +347,13 @@ async def tag_event(ev, h4, w):
         return
     v = ev.get("vision") or {}
     mid, _ = await model("bo")
-    if not mid or (v.get("model") == mid and v.get("t") == z["confirmed_t"]):
+    lv = await levels("bo")
+    if not mid or (v.get("model") == mid and v.get("t") == z["confirmed_t"] and v.get("thr") == lv["thr"] and v.get("mode") == lv["mode"]):
         return
     sl = (tr.get("dfvg") or {}).get("signal_sl") or tr["sl"]
     mid, q = await predict_at("bo", h4, w, z["confirmed_t"], {**tr, "sl": sl})
     if q is not None:
-        ev["vision"] = _tag(q, mid, z["confirmed_t"])
+        ev["vision"] = _tag(q, mid, z["confirmed_t"], True, await levels("bo"))
 
 
 async def check_main(sym, setup_ms, tr):
@@ -320,8 +368,8 @@ async def check_main(sym, setup_ms, tr):
     mid, q = await predict_at("main", h4, w, t, tr)
     if q is None:
         return True, None
-    info = _tag(q, mid, t)
-    return not (cfg["on"] and sym in cfg["pairs"] and info["block"]), info
+    info = _tag(q, mid, t, True, await levels("main"))
+    return not (cfg["on"] and cfg.get("mode", "block") == "block" and sym in cfg["pairs"] and info["block"]), info
 
 
 async def snap_for(sym, t, tr):
@@ -368,6 +416,16 @@ async def forward_text():
     return "\n".join(lines)
 
 
+async def set_thr(kind, thr):
+    a, s = await arch(), await get_settings()
+    vt = dict(s.get("vision_thr") or {})
+    vt[a] = {**(vt.get(a) or {}), kind: thr}
+    await save_settings({"vision_thr": vt})
+    if kind == "bo":
+        asyncio.create_task(_retag_all())
+    return await levels(kind)
+
+
 async def set_arch(a):
     await save_settings({"vision_arch": a})
     _models.clear()
@@ -389,7 +447,7 @@ async def _retag_all():
                 await db.breakouts.update_one({"_id": ev["_id"]}, {"$set": {"vision": ev["vision"]}})
 
 
-def _job_resnet(samples_by_kind, data, mid):
+def _job_resnet(samples_by_kind, data, mid, retrain=True):
     """Separate process: detailed screenshots of trades -> fine-tune ResNet-18 on the first 70% (by time) -> predictions for all."""
     import vision_render as R
     import vision_resnet as vr
@@ -413,10 +471,15 @@ def _job_resnet(samples_by_kind, data, mid):
     split = int(rows[int(len(rows) * TRAIN)]["t"])
     ys = np.array([r["y"] for r in rows], np.int64)
     tr = np.array([i for i, r in enumerate(rows) if r["t"] < split - 30 * 14400])
-    net, hist = vr.train(rf, len(rows), ys, tr)
+    if retrain:
+        net, hist = vr.train(rf, len(rows), ys, tr)
+    else:
+        mid, net = vr.load()
+        hist = None
     vr._progress(stage="прогноз по всем сделкам")
     p = np.concatenate([vr.predict_imgs(net, [rf(j) for j in range(i, min(i + 64, len(rows)))]) for i in range(0, len(rows), 64)])
-    vr.save(net, mid)
+    if retrain:
+        vr.save(net, mid)
     out = {}
     for kind in samples_by_kind:
         ki = [i for i, r in enumerate(rows) if r["kind"] == kind]
@@ -428,10 +491,10 @@ def _job_resnet(samples_by_kind, data, mid):
             ex.append({"png": Binary(buf.getvalue()), "symbol": rows[i]["symbol"], "t": rows[i]["t"], "y": rows[i]["y"], "dir": rows[i]["dir"], "p": round(float(p[i]), 3)})
         out[kind] = ([float(p[i]) for i in ki], [{k2: v for k2, v in rows[i].items() if k2 != "k"} for i in ki], ex, sum(1 for i in tr if rows[i]["kind"] == kind))
     vr._progress(stage="")
-    return hist, split, out
+    return hist, split, out, mid
 
 
-async def train_resnet(trigger="manual"):
+async def train_resnet(trigger="manual", retrain=True):
     if _state["running"]:
         return None
     _state.update(running=True, kind="resnet", stage="сбор сделок")
@@ -442,13 +505,16 @@ async def train_resnet(trigger="manual"):
         syms = sorted({s["symbol"] for v in samples.values() for s in v})
         _state["stage"] = f"свечи ({len(syms)} инструментов)"
         data = await _candles(syms)
-        _state["stage"] = "снимки 224×224 и обучение ResNet-18 (20–40 мин)"
+        _state["stage"] = "снимки 224×224 и обучение ResNet-18 (20–40 мин)" if retrain else "пересчёт прогнозов ResNet-18 (≈5–10 мин)"
         mid = new_id()
         with ProcessPoolExecutor(max_workers=1) as pool:
-            res = await asyncio.get_running_loop().run_in_executor(pool, _job_resnet, samples, data, mid)
+            res = await asyncio.get_running_loop().run_in_executor(pool, _job_resnet, samples, data, mid, retrain)
         if not res:
             return None
-        hist, split, out = res
+        hist, split, out, mid = res
+        if hist is None:
+            prev = await db.vision_models.find_one({"arch": "resnet"}, {"hist": 1}, sort=[("at", -1)]) or {}
+            hist, trigger = prev.get("hist") or [], "rescore"
         vr.reset()
         at = now_iso()
         for k, (p, rows, examples, n_ft) in out.items():
@@ -472,26 +538,26 @@ async def train_resnet(trigger="manual"):
 async def config(kind):
     if kind == "main":
         s = await get_settings()
-        return {"on": False, "pairs": [], **(s.get("vision_main") or {})}
+        return {"on": False, "pairs": [], "mode": "block", **(s.get("vision_main") or {})}
     import breakout as bo
     import bo_analysis as boa
     f = boa.filters(await bo.config())
-    return {"on": bool(f.get("vision_only")), "pairs": f.get("vision_pairs") or []}
+    return {"on": bool(f.get("vision_only")), "pairs": f.get("vision_pairs") or [], "mode": f.get("vision_mode") or "block"}
 
 
-async def set_config(kind, on=None, pairs=None):
+async def set_config(kind, on=None, pairs=None, mode=None):
     cur = await config(kind)
     if on and pairs is None and not cur["pairs"]:
         last = await db.vision_models.find_one({"kind": kind}, {"pairs": 1}, sort=[("at", -1)])
         pairs = (last or {}).get("pairs") or []
-    new = {**cur, **({"on": on} if on is not None else {}), **({"pairs": pairs} if pairs is not None else {})}
+    new = {**cur, **({"on": on} if on is not None else {}), **({"pairs": pairs} if pairs is not None else {}), **({"mode": mode} if mode else {})}
     if kind == "main":
         await save_settings({"vision_main": new})
     else:
         import breakout as bo
         import bo_analysis as boa
         f = boa.filters(await bo.config())
-        await bo.save_config({"filters": {**f, "vision_only": new["on"], "vision_pairs": new["pairs"]}},
+        await bo.save_config({"filters": {**f, "vision_only": new["on"], "vision_pairs": new["pairs"], "vision_mode": new["mode"]}},
                              reason=f"фото-фильтр: {'вкл' if new['on'] else 'выкл'} · пар {len(new['pairs'])}")
     return new
 
@@ -508,7 +574,7 @@ async def state():
     for k in KINDS:
         ms = {x: await db.vision_models.find_one({"kind": k, "arch": x} if x == "resnet" else {"kind": k, "arch": {"$ne": "resnet"}},
                                                 {"_id": 0, "params": 0, "examples.img": 0, "examples.png": 0}, sort=[("at", -1)]) for x in ARCHS}
-        out[k] = {"config": await config(k), "models": ms, "model": ms[a] or ms["cnn"]}
+        out[k] = {"config": await config(k), "models": ms, "model": ms[a] or ms["cnn"], "levels": await levels(k)}
     return out
 
 
