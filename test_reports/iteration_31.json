@@ -1,0 +1,45 @@
+{
+  "summary": "Tested «Одна сделка на пару» (backend rule in-process + HTTP config + UI toggle/skipped rows) and the Bybit connection diagnostics (real network, direct + bogus proxy, secrets masking, UI). Everything requested works. One minor issue: in the daily summary the 'по паре уже есть сделка — N' group is missing on a day with no sent/closed/open orders. Existing test_bybit_exec.py (20) and test_autotrade.py (25) still pass. I restored the DB exactly at the end and checked it by equality.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "autotrade.daily_text", "issue": "If the only order holding the pair is queued/confirm (never sent, no fill or close today), daily_text returns early with 'Сделок не было · пропущено сигналов: N'. The per-reason groups, including 'по паре уже есть сделка — N', are then left out. Repro: enqueue main EURUSD (queued), then bo EURUSD twice -> 'Сделок не было · пропущено сигналов: 2' with no groups. The groups do appear when the holding order is sent or filled."},
+      {"endpoint": "bybit_diag._ip via proxy", "issue": "Cosmetic. If the proxy answers 407, the ip lookup falls back to plain-http ip-api, which gets a 407 page. The IP error then reads 'JSONDecodeError: Expecting value…' instead of 'HTTP 407'. The verdict itself is correct."},
+      {"endpoint": "bybit_diag secrets cleaning", "issue": "Low risk. _clean is applied to the probe error/body, the report and the verdict, but not to ip.error, ret_msg or headers. No leak was seen in testing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/autotrade Bybit block", "issues": ["The status card still shows the old ea_state.bybit error 'нет связи с Bybit через прокси: ConnectTimeout' even though no proxy is set. This is existing state, not caused by this change, but it can mislead the user."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_one_per_pair_diag_iter31.py", "/app/test_reports/pytest/iter31.xml"],
+  "action_items": [
+    "Optional: show the skipped-reason groups in daily_text also in the 'Сделок не было' branch, so pair_busy appears there too",
+    "Optional: in _ip, report a non-JSON or 407 proxy response as 'HTTP <status>'; also run _clean over ip.error and ret_msg"
+  ],
+  "critical_code_review_comments": [
+    "_enqueue checks dedup (same source/ref) before pair_busy, so repeating the same signal gives no skip row (correct). But a signal skipped earlier can create another skip row each time the user presses 'Вошёл' again for that ref (no dedup on skipped rows).",
+    "_pair_busy scans all ACTIVE orders on every enqueue. This is fine at the current volume (<300 orders)."
+  ],
+  "verified": [
+    "AAPL engine order blocks NASDAQ:AAPL breakout. Note: 'по паре уже есть сделка: AAPL: в очереди · движок'",
+    "OANDA:SPX500USD breakout in 'placed' blocks US500 engine: 'US500: лимитка · пробой W'. A 'sent' order gives 'отправлен'",
+    "closed/rejected/cancelled/skipped orders free the pair. Rule off -> both orders queued. Field absent in DB -> rule on",
+    "4 pair_busy skips with max_open=2 do not use up slots. The max_open skip still works",
+    "Same ref is deduped silently (one row only). Test orders are never blocked and never hold a pair",
+    "PUT /api/autotrade/config one_per_pair true/false persists to DB and shows in GET state. Absent field -> true. A bad type -> 422",
+    "Diag direct: country US, all 4 probes (demo/real × public/key) return HTTP 403 'Error from cloudfront' with the 'configured to block access from your country' body (<=300 chars). Verdict lines are exact. Neither key nor secret appears anywhere in the JSON",
+    "Diag with bogus proxy http://fvg:secretpass@127.0.0.1:9: proxy route present, proxy shown masked 'http://fvg:***@127.0.0.1:9', verdict 'Через прокси: к прокси не подключиться…', 'secretpass' absent. In-process with fake proxies: 407 -> wrong-password verdict, hanging proxy -> 'прокси не отвечает (таймаут)'",
+    "UI: switch checked by default, label and hint correct (MT5 vs Bybit wording). Toasts for on/off work, the setting survives a reload. The skipped row is hidden until the toggle is ticked, then shows amber 'пропущено' with the note",
+    "UI diag: button appears only with API Bybit. Verdict, direct route and 4 probe rows show HTTP 403 / Error from cloudfront. Copy shows the toast; the clipboard report has proxy 'не указан'. Executor switched back to MT5"
+  ],
+  "updated_files": ["/app/backend/tests/test_one_per_pair_diag_iter31.py"],
+  "success_rate": {"backend": "100% (15/15 new + 45 existing re-run)", "frontend": "100%"},
+  "seed_data_creation": "Temporary ea_orders (EURUSD queued + pair_busy skip) for the UI check, plus a temporary bogus proxy. Everything was restored with bb_snap.py restore and checked by equality: settings.bybit, settings.autotrade (alerts true, executor mt5, one_per_pair absent), ea_orders 5 cancelled, ea_commands 0, ea_state {bybit}.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_one_per_pair_diag_iter31.py with -n 0. It uses the at_snapshot fixture and asyncio.set_event_loop, and test_bogus_proxy restores settings.bybit itself. The diag busy label 'Диагностика…' was not seen because the direct 403 comes back in about 150 ms. No Telegram was sent. During the window alerts were set to false, then restored to true."
+}

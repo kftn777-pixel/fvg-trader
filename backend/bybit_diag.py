@@ -33,7 +33,10 @@ def _err(e):
 async def _ip(cl):
     for url, ip, cc in (("https://ipinfo.io/json", "ip", "country"), ("http://ip-api.com/json", "query", "countryCode")):
         try:
-            j = (await cl.get(url, timeout=10)).json()
+            r = await cl.get(url, timeout=10)
+            if r.status_code != 200:
+                raise ValueError(f"HTTP {r.status_code}")
+            j = r.json()
             return {"ip": j.get(ip), "country": j.get(cc), "city": j.get("city"), "org": j.get("org") or j.get("isp")}
         except Exception as e:  # noqa: BLE001
             err = _err(e)
@@ -165,9 +168,11 @@ async def run():
     secrets = _secrets(cfg)
     for r in routes.values():
         for x in r["probes"]:
-            for k in ("error", "body"):
+            for k in ("error", "body", "ret_msg"):
                 if x.get(k):
                     x[k] = _clean(x[k], secrets)
+        if r["ip"].get("error"):
+            r["ip"]["error"] = _clean(r["ip"]["error"], secrets)
     res["report"] = _clean(res["report"], secrets)
     res["verdict"] = [_clean(x, secrets) for x in lines]
     return res

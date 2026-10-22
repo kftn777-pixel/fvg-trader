@@ -136,6 +136,8 @@ async def _pair_busy(app_sym):
 
 
 async def _log(source, ref, app_sym, reason, note):
+    if await db.ea_orders.find_one({"source": source, "ref": ref, "status": "skipped", "reason": reason}, {"_id": 1}):
+        return
     await db.ea_orders.insert_one({"id": new_id(), "oid": "", "source": source, "ref": ref, "app_symbol": app_sym, "symbol": app_sym, "status": "skipped",
                                    "reason": reason, "created_at": now_iso(), "events": [{"at": now_iso(), "status": "skipped", "note": note}]})
 
@@ -363,6 +365,14 @@ def _by_src(xs):
     return f"{len(xs)} (движок {m} · пробои {len(xs) - m})"
 
 
+def _skip_groups(skipped):
+    groups = {}
+    for o in skipped:
+        k = SKIP.get(o.get("reason")) or o["events"][-1]["note"]
+        groups[k] = groups.get(k, 0) + 1
+    return [f"  · {k} — {n}" for k, n in sorted(groups.items(), key=lambda x: -x[1])]
+
+
 async def daily_text():
     c = await config()
     now = datetime.now(MSK)
@@ -385,7 +395,7 @@ async def daily_text():
         lines.append(f"Счёт {ea.get('account') or '—'} ({kind}) · баланс {ea.get('balance', 0):,.2f} · средства {ea.get('equity', 0):,.2f} {cur}".replace(",", " "))
     if not sent and not closed and not opened:
         lines.append(f"Сделок не было · пропущено сигналов: {len(skipped)}")
-        return "\n".join(lines)
+        return "\n".join(lines + _skip_groups(skipped))
     lines.append(f"Отправлено ордеров: {_by_src(sent)} · исполнено: {_by_src(filled)}")
     money = [o["profit"] for o in closed if o.get("profit") is not None]
     rs = [o["r"] for o in closed if o.get("r") is not None]
@@ -400,11 +410,7 @@ async def daily_text():
     lines += [f"  {o['symbol']} {o['direction'].upper()} @ {o.get('fill_price') or o['entry']} · {'в позиции' if o['status'] == 'filled' else 'лимитка'}"
               for o in opened] or ["  нет"]
     if skipped:
-        groups = {}
-        for o in skipped:
-            k = SKIP.get(o.get("reason")) or o["events"][-1]["note"]
-            groups[k] = groups.get(k, 0) + 1
-        lines += ["", f"<b>Пропущено сигналов: {len(skipped)}</b>"] + [f"  · {k} — {n}" for k, n in sorted(groups.items(), key=lambda x: -x[1])]
+        lines += ["", f"<b>Пропущено сигналов: {len(skipped)}</b>"] + _skip_groups(skipped)
     if rejected:
         lines += ["", f"<b>Отклонено ({len(rejected)}):</b>"] + [f"  · {o['symbol']}: {o['events'][-1]['note']}" for o in rejected]
     return "\n".join(lines)

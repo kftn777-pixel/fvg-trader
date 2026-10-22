@@ -251,3 +251,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Old queue (4 stale tests + GBPJPY) cancelled before live Bybit check
 - Pending: live demo check once user enters proxy + demo key (Автоторговля → API Bybit) and says «готово»
 - 2026-06: Live demo check BLOCKED on user's VPS proxy (demo key saved, executor=bybit, full_auto turned OFF for the test, semi-auto on). No-proxy error text now explicit; tinyproxy command also opens ufw 8888. Next: when proxy saved -> /autotrade/bybit/check, test order EURUSD, cancel via table, verify checklist, then user re-enables full auto.
+
+## 2026-06 — One trade per pair + Bybit connection diagnostics (iteration 31)
+- autotrade.one_per_pair (default ON): _enqueue skips (status 'skipped', reason 'pair_busy') when the instrument (engine/breakout ids normalised via _base) already has a non-test order in queued/confirm/sent/placed/filled; skip rows deduped per source/ref/reason; daily summary groups shown even on no-trade days
+- POST /api/autotrade/bybit/diag (bybit_diag.py): demo+real hosts, direct and via proxy, raw status/body/retCode/CloudFront headers/outgoing IP+country, verdict, masked copyable report; UI BybitDiag in the Bybit block
+- tests/conftest.py: autouse no-op trades.notify for in-process tests
+- Phase 2/3 backlog: same-direction-only mode; Telegram reply on blocked «Вошёл»; deferred send after pair frees; per-group limits
+- Live demo check still waits for the user's VPS proxy (server egress IP is US -> CloudFront 403)
