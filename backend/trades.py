@@ -54,7 +54,8 @@ def setup_text(tr):
         f"Стоп: <code>{fmt(tr['sl'], s)}</code>",
         f"Тейк: <code>{fmt(tr['tp'], s)}</code>",
         f"R:R 1:{tr['rr']:.2f} · риск {tr['risk_pct']}% · спред {tr['spread'] / pip_size(s):.1f} п.",
-        f"Цель: {'W фрактал' if tr['target_type'] == 'fractal' else 'фикс. R'}" + (" · <b>цель близко</b>" if tr.get("tight") else ""),
+        f"Цель: {'W фрактал' if tr['target_type'] == 'fractal' else 'фикс. R'}" + (" · <b>цель близко</b>" if tr.get("tight") else "")
+        + (f" · тейк ограничен {tr['tp_capped']:g}R (боковик)" if tr.get("tp_capped") else ""),
     ]
     if tr.get("checklist"):
         lines += ["", "<b>Почему вход:</b>"] + [f"{'✓' if v else '✗'} {k}" for k, v in tr["checklist"].items()]
@@ -144,7 +145,7 @@ async def process_event(p: dict):
             "status": "open" if p.get("order_type") == "market" else "pending",
             "be": False, "result_r": None, "events": [{"event": "setup", "time": _t(p["bar_time"])}],
             "user_decision": None, "user_result_r": None, "charts_status": "none", "tg_message_id": None,
-            "origin": p.get("origin", "pine"), "range_key": p.get("range_key"),
+            "origin": p.get("origin", "pine"), "range_key": p.get("range_key"), "tp_capped": p.get("tp_capped"),
         }
         exp = await exposure()
         over = [c for c in currencies(sym) if exp.get(c, 0) + tr["risk_pct"] > s["risk_limit_pct"]]

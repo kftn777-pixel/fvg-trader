@@ -36,6 +36,7 @@ import bo_entry as boe
 import bo_rules as bor
 import prune
 import stopopt
+import tpcap
 import datasync
 import trade_review as trv
 import mt5report
@@ -366,6 +367,8 @@ async def update_settings(p: SettingsPatch):
         patch["pairs"] = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x) and norm_symbol(x) not in instruments.TV]
     if "tv_exchange" in patch:
         patch["tv_exchange"] = patch["tv_exchange"].strip().upper()
+    if "engine" in patch:
+        patch["engine"] = {**((await get_settings()).get("engine") or {}), **patch["engine"]}
     if any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
         await db.candle_cache.delete_many({})
     return _public_settings(await save_settings(patch))
@@ -985,6 +988,30 @@ async def sync_pull(body: PullPage):
 @api.post("/sync/pull/finish")
 async def sync_pull_finish(body: PullFinish):
     return await datasync.pull_finish(body.url, body.sections, body.totals)
+
+
+@api.get("/tpcap")
+async def tpcap_overview():
+    return await tpcap.overview()
+
+
+class TpCap(BaseModel):
+    strategy: Literal["R-A", "R-C"]
+    cap: Optional[float] = Field(None, ge=1.0, le=10.0)
+
+
+@api.put("/tpcap")
+async def tpcap_set(body: TpCap):
+    return {"current": await tpcap.set_cap(body.strategy, body.cap)}
+
+
+@api.post("/tpcap/run")
+async def tpcap_run():
+    if tpcap._state["running"]:
+        raise HTTPException(409, "подбор уже идёт")
+    tpcap._state["running"] = True
+    asyncio.create_task(tpcap.run())
+    return {"ok": True}
 
 
 @api.get("/stopopt")

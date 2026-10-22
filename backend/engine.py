@@ -15,6 +15,9 @@ DEFAULT_ENGINE = {
 }
 
 
+RANGE = ("R-A", "R-C")
+
+
 def engine_params(s):
     P = {**DEFAULT_ENGINE, **s.get("engine", {})}
     P["enabled"] = {**DEFAULT_ENGINE["enabled"], **P.get("enabled", {})}
@@ -81,6 +84,10 @@ def evaluate(sym, h4, d, w, P, history, cache=None):
             sl = e - direction * r1
             if sp.get("tp") == "rr":
                 tp = e + direction * rr0 * r1
+        cap = (P.get("range_tp_cap") or {}).get(st) if st in RANGE else None
+        if cap and abs(tp - e) > cap * abs(e - sl):
+            tp = e + direction * cap * abs(e - sl)
+            extra = {**extra, "tp_capped": cap}
         out.append({"symbol": sym, "strategy": st, "event": "setup", "bar_time": bar["t"] * 1000,
                     "direction": "long" if direction == 1 else "short", "order_type": "market" if market else "limit",
                     "entry": e, "sl": sl, "tp": tp, "rr": round(abs(tp - e) / abs(e - sl), 3),
