@@ -70,8 +70,9 @@ def sim(at_snapshot, mdb):
     bx._spec.update(at=0, map={})
     for c in ("ea_orders", "ea_commands", "ea_state"):
         mdb[c].delete_many({})
-    run(at.save({"executor": "bybit", "enabled": False, "halted": False, "risk_pct": 0.5, "max_open": 5, "alerts": False}))
-    run(bx.save({"key": "k", "secret": "s", "proxy": "http://u:p@1.2.3.4:8888", "leverage": 5}))
+    run(at.save({"executor": "bybit", "enabled": False, "halted": False, "risk_pct": 0.5, "max_open": 5, "alerts": False, "one_per_pair": False}))
+    mdb.settings.update_one({"_id": "main"}, {"$unset": {"bybit": ""}})
+    run(bx.save({"env": "demo", "key_env": "demo", "key": "k", "secret": "s", "proxy": "http://u:p@1.2.3.4:8888", "leverage": 5}))
     yield
     bx.call = orig
     if had:
@@ -320,3 +321,35 @@ class TestAlerts:
         run(db.ea_state.update_one({"_id": "alerts"}, {"$set": upd}, upsert=True))
         assert run(at_alerts.messages())[0] == []
         run(db.ea_state.delete_one({"_id": "alerts"}))
+
+
+class TestOnePerPair:
+    def test_pair_busy_rule(self):
+        run(db.ea_orders.update_many({"status": {"$in": ["queued", "confirm", "sent", "placed", "filled"]}}, {"$set": {"status": "cancelled"}}))
+        run(at.save({"one_per_pair": True, "enabled": True, "halted": False, "max_open": 5}))
+        try:
+            t = run(at._enqueue("test", new_id(), "EURUSD", "ТЕСТ", "long", "limit", 1.1, 1.09, 1.12, 0, "test"))
+            m = run(at._enqueue("main", new_id(), "EURUSD", "EURUSD", "long", "market", 1.1, 1.09, 1.12, 0, "auto"))
+            assert t and m, "test orders neither blocked nor occupy the pair"
+            t2 = run(at._enqueue("test", new_id(), "EURUSD", "ТЕСТ", "long", "limit", 1.1, 1.09, 1.12, 0, "test"))
+            assert t2, "test order is not blocked by a busy pair"
+            run(db.ea_orders.update_one({"oid": m["oid"]}, {"$set": {"status": "filled"}}))
+            ref = new_id()
+            assert run(at._enqueue("bo", ref, "EURUSD", "EURUSD", "short", "market", 1.1, 1.11, 1.08, 0, "manual")) is None
+            sk = run(db.ea_orders.find_one({"ref": ref, "status": "skipped"}, {"_id": 0}))
+            assert sk["reason"] == "pair_busy" and sk["events"][-1]["note"] == "по паре уже есть сделка: EURUSD: в позиции · движок"
+            u = run(at._enqueue("main", new_id(), "US500", "US500", "long", "limit", 6000, 5940, 6120, 0, "auto"))
+            ref2 = new_id()
+            assert u and run(at._enqueue("bo", ref2, "OANDA:SPX500USD", "S&P 500", "long", "market", 6000, 5940, 6120, 0, "auto")) is None
+            note = run(db.ea_orders.find_one({"ref": ref2}, {"_id": 0}))["events"][-1]["note"]
+            assert note == "по паре уже есть сделка: US500: в очереди · движок", note
+            run(db.ea_orders.update_one({"oid": u["oid"]}, {"$set": {"status": "confirm"}}))
+            assert run(at._enqueue("bo", new_id(), "OANDA:SPX500USD", "S&P 500", "long", "market", 6000, 5940, 6120, 0, "auto")) is None
+            run(db.ea_orders.update_one({"oid": u["oid"]}, {"$set": {"status": "cancelled"}}))
+            assert run(at._enqueue("bo", new_id(), "OANDA:SPX500USD", "S&P 500", "long", "market", 6000, 5940, 6120, 0, "auto"))
+            assert "по паре уже есть сделка — 3" in run(at.daily_text())
+            run(at.save({"one_per_pair": False}))
+            assert run(at._enqueue("bo", new_id(), "EURUSD", "EURUSD", "short", "market", 1.1, 1.11, 1.08, 0, "auto"))
+        finally:
+            run(at.save({"one_per_pair": False}))
+            run(db.ea_orders.update_many({"status": {"$in": ["queued", "confirm", "sent", "placed", "filled"]}}, {"$set": {"status": "cancelled"}}))

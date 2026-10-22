@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Checklist, TestOrder } from "@/components/autotrade/EaConnect";
+import { BybitDiag } from "@/components/autotrade/BybitDiag";
 
 const inp = "h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-xs text-white outline-none focus:border-[#3b82f6]";
 const money = (x) => (x == null ? "—" : Number(x).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -193,6 +194,7 @@ export const BybitPanel = ({ d, testSym, setTestSym, onTest, onEnable, reload })
           <Form b={d.bybit} onSaved={reload} />
           <button data-testid="bb-check" disabled={busy} onClick={check} className="flex items-center gap-1.5 h-9 px-3 text-xs border border-[#262626] hover:border-neutral-500 disabled:opacity-40"><PlugZap className="w-3.5 h-3.5" />{busy ? "Проверка…" : "Проверить подключение"}</button>
           {r && <Mapping r={r} />}
+          <BybitDiag />
         </div>
         <div className="space-y-4">
           <Checklist steps={d.checklist} />

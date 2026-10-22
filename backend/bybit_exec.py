@@ -147,15 +147,16 @@ async def on_callback(cb):
         log.warning("confirm callback reply failed: %s", e)
 
 
+def sign(key, secret, payload):
+    ts = str(int(time.time() * 1000))
+    return {"X-BAPI-API-KEY": key, "X-BAPI-TIMESTAMP": ts, "X-BAPI-RECV-WINDOW": "5000",
+            "X-BAPI-SIGN": hmac.new(secret.encode(), (ts + key + "5000" + payload).encode(), hashlib.sha256).hexdigest()}
+
+
 async def call(cfg, method, path, params=None, body=None, signed=True):
     q = httpx.QueryParams(params or {})
     text = json.dumps(body, separators=(",", ":")) if body is not None else ""
-    h = {"Content-Type": "application/json"}
-    if signed:
-        ts = str(int(time.time() * 1000))
-        pre = ts + cfg["key"] + "5000" + (str(q) if method == "GET" else text)
-        h.update({"X-BAPI-API-KEY": cfg["key"], "X-BAPI-TIMESTAMP": ts, "X-BAPI-RECV-WINDOW": "5000",
-                  "X-BAPI-SIGN": hmac.new(cfg["secret"].encode(), pre.encode(), hashlib.sha256).hexdigest()})
+    h = {"Content-Type": "application/json", **(sign(cfg["key"], cfg["secret"], str(q) if method == "GET" else text) if signed else {})}
     via = " через прокси" if cfg["proxy"] else ""
     try:
         async with httpx.AsyncClient(base_url=URLS[cfg["env"]], timeout=15, proxy=cfg["proxy"] or None) as cl:

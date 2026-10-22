@@ -40,7 +40,7 @@ def sim(at_snapshot, mdb):
     for c in ("ea_orders", "ea_commands", "ea_state"):
         mdb[c].delete_many({})
     mdb.settings.update_one({"_id": "main"}, {"$unset": {"bybit": ""}})
-    run(at.save({"executor": "bybit", "enabled": True, "halted": False, "risk_pct": 0.5, "max_open": 5, "alerts": False}))
+    run(at.save({"executor": "bybit", "enabled": True, "halted": False, "risk_pct": 0.5, "max_open": 5, "alerts": False, "one_per_pair": False}))
     yield
     bx.call, trades.notify = orig, orig_n
     if had:

@@ -44,6 +44,7 @@ import instruments
 import autotrade
 import bybit_exec
 import etf_compare
+import bybit_diag
 import at_alerts
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
@@ -1504,6 +1505,7 @@ class AutoCfg(BaseModel):
     daily_summary: Optional[bool] = None
     executor: Optional[Literal["mt5", "bybit"]] = None
     alerts: Optional[bool] = None
+    one_per_pair: Optional[bool] = None
 
 
 class BybitCfg(BaseModel):
@@ -1587,6 +1589,11 @@ async def autotrade_bybit_cfg(body: BybitCfg):
 @api.post("/autotrade/bybit/check")
 async def autotrade_bybit_check():
     return await bybit_exec.check()
+
+
+@api.post("/autotrade/bybit/diag")
+async def autotrade_bybit_diag():
+    return await bybit_diag.run()
 
 
 class BybitEnv(BaseModel):

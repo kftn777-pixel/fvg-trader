@@ -150,6 +150,8 @@ export default function Autotrade() {
               hint="Каждый новый сигнал, прошедший фильтры приложения, исполняется без нажатия." />
             <Toggle testId="at-src-main" label="Сигналы основного движка" checked={!!c.sources.main} onChange={(v) => save({ sources: { ...c.sources, main: v } })} hint="Лимит/рынок как в приложении, перенос в безубыток по правилу движка." />
             <Toggle testId="at-src-bo" label="Сигналы пробоев W-фрактала" checked={!!c.sources.bo} onChange={(v) => save({ sources: { ...c.sources, bo: v } })} hint="Вход по первому H4 FVG после пробоя (и после выхода из D FVG, если правило включено)." />
+            <Toggle testId="at-one-per-pair-switch" label="Одна сделка на пару" checked={c.one_per_pair !== false} onChange={(v) => save({ one_per_pair: v }, v ? "Одна сделка на пару: включено" : "Одна сделка на пару: выключено")}
+              hint={`Новый ордер по паре не уходит в ${dst}, пока по ней есть ордер в очереди, ожидающий подтверждения, лимитка или открытая позиция. Сигналы и Telegram — как раньше.`} />
             <Toggle testId="at-alerts-switch" label="Предупреждения в Telegram" checked={c.alerts !== false} onChange={(v) => save({ alerts: v }, v ? "Предупреждения включены" : "Предупреждения выключены")}
               hint={`Дневной стоп, нет связи с ${bb ? "API Bybit" : "советником MT5"} больше 5 минут и «связь восстановлена» — по одному сообщению на случай.`} />
             <div className="flex items-start gap-3">

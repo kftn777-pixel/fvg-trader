@@ -90,8 +90,9 @@ def sim(at_snapshot, mdb):
     bx._lev.clear()
     for c in ("ea_orders", "ea_commands", "ea_state"):
         mdb[c].delete_many({})
-    run(at.save({"executor": "bybit", "enabled": True, "full_auto": False, "halted": False, "risk_pct": 0.5, "max_open": 10, "daily_loss_pct": 3.0, "alerts": False}))
-    run(bx.save({"key": "k", "secret": "s", "proxy": "http://u:p@1.2.3.4:8888", "leverage": 5.0, "margin": "cross"}))
+    run(at.save({"executor": "bybit", "enabled": True, "full_auto": False, "halted": False, "risk_pct": 0.5, "max_open": 10, "daily_loss_pct": 3.0, "alerts": False, "one_per_pair": False}))
+    mdb.settings.update_one({"_id": "main"}, {"$unset": {"bybit": ""}})
+    run(bx.save({"env": "demo", "key_env": "demo", "key": "k", "secret": "s", "proxy": "http://u:p@1.2.3.4:8888", "leverage": 5.0, "margin": "cross"}))
     yield
     bx.call = orig
     bx._spec.update(at=0, map={})

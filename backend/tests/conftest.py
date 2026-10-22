@@ -24,3 +24,14 @@ def at_snapshot(mdb):
         if docs:
             mdb[c].insert_many(docs)
     mdb.settings.update_one({"_id": "main"}, {"$set": {"autotrade": cfg}})
+
+
+@pytest.fixture(autouse=True)
+def _no_telegram(monkeypatch):
+    """In-process tests must never message the user's Telegram (executor/alerts call trades.notify)."""
+    import trades
+
+    async def quiet(text, reply_to=None, markup=None):
+        return None
+    if getattr(trades.notify, "__module__", "") == "trades":
+        monkeypatch.setattr(trades, "notify", quiet)

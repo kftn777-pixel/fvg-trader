@@ -10,11 +10,14 @@ from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
-           "executor": "mt5", "alerts": True}
+           "executor": "mt5", "alerts": True, "one_per_pair": True}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
 EA_VERSION = 2
-SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок"}
+SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
+        "pair_busy": "по паре уже есть сделка"}
+BUSY = {"queued": "в очереди", "confirm": "ждёт подтверждения", "sent": "отправлен", "placed": "лимитка", "filled": "в позиции"}
+SRC_RU = {"main": "движок", "bo": "пробой W"}
 RETCODE = {10004: "реквота", 10006: "брокер отклонил запрос", 10007: "запрос отменён", 10011: "ошибка обработки запроса",
            10012: "запрос отменён по таймауту", 10013: "неправильный запрос", 10014: "неправильный объём (лот)", 10015: "неправильная цена",
            10016: "неправильные стопы — SL/TP слишком близко к цене", 10017: "торговля по символу запрещена", 10018: "рынок закрыт",
@@ -104,6 +107,11 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
         return None
     if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}, "foreign": {"$ne": True}}, {"_id": 1}):
         return None
+    busy = c.get("one_per_pair", True) and not test and await _pair_busy(app_sym)
+    if busy:
+        if via in ("manual", "auto"):
+            await _log(source, ref, app_sym, "pair_busy", f"по паре уже есть сделка: {busy}")
+        return None
     if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}}) >= c["max_open"]:
         if not test:
             await _log(source, ref, app_sym, "max_open", f"лимит открытых сделок {c['max_open']}")
@@ -115,6 +123,16 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
          "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
+
+
+async def _pair_busy(app_sym):
+    """Engine and breakout ids of one instrument share a pair (US500 == OANDA:SPX500USD); test orders never occupy it."""
+    base = _base(app_sym)
+    q = {"status": {"$in": ACTIVE}, "source": {"$ne": "test"}, "foreign": {"$ne": True}}
+    async for o in db.ea_orders.find(q, {"_id": 0, "app_symbol": 1, "status": 1, "source": 1}).sort("created_at", 1):
+        if o.get("app_symbol") and _base(o["app_symbol"]) == base:
+            return f"{base}: {BUSY[o['status']]} · {SRC_RU.get(o['source'], o['source'])}"
+    return None
 
 
 async def _log(source, ref, app_sym, reason, note):
