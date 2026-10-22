@@ -258,3 +258,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - tests/conftest.py: autouse no-op trades.notify for in-process tests
 - Phase 2/3 backlog: same-direction-only mode; Telegram reply on blocked «Вошёл»; deferred send after pair frees; per-group limits
 - Live demo check still waits for the user's VPS proxy (server egress IP is US -> CloudFront 403)
+
+## 2026-06 — Range take-profit cap (iteration 32)
+- settings.engine.range_tp_cap {R-A: null|N, R-C: null|N} (default OFF); engine.setup caps range TP at N R (tp_capped stored, shown in Telegram signal)
+- tpcap.py + GET/PUT /api/tpcap, POST /api/tpcap/run («Подобрать»: 7 variants off/1.5–5R, applies per strategy only if better on train 70% AND test 30%, else off); PUT blocked (409) while running
+- History result (40 pairs, 3000 H4): no cap best — R-A +839R vs 2R +210R; R-C +1580R vs 2R +226R → both stay OFF
+- UI: TpCapPanel on /settings under the engine panel
+- Fix: PUT /api/settings engine patch now deep-merges (was wiping stop/stop_pair/range_tp_cap); EnginePanel no longer re-sends 'blocked'

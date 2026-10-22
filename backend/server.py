@@ -368,7 +368,8 @@ async def update_settings(p: SettingsPatch):
     if "tv_exchange" in patch:
         patch["tv_exchange"] = patch["tv_exchange"].strip().upper()
     if "engine" in patch:
-        patch["engine"] = {**((await get_settings()).get("engine") or {}), **patch["engine"]}
+        cur = (await get_settings()).get("engine") or {}
+        patch["engine"] = {**cur, **patch["engine"], **({"enabled": {**(cur.get("enabled") or {}), **patch["engine"]["enabled"]}} if "enabled" in patch["engine"] else {})}
     if any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
         await db.candle_cache.delete_many({})
     return _public_settings(await save_settings(patch))
@@ -1002,6 +1003,8 @@ class TpCap(BaseModel):
 
 @api.put("/tpcap")
 async def tpcap_set(body: TpCap):
+    if tpcap._state["running"]:
+        raise HTTPException(409, "идёт подбор — дождитесь окончания, он сам выставит ограничения")
     return {"current": await tpcap.set_cap(body.strategy, body.cap)}
 
 

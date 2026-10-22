@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the range take-profit cap feature (R-A / R-C) on backend and frontend. Backend: 16/16 pytest pass (new test_tpcap_api.py with 11 tests plus the existing test_tpcap.py with 5). GET /tpcap shape is correct. PUT /tpcap saves one strategy at a time (R-A and R-C are independent), turning it off works, edge values 1 and 10 are accepted, and S1, 0.5, 11, a string or a missing strategy give 422. The engine cap applies only to R-A in the EURUSD simulation. The Telegram setup_text adds ' · тейк ограничен 2R (боковик)'. The PUT /settings engine merge fix works: a partial patch keeps range_tp_cap, all 97 blocked items, enabled and be_at_r. POST /tpcap/run returns {ok} and then 409 while running. The real run finished in about 3.5 min (7/7 variants, 40 pairs). Result is chosen=null for both, as expected: the best variant was 5R and no-cap was better on training (R-A 553.6 vs 329.1, R-C 1231.3 vs 624.6). current stayed {R-A:null, R-C:null}. Frontend /settings: the panel sits under the engine panel. Switches are off by default, the size select is disabled when off and offers 1.5R–5R with 2R as default, and the status texts are correct. Switching on saves 2R with a toast. Changing the size to 3R saves with a toast and survives a reload. Switching off shows the 'ограничение тейка выключено' toast and disables the select. R-A and R-C are independent. The run button shows 'Прогон d/t' and is disabled while running. Tables have 7 rows each with the 8 expected headers, the 'выбрано' highlight sits on the no-cap row, and the verdict text is shown. settings.engine was snapshotted and is EXACTLY restored (verified by comparing with the DB).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/tpcap during POST /api/tpcap/run", "issue": "A manual cap change while the selection is running is silently overwritten when run() finishes and calls set_cap per strategy. PUT is not blocked and the user is not warned."},
+      {"endpoint": "PUT /api/settings (engine merge)", "issue": "The merge is shallow. A patch with a partial engine.enabled dict replaces the whole enabled dict, and missing strategies fall back to DEFAULT_ENGINE.enabled. This is fine for the current UI, which always sends the full enabled dict."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "EnginePanel save", "issue": "Saving sends the 'blocked' list as it was when the page loaded. If blocked was changed elsewhere after the page loaded (self-improve / auto-block), the save reverts it. This is not caused by this feature. range_tp_cap is not sent, so it is preserved.", "affected_selectors": ["[data-testid='engine-save-button']"]}
+    ],
+    "design_issues": [
+      {"screen": "Settings · TpCap panel", "issues": ["The toast promises '~2–3 мин' but the real run took about 3.5 min. This is acceptable."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_tpcap_api.py", "/app/backend/tests/test_tpcap.py", "/app/test_reports/pytest/pytest_tpcap.xml"],
+  "action_items": [
+    "Optional: block PUT /tpcap (409) or warn in the UI while a tpcap run is in progress, so a manual change is not overwritten",
+    "Optional: deep-merge engine.enabled in update_settings"
+  ],
+  "critical_code_review_comments": [
+    "trades.setup_text shows 'Цель: фикс. R' for range setups whose target_type is not 'fractal'. Together with the cap note this is slightly misleading. This was already there before this feature.",
+    "Losing streak = 14 in every cap row. This is expected because caps change only winning trades, not losers."
+  ],
+  "updated_files": ["/app/backend/tests/test_tpcap_api.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. One extra tpcap_runs document was created by the real /tpcap/run (result null/null, same as before).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the tests serially with `pytest -n 0` because they share DB state; pytest.ini forces xdist -n 2 and a parallel run once left R-C=3 behind. The test_tpcap_api.py teardown resets both caps to null. Snapshot settings.engine before testing and compare it afterwards. A real tpcap run takes about 3.5 min; do not edit backend files while it runs."
+}

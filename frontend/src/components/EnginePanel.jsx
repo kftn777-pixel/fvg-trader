@@ -25,7 +25,7 @@ export const EnginePanel = ({ signalSource, onSource }) => {
   if (!p) return null;
   const save = async () => {
     try {
-      const engine = { ...Object.fromEntries(FIELDS.map(([k]) => [k, Number(p[k])])), enabled: p.enabled, blocked: p.blocked || [] };
+      const engine = { ...Object.fromEntries(FIELDS.map(([k]) => [k, Number(p[k])])), enabled: p.enabled };
       await api.put("/settings", { engine });
       toast.success("Параметры движка сохранены");
       load();
