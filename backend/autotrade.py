@@ -227,7 +227,8 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     for x in pos:
         await db.ea_orders.update_one({"oid": x, "status": "placed"}, {"$set": {"status": "filled"}, "$push": {"events": {"at": now_iso(), "status": "filled", "note": "лимитка исполнена — в позиции"}}})
     lines = [f"CFG|{c['risk_pct']}|{c['max_open']}|{c['daily_loss_pct']}|{1 if c['halted'] else 0}"]
-    if not c["halted"]:
+    me = tenant.me()
+    if not c["halted"] and (not me or me["active"]):
         async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
             if not c["enabled"] and o["source"] != "test":
                 continue

@@ -272,7 +272,18 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - UI: floating ИИ-помощник button on every page (history, new chat, stop, markdown), page /help (search, section chips, «Спросить ИИ»); toasts moved bottom-left
 - Tested: iteration_33 (backend 100%, frontend 100%)
 
-## Next
-- P0: multi-tenant accounts (Email/Password + Emergent Google), admin kftn777@gmail.com sees all balances/orders, existing data → admin cabinet; call integration_expert first
-- P0: payments (user asked: Telegram, USDT or Stripe) — clarify what is paid (subscription?)
+
+## 2026-06 — Multi-tenant cabinets, billing, admin, guest demo
+- tenant.py: contextvar user; TenantDB prefixes every non-shared collection with t<slug>_ (admin slug "" keeps legacy data, no migration). SHARED: users, login_attempts, payments, platform, tenant_tokens, candle_cache, bank_rates, cb_cache, cron_runs. Module states → PerUser / UserLock. tenant.each() runs crons/loops per active user
+- auth.py: email/password (bcrypt, JWT cookies access 12h / refresh 30d, lockout 5/15min) + Emergent Google (/api/auth/google → own JWT). AuthMiddleware: public paths, 401/402(expired writes)/403(admin, blocked). GUEST MODE: no cookie + GET → admin showcase context, secrets redacted from JSON; writes → 401 «Войдите…» → frontend AuthDialog
+- External callers per user: TradingView webhook by users.webhook_secret, MT5 EA by autotrade token, sync by sync key (tenant_tokens); own Telegram bot per user (users.tg_token, webhook /api/telegram/update/{user_id}); platform bot = env TELEGRAM_BOT_TOKEN (admin + Stars payments)
+- billing.py: trial 7d; Stripe subscription Checkout (sandbox, managed payments), webhook invoice.paid renewals, cancel auto-renew; Telegram Stars createInvoiceLink subscription_period 30d via platform bot (pre_checkout + successful_payment); USDT TRC20 unique-amount invoice checked on TronGrid (status poll + engine-scan cron). Inactive users: crons/loops skip, EA gets no new ORDERs, UI read-only
+- admin.py + /admin page: users with access/balances/executor/orders, orders across users, payments, extend/block/password, price/stars/trial/USDT wallet
+- Telegram assistant: text in the connected chat (or /ask) → assistant.telegram_reply (session tg-<chat>)
+- Cron jobs spawned detached (_spawn) so reloads aren't blocked
+- Tested: iteration_34 (24/24), iteration_35 (36/36 guest + fixes), pytest 59 passed
+
+## Next / backlog
+- Admin: enter real USDT TRC20 wallet; claim Stripe sandbox for live payments
+- Parallelise per-user crons when user count grows
 - P2: one-per-pair phase 2/3

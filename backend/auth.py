@@ -273,11 +273,15 @@ async def _admin_user():
     return _admin["u"]
 
 
-def _redact(v):
+SECRET_NEST = {"keys", "demo", "real"}
+
+
+def _redact(v, parent=""):
     if isinstance(v, dict):
-        return {k: ("" if SECRET_KEY.search(k) and isinstance(x, (str, int, float)) and not isinstance(x, bool) else _redact(x)) for k, x in v.items()}
+        return {k: ("" if (SECRET_KEY.search(k) or (k == "key" and parent in SECRET_NEST)) and isinstance(x, (str, int, float)) and not isinstance(x, bool)
+                    else _redact(x, k)) for k, x in v.items()}
     if isinstance(v, list):
-        return [_redact(x) for x in v]
+        return [_redact(x, parent) for x in v]
     return v
 
 

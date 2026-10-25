@@ -46,6 +46,15 @@ def admin():
     return login(*ADMIN)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def usdt_wallet():
+    s = login(*ADMIN)
+    s.put(f"{API}/admin/billing", json={"usdt_wallet": "TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE"})
+    yield
+    s.put(f"{API}/admin/billing", json={"usdt_wallet": ""})
+
+
+
 @pytest.fixture(scope="module")
 def user():
     s, r = register("u1")
@@ -57,7 +66,9 @@ def user():
 # ---- Auth
 class TestAuth:
     def test_unauth_settings_401(self):
-        assert requests.get(f"{API}/settings", timeout=20).status_code == 401
+        # guest mode (iter35): read-only showcase GET 200, writes 401
+        assert requests.get(f"{API}/settings", timeout=20).status_code == 200
+        assert requests.put(f"{API}/settings", json={}, timeout=20).status_code == 401
 
     def test_register_trial_and_cookies(self, user):
         me = user.me

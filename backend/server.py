@@ -1635,9 +1635,6 @@ async def ea_poll(token: str, account: str = "", balance: float = 0, equity: flo
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300]}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
-    me = tenant.me()
-    if txt and me and not me["active"]:
-        txt = "\n".join(ln for ln in txt.split("\n") if not ln.startswith("ORDER"))
     if txt is None:
         raise HTTPException(403, "bad token")
     return PlainTextResponse(txt)

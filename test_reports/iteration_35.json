@@ -1,0 +1,36 @@
+{
+  "summary": "Guest mode and the iteration_34 fixes were tested. Backend: tests/test_guest_mode.py passes 36/36. A guest (no cookies) gets 200 with admin showcase data on 12 GET endpoints, with webhook_secret, telegram_chat_id, autotrade token, bybit secrets/proxy, install_id, trade tg_chat_id and the sync key blanked. No admin email or token appears on 11 endpoints, including /pine. All 7 tested writes return 401 with 'Войдите или зарегистрируйтесь…', and all 7 denied GETs (assistant/sessions, admin/*, billing/*, sync/export, ea.mq5, telegram/detect-chat) return 401. Iteration_34 fixes verified: 5 concurrent USDT invoice POSTs produce one pending invoice (the wallet was set, then cleared, and the DB confirms usdt_wallet=''); the lockout counter resets after the window; admin set-password sets pw_changed; EA poll for an expired user returns no ORDER lines. Frontend: the guest sees the terminal with 714 closed and 68 pairs, the guest banner and the header login button. The 10 pages load with no overlays, no page errors and no 401s except auth/me and refresh. /admin and /billing redirect to /login, and login-guest-link goes back to the demo. Emergency pause, Settings save, the Journal decision save, assistant send, the header button and the banner button each open the auth dialog with the Регистрация tab active. The 4 rejected writes were sent and got 401 (no LLM call). Registering inside the dialog reloads into the new user's own empty cabinet (29 pairs, 0 entries, trial badge). Logout returns to the guest demo with 68 pairs. Admin login and the admin panel work; a blocked user shows the ЗАБЛОКИРОВАН badge; the expired user's Terminal shows 'ОСТАНОВЛЕН — подписка закончилась, только просмотр'. Nothing was changed in the admin trading settings; no pause, no Telegram. One redaction gap was found: the Bybit public API keys.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/settings (guest)", "issue": "The guest sees the admin's Bybit API keys in bybit.keys.demo.key ('z9A8ll2Y…') and bybit.keys.real.key ('aAd0NHa9…'). The secret halves are blanked, but the key IDs are not. Cause: the SECRET_KEY regex in auth.py matches api_?key, but the field is named plain 'key'. Do not add a bare 'key' to the global regex: it would also blank sync/status sections[].key, which the UI needs. Instead, redact by path (e.g. drop keys under 'keys') or strip bybit.keys in get_settings when tenant.me().guest."},
+      {"endpoint": "GET /api/ea/poll (inactive user)", "issue": "ORDER lines are removed only after autotrade.poll() has already marked the queued orders as 'sent' (_set(oid,'sent')). For an expired or blocked user, queued orders silently move to 'sent', are never delivered, and are later treated as stale. Pass the active flag into poll() so dispatch is skipped and the orders stay queued (or are cancelled)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Terminal (guest)", "issues": ["The guest sees 'Сигнал S1' and other write buttons enabled. They correctly open the auth dialog, so this is acceptable. The expired user's 'Сигнал S1' button is also still enabled (noted in iteration_34)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_guest_mode.py", "/app/backend/tests/diff_guest_redaction.py", "/app/test_reports/pytest/pytest_guest_iter35.xml"],
+  "action_items": [
+    "Redact bybit.keys.*.key (the API key IDs) for guests; see the backend minor issue for the safe way to do it",
+    "In ea_poll, skip order dispatch inside autotrade.poll for inactive users instead of removing ORDER lines after the orders are marked 'sent'",
+    "test_multitenant_auth_billing.py: test_invalid_wallet_422, test_plan, test_usdt_invoice and test_expired_gating assume a USDT wallet is configured. They fail (409) now that the wallet is empty by design. Make these tests set and clear the wallet themselves (as test_guest_mode does)."
+  ],
+  "critical_code_review_comments": [
+    "Guest redaction (auth._redacting) is key-name based and only applies to JSON. Any future plaintext or CSV GET (like /pine) that embeds a secret would leak to guests. Consider an allowlist of guest-visible GET routes instead of a denylist (GUEST_DENY).",
+    "The SECRET_KEY regex also blanks harmless numeric or string fields whose names contain account, login or email (e.g. last_login, oanda_account). That is fine for now, but keep it in mind if guest pages show empty values.",
+    "Guest context = admin ctx + guest flag. Any GET handler with side effects (cache writes, candle fetches, chart rendering) runs against the admin tenant for anonymous traffic. Consider rate limiting guest GETs (e.g. review.png and chart.png rendering are CPU-heavy).",
+    "The USDT UserLock is in-process: fine with one worker, not with several."
+  ],
+  "updated_files": ["/app/backend/tests/test_guest_mode.py", "/app/backend/tests/diff_guest_redaction.py", "/app/backend/tests/test_multitenant_auth_billing.py (test_unauth_settings_401 updated to guest semantics)"],
+  "success_rate": {"backend": "100% (36/36 guest+fixes); 1 redaction gap found by manual diff", "frontend": "100% of tested flows"},
+  "seed_data_creation": "Test users (password qapass123): qa.usdt.b19bbd (one pending USDT invoice, wallet TQn9…), qa.lock.b19bbd, qa.pwc.b19bbd (password set to newpass999 by admin, BLOCKED), qa.eainact.b19bbd (trial_until set to 2020 = expired), qa.dlg.cd293f (registered via guest dialog), plus qa.adm/bf/exp/me/u1.14bec6 from the regression run. Please delete them with their t<slug>_* collections and payments. The platform USDT wallet was cleared back to ''.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest from /app/backend (conftest imports backend modules) with -n0. Admin has real trading: read-only. The auth dialog uses data-testid auth-dialog and contains the AuthForm (auth-name-input, auth-email-input, auth-password-input, auth-submit-button). The admin block endpoint body is {\"on\": true}. diff_guest_redaction.py prints the fields blanked for guests vs admin.",
+  "test_credentials": "admin kftn777@gmail.com / Fvg-djAsnjlSIrtm works (from /app/memory/test_credentials.md)."
+}
