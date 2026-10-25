@@ -1,15 +1,19 @@
 import json
 import os
 import httpx
+import tenant
 
 
-def _api():
-    return f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}"
+def _api(token=None):
+    token = token or tenant.tg_token()
+    if not token:
+        raise RuntimeError("Telegram-бот не подключён (Настройки → Отправка в Telegram)")
+    return f"https://api.telegram.org/bot{token}"
 
 
-async def _call(method, payload):
+async def _call(method, payload, token=None):
     async with httpx.AsyncClient(timeout=20) as cl:
-        r = await cl.post(f"{_api()}/{method}", json=payload)
+        r = await cl.post(f"{_api(token)}/{method}", json=payload)
     data = r.json()
     if not data.get("ok"):
         raise RuntimeError(data.get("description", "telegram error"))
@@ -33,7 +37,7 @@ async def edit_markup(chat_id, message_id, markup):
 
 
 async def set_webhook(url, secret):
-    return await _call("setWebhook", {"url": url, "secret_token": secret, "allowed_updates": ["message", "callback_query", "channel_post", "my_chat_member"]})
+    return await _call("setWebhook", {"url": url, "secret_token": secret, "allowed_updates": ["message", "callback_query", "channel_post", "my_chat_member", "pre_checkout_query"]})
 
 
 async def webhook_info():

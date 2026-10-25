@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from core import db, new_id, now_iso, get_settings, save_settings, pip_size
+import tenant
 
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
@@ -49,12 +50,15 @@ async def config():
     if not c["token"]:
         c["token"] = secrets.token_urlsafe(18)
         await save_settings({"autotrade": c})
+        await tenant.register_token("ea", c["token"])
     return c
 
 
 async def save(patch):
     c = {**(await config()), **patch}
     await save_settings({"autotrade": c})
+    if "token" in patch:
+        await tenant.register_token("ea", c["token"])
     return c
 
 

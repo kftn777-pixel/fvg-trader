@@ -13,6 +13,7 @@ from engine import engine_params, H4, W1
 from tvfeed import fetch_tv
 import telegram_client as tg
 from stats import metrics
+from tenant import PerUser, UserLock
 
 log = logging.getLogger("breakout")
 EXTRA = {
@@ -32,8 +33,8 @@ HIST_MIN = 10
 CLOSED = ("tp", "sl", "timeout", "rule_exit")
 DEFAULT_ENTRY = {"entry_mode": "market", "fvg_min_atr": FVG_MIN_ATR, "fvg_index": 1, "sl_buffer_atr": 0.0, "max_wait": FOLLOW_BARS,
                  "sl_mult": 1.0, "tp_mode": "same", "trail_at": None}
-_lock = asyncio.Lock()
-_state = {"running": False, "done": 0, "total": 0}
+_lock = UserLock()
+_state = PerUser({"running": False, "done": 0, "total": 0})
 
 
 def label(sym):

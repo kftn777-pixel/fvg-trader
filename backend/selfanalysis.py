@@ -13,6 +13,7 @@ from analysis import fractals
 from engine import engine_params, H4, W1
 from backtest import resolve
 from stats import metrics
+from tenant import PerUser
 
 log = logging.getLogger("selfanalysis")
 POST_BARS = 30
@@ -26,7 +27,7 @@ TAGS = {
 }
 VARIANTS = {"actual": "Факт", "fixed2": "Фикс 2R", "fixed3": "Фикс 3R", "fractal": "W фрактал", "no_be": "Без БУ"}
 WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-_state = {"running": False}
+_state = PerUser({"running": False})
 
 
 def _ts(s):

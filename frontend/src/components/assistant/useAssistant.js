@@ -60,10 +60,10 @@ export const useAssistant = () => {
     const ctrl = new AbortController(); abortRef.current = ctrl;
     try {
       const res = await fetch(`${BACKEND_URL}/api/assistant/chat`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal, credentials: "include",
         body: JSON.stringify({ text: q, session_id: sidRef.current, page: window.location.pathname }),
       });
-      if (!res.ok) throw new Error(`Ошибка ${res.status}`);
+      if (!res.ok) throw new Error(res.status === 402 ? "Подписка закончилась — помощник недоступен до продления" : `Ошибка ${res.status}`);
       const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
       for (;;) {
         const { value, done } = await reader.read();

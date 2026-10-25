@@ -1,8 +1,10 @@
 """In-app AI assistant (Claude Opus 5.5 via Emergent LLM key): explains the platform, every page/button/label, and the user's own
 current settings & recent orders (read-only snapshot, secrets never included). Chat history per session in db.assistant_messages."""
+import html
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 import autotrade as at
@@ -17,7 +19,8 @@ MODEL = ("anthropic", "claude-opus-5-5")
 HISTORY = 20
 UI = json.load(open(os.path.join(os.path.dirname(__file__), "help_ui.json"), encoding="utf-8"))
 PAGES = {"/": "Терминал", "/journal": "Журнал", "/stats": "Статистика", "/breakouts": "Пробои", "/autotrade": "Автоторговля", "/self": "Самоанализ",
-         "/import": "Импорт CSV", "/pine": "Pine Script", "/settings": "Настройки", "/help": "Помощь"}
+         "/import": "Импорт CSV", "/pine": "Pine Script", "/settings": "Настройки", "/help": "Помощь",
+         "/billing": "Подписка", "/admin": "Админ-панель", "telegram": "Telegram (пользователь пишет боту, отвечай без markdown-таблиц)"}
 
 RULES = """Ты — встроенный помощник платформы FVG Trader. Отвечай по-русски, ясно и по делу, простыми словами; термины поясняй.
 Опирайся ТОЛЬКО на базу знаний, тексты интерфейса и снимок данных пользователя ниже. Если чего-то там нет — честно скажи, что не знаешь, и подскажи, где посмотреть в приложении. Ничего не выдумывай: ни кнопок, ни чисел, ни функций.
@@ -135,3 +138,43 @@ async def stream(sid, text, page):
     finally:
         if out:
             await db.assistant_messages.insert_one({"session_id": sid, "role": "assistant", "text": "".join(out), "page": page, "at": now_iso()})
+
+
+def _tg_html(md):
+    t = html.escape(md, quote=False)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    t = re.sub(r"^#{1,6}\s*(.+)$", r"<b>\1</b>", t, flags=re.M)
+    t = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", t)
+    return re.sub(r"^(\s*)[-*]\s+", r"\1• ", t, flags=re.M)
+
+
+def _parts(text, size=3800):
+    out, cur = [], ""
+    for p in text.split("\n\n"):
+        if cur and len(cur) + len(p) + 2 > size:
+            out.append(cur)
+            cur = ""
+        cur = f"{cur}\n\n{p}" if cur else p
+    return [x[i:i + size] for x in out + [cur] for i in range(0, len(x), size)] or ["…"]
+
+
+async def telegram_reply(chat_id, text):
+    """Answers a question the user typed to their Telegram bot; history lives in the session tg-<chat_id>."""
+    import telegram_client as tg
+    import tenant
+    c = tenant.me()
+    if c and not c["active"]:
+        return await tg.send_text(chat_id, "Подписка FVG Trader закончилась — помощник недоступен. Продлите доступ на странице «Подписка».")
+    sid = f"tg-{chat_id}"
+    if await db.assistant_sessions.find_one({"id": sid}):
+        await db.assistant_sessions.update_one({"id": sid}, {"$set": {"updated_at": now_iso()}})
+    else:
+        await db.assistant_sessions.insert_one({"id": sid, "title": "Telegram-чат", "channel": "telegram", "created_at": now_iso(), "updated_at": now_iso()})
+    try:
+        await tg._call("sendChatAction", {"chat_id": chat_id, "action": "typing"})
+        out = "".join([x async for x in stream(sid, text, "telegram")])
+    except Exception as e:  # noqa: BLE001
+        log.exception("telegram assistant")
+        return await tg.send_text(chat_id, f"Помощник временно недоступен: {html.escape(str(e)[:150])}")
+    for part in _parts(_tg_html(out)):
+        await tg.send_text(chat_id, part)

@@ -1,0 +1,293 @@
+"""Accounts: email/password (bcrypt + JWT cookies) and Emergent Google sign-in; ASGI middleware puts the user into tenant context."""
+import logging
+import os
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import httpx
+import jwt
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from starlette.responses import JSONResponse
+
+import tenant
+from core import db, now_iso
+
+log = logging.getLogger("auth")
+router = APIRouter(prefix="/api/auth")
+ALG = "HS256"
+ACCESS_TTL = timedelta(hours=12)
+REFRESH_TTL = timedelta(days=30)
+LOCK_AFTER, LOCK_MIN = 5, 15
+ON_NEW_USER = []
+PUBLIC_EXACT = {"/api", "/api/", "/api/health"}
+PUBLIC_PREFIX = ("/api/auth/", "/api/webhook/", "/api/telegram/update", "/api/cron/", "/api/ea/", "/api/sync/remote/", "/api/stripe/webhook",
+                 "/api/billing/status/")
+INACTIVE_WRITE_OK = ("/api/auth/", "/api/billing/")
+_cache = {}
+
+
+def hash_pw(p):
+    return bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_pw(p, h):
+    try:
+        return bcrypt.checkpw(p.encode(), h.encode())
+    except ValueError:
+        return False
+
+
+def _jwt(uid, kind, ttl):
+    return jwt.encode({"sub": uid, "type": kind, "exp": datetime.now(timezone.utc) + ttl}, os.environ["JWT_SECRET"], algorithm=ALG)
+
+
+def _decode(tok, kind):
+    try:
+        p = jwt.decode(tok, os.environ["JWT_SECRET"], algorithms=[ALG])
+    except jwt.InvalidTokenError:
+        return None
+    return p["sub"] if p.get("type") == kind else None
+
+
+def set_cookies(resp, uid):
+    for name, kind, ttl in (("access_token", "access", ACCESS_TTL), ("refresh_token", "refresh", REFRESH_TTL)):
+        resp.set_cookie(name, _jwt(uid, kind, ttl), httponly=True, secure=True, samesite="none", max_age=int(ttl.total_seconds()), path="/")
+
+
+def invalidate(uid):
+    _cache.pop(uid, None)
+
+
+async def get_user(uid):
+    hit = _cache.get(uid)
+    if hit and time.time() - hit[1] < 10:
+        return hit[0]
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0})
+    _cache[uid] = (u, time.time())
+    return u
+
+
+def _token(req):
+    tok = req.cookies.get("access_token")
+    if not tok:
+        h = req.headers.get("authorization", "")
+        tok = h[7:] if h.startswith("Bearer ") else ""
+    return tok
+
+
+async def resolve(req):
+    uid = _decode(_token(req), "access") if _token(req) else None
+    return await get_user(uid) if uid else None
+
+
+def public(u):
+    until = tenant._until(u)
+    return {k: u.get(k) for k in ("user_id", "email", "name", "picture", "role", "created_at", "trial_until", "paid_until", "sub_method",
+                                  "auto_renew", "blocked", "tg_bot_username")} | {"active": tenant.is_active(u), "until": until,
+                                                                                  "has_password": bool(u.get("has_password"))}
+
+
+async def platform_cfg():
+    import billing
+    return await billing.cfg()
+
+
+async def create_user(email, name, password=None, picture=None):
+    hexid = secrets.token_hex(6)
+    days = (await platform_cfg())["trial_days"]
+    u = {"user_id": f"user_{hexid}", "slug": hexid, "email": email, "name": name or email.split("@")[0], "picture": picture, "role": "user",
+         "created_at": now_iso(), "trial_until": (datetime.now(timezone.utc) + timedelta(days=days)).isoformat(), "paid_until": None,
+         "has_password": bool(password), "webhook_secret": secrets.token_urlsafe(18)}
+    if password:
+        u["password_hash"] = hash_pw(password)
+    await db.users.insert_one(dict(u))
+    u.pop("password_hash", None)
+    with tenant.as_user(u):
+        await init_user(u)
+    return u
+
+
+async def init_user(u):
+    await tenant.ensure_indexes()
+    if u.get("webhook_secret"):
+        await tenant.register_token("webhook", u["webhook_secret"])
+    for fn in ON_NEW_USER:
+        try:
+            await fn()
+        except Exception:  # noqa: BLE001
+            log.exception("init user hook")
+
+
+async def seed_admin():
+    email = os.environ["ADMIN_EMAIL"].lower()
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("user_id", unique=True)
+    await db.login_attempts.create_index("identifier")
+    cur = await db.users.find_one({"email": email})
+    if not cur:
+        await db.users.insert_one({"user_id": "user_admin", "slug": "", "email": email, "name": "Администратор", "role": "admin",
+                                   "created_at": now_iso(), "password_hash": hash_pw(os.environ["ADMIN_PASSWORD"]), "has_password": True})
+    else:
+        patch = {"role": "admin", "slug": ""}
+        if not cur.get("password_hash") or not verify_pw(os.environ["ADMIN_PASSWORD"], cur["password_hash"]):
+            if not cur.get("pw_changed"):
+                patch |= {"password_hash": hash_pw(os.environ["ADMIN_PASSWORD"]), "has_password": True}
+        await db.users.update_one({"email": email}, {"$set": patch})
+
+
+class Register(BaseModel):
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=6, max_length=200)
+    name: str = Field("", max_length=100)
+
+
+class Login(BaseModel):
+    email: str
+    password: str
+
+
+class GoogleSession(BaseModel):
+    session_id: str
+
+
+class PasswordChange(BaseModel):
+    old: str = ""
+    new: str = Field(min_length=6, max_length=200)
+
+
+def _email(e):
+    e = (e or "").strip().lower()
+    if "@" not in e or "." not in e.split("@")[-1]:
+        raise HTTPException(422, "Неверный email")
+    return e
+
+
+def _ip(req):
+    f = req.headers.get("x-forwarded-for")
+    return f.split(",")[0].strip() if f else (req.client.host if req.client else "")
+
+
+def _ok(u):
+    r = JSONResponse(public(u))
+    set_cookies(r, u["user_id"])
+    return r
+
+
+@router.post("/register")
+async def register(body: Register):
+    email = _email(body.email)
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(400, "Этот email уже зарегистрирован — войдите")
+    return _ok(await create_user(email, body.name.strip(), body.password))
+
+
+@router.post("/login")
+async def login(body: Login, request: Request):
+    email = _email(body.email)
+    ident = f"{_ip(request)}:{email}"
+    att = await db.login_attempts.find_one({"identifier": ident}) or {}
+    if att.get("count", 0) >= LOCK_AFTER and att.get("at", 0) > time.time() - LOCK_MIN * 60:
+        raise HTTPException(429, f"Слишком много попыток — подождите {LOCK_MIN} минут")
+    u = await db.users.find_one({"email": email}, {"_id": 0})
+    if not u or not u.get("password_hash") or not verify_pw(body.password, u["password_hash"]):
+        await db.login_attempts.update_one({"identifier": ident}, {"$inc": {"count": 1}, "$set": {"at": time.time()}}, upsert=True)
+        if u and not u.get("password_hash"):
+            raise HTTPException(401, "Для этого аккаунта пароль не задан — войдите через Google")
+        raise HTTPException(401, "Неверный email или пароль")
+    await db.login_attempts.delete_many({"identifier": ident})
+    await db.users.update_one({"email": email}, {"$set": {"last_login": now_iso()}})
+    u.pop("password_hash", None)
+    return _ok(u)
+
+
+@router.post("/google")
+async def google(body: GoogleSession):
+    async with httpx.AsyncClient(timeout=20) as cl:
+        r = await cl.get("https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data", headers={"X-Session-ID": body.session_id})
+    if r.status_code != 200:
+        raise HTTPException(401, "Вход через Google не подтверждён — попробуйте ещё раз")
+    d = r.json()
+    email = _email(d.get("email"))
+    u = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+    if u:
+        await db.users.update_one({"email": email}, {"$set": {"last_login": now_iso(), "picture": d.get("picture") or u.get("picture"),
+                                                              "name": u.get("name") or d.get("name")}})
+        invalidate(u["user_id"])
+    else:
+        u = await create_user(email, d.get("name"), picture=d.get("picture"))
+    return _ok(u)
+
+
+@router.get("/me")
+async def me(request: Request):
+    u = await resolve(request)
+    if not u:
+        raise HTTPException(401, "Требуется вход")
+    return public(u)
+
+
+@router.post("/refresh")
+async def refresh(request: Request):
+    uid = _decode(request.cookies.get("refresh_token") or "", "refresh")
+    u = await get_user(uid) if uid else None
+    if not u:
+        raise HTTPException(401, "Сессия истекла — войдите снова")
+    return _ok(u)
+
+
+@router.post("/logout")
+async def logout():
+    r = Response(status_code=204)
+    for n in ("access_token", "refresh_token"):
+        r.delete_cookie(n, path="/", secure=True, httponly=True, samesite="none")
+    return r
+
+
+@router.post("/password")
+async def change_password(body: PasswordChange, request: Request):
+    u = await resolve(request)
+    if not u:
+        raise HTTPException(401, "Требуется вход")
+    full = await db.users.find_one({"user_id": u["user_id"]})
+    if full.get("password_hash") and not verify_pw(body.old, full["password_hash"]):
+        raise HTTPException(400, "Текущий пароль неверный")
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": hash_pw(body.new), "has_password": True, "pw_changed": True}})
+    invalidate(u["user_id"])
+    return {"ok": True}
+
+
+def _deny(status, detail):
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+class AuthMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not path.startswith("/api") or scope["method"] == "OPTIONS":
+            return await self.app(scope, receive, send)
+        if path in PUBLIC_EXACT or path.startswith(PUBLIC_PREFIX):
+            tok = tenant.current.set(None)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                tenant.current.reset(tok)
+        u = await resolve(Request(scope))
+        if not u:
+            return await _deny(401, "Требуется вход")(scope, receive, send)
+        if path.startswith("/api/admin/") and u.get("role") != "admin":
+            return await _deny(403, "Только для администратора")(scope, receive, send)
+        if u.get("blocked") and u.get("role") != "admin":
+            return await _deny(403, "Доступ заблокирован администратором")(scope, receive, send)
+        if not tenant.is_active(u) and scope["method"] not in ("GET", "HEAD") and not path.startswith(INACTIVE_WRITE_OK):
+            return await _deny(402, "Подписка закончилась — продлите доступ на странице «Подписка». Данные сохранены.")(scope, receive, send)
+        tok = tenant.current.set(tenant.ctx(u))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            tenant.current.reset(tok)

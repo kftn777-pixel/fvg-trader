@@ -9,6 +9,7 @@ from analysis import atr
 import breakout as bo
 import bo_analysis as boa
 import bo_dfvg
+from tenant import PerUser
 
 log = logging.getLogger("bo_rules")
 SECOND_BARS = 30
@@ -16,7 +17,7 @@ MIN_PAIR = 3
 MIN_PAIR_BEYOND = 5
 CLOSED = ("tp", "sl", "timeout")
 ACTIONS = {"switch": "закрыть и войти по 2-му FVG", "exit": "закрыть сделку по 1-му (не держать)"}
-_state = {"running": False, "done": 0, "total": 0}
+_state = PerUser({"running": False, "done": 0, "total": 0})
 
 
 def _catalog():

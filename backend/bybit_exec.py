@@ -11,6 +11,7 @@ from decimal import ROUND_DOWN, Decimal
 import httpx
 import autotrade as at
 from core import db, now_iso, get_settings, save_settings
+from tenant import PerUser, UserLock
 
 log = logging.getLogger(__name__)
 URLS = {"demo": "https://api-demo.bybit.com", "real": "https://api.bybit.com"}
@@ -29,8 +30,8 @@ RET = {10003: "API-ключ неверный или не для этого ре�
        110017: "позиции уже нет", 110025: "режим позиции не совпадает", 110043: "плечо уже установлено", 110013: "плечо вне допустимого диапазона",
        170213: "ордер не найден", 110001: "ордер не найден", 10001: "неверные параметры запроса"}
 _spec = {"at": 0, "map": {}}
-_lev = {}
-_lock = asyncio.Lock()
+_lev = PerUser({})
+_lock = UserLock()
 
 
 class BybitError(Exception):
@@ -536,9 +537,10 @@ async def check():
 
 
 async def loop():
+    import tenant
     while True:
         try:
-            await tick()
+            await tenant.each(tick)
         except Exception:  # noqa: BLE001
             log.exception("bybit tick failed")
         await asyncio.sleep(15)

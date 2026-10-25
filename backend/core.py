@@ -4,12 +4,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from dotenv import load_dotenv
 from motor.motor_asyncio import AsyncIOMotorClient
+import tenant
 
 ROOT = Path(__file__).parent
 load_dotenv(ROOT / ".env")
 
 client = AsyncIOMotorClient(os.environ["MONGO_URL"])
-db = client[os.environ["DB_NAME"]]
+db = tenant.TenantDB(client[os.environ["DB_NAME"]])
 
 PAIRS = [
     "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
@@ -82,7 +83,7 @@ def currencies(sym: str):
 async def get_settings():
     doc = await db.settings.find_one({"_id": "main"}, {"_id": 0}) or {}
     s = {**DEFAULT_SETTINGS, **doc}
-    s["telegram_chat_id"] = s["telegram_chat_id"] or os.environ.get("TELEGRAM_CHAT_ID", "")
+    s["telegram_chat_id"] = s["telegram_chat_id"] or (os.environ.get("TELEGRAM_CHAT_ID", "") if tenant.is_admin() else "")
     import instruments
     s["groups"] = {**instruments.MAIN_DEFAULT, **(s.get("groups") or {})}
     s["base_pairs"] = [p for p in s["pairs"] if p not in instruments.TV]
@@ -96,6 +97,7 @@ async def save_settings(patch: dict):
 
 
 def oanda_creds(s):
-    token = os.environ.get("OANDA_API_TOKEN") or s.get("oanda_token")
-    acct = os.environ.get("OANDA_ACCOUNT_ID") or s.get("oanda_account")
+    adm = tenant.is_admin()
+    token = (os.environ.get("OANDA_API_TOKEN") if adm else "") or s.get("oanda_token")
+    acct = (os.environ.get("OANDA_ACCOUNT_ID") if adm else "") or s.get("oanda_account")
     return token, acct, s.get("oanda_env", "practice")

@@ -12,11 +12,12 @@ from candles import get_candles
 from core import db, get_settings, now_iso
 from engine import engine_params
 from tvfeed import fetch_tv
+from tenant import PerUser
 
 log = logging.getLogger(__name__)
 ETF = {"US500": ("AMEX:SPY", "SPY"), "NAS100": ("NASDAQ:QQQ", "QQQ"), "US30": ("AMEX:DIA", "DIA"), "US2000": ("AMEX:IWM", "IWM")}
 DONE_BO = ("tp", "sl", "timeout")
-_task = {"running": False}
+_task = PerUser({"running": False})
 
 
 def running():

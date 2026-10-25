@@ -340,7 +340,10 @@ async def status():
 
 
 async def set_key(on):
-    await save_settings({"sync_key": secrets.token_urlsafe(24) if on else ""})
+    import tenant
+    key = secrets.token_urlsafe(24) if on else ""
+    await save_settings({"sync_key": key})
+    await tenant.register_token("sync", key)
     return await status()
 
 

@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { Layout } from "@/components/Layout";
+import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { AuthCallback } from "@/components/auth/AuthCallback";
 import Dashboard from "@/pages/Dashboard";
 import Journal from "@/pages/Journal";
 import Statistics from "@/pages/Statistics";
@@ -13,26 +15,53 @@ import SelfAnalysis from "@/pages/SelfAnalysis";
 import Breakouts from "@/pages/Breakouts";
 import Autotrade from "@/pages/Autotrade";
 import Help from "@/pages/Help";
+import Login from "@/pages/Login";
+import Billing from "@/pages/Billing";
+import PaymentResult from "@/pages/PaymentResult";
+import Admin from "@/pages/Admin";
+
+const Protected = ({ children, admin }) => {
+  const { user } = useAuth();
+  if (user === null) return <div className="min-h-screen flex items-center justify-center font-mono text-xs text-neutral-500 animate-pulse" data-testid="auth-loading">загрузка…</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  if (admin && user.role !== "admin") return <Navigate to="/" replace />;
+  return children;
+};
+
+function AppRouter() {
+  const location = useLocation();
+  if (location.hash?.includes("session_id=")) return <AuthCallback />;
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route element={<Protected><Layout /></Protected>}>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/journal" element={<Journal />} />
+        <Route path="/stats" element={<Statistics />} />
+        <Route path="/breakouts" element={<Breakouts />} />
+        <Route path="/autotrade" element={<Autotrade />} />
+        <Route path="/self" element={<SelfAnalysis />} />
+        <Route path="/import" element={<ImportCsv />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/pine" element={<PineScript />} />
+        <Route path="/help" element={<Help />} />
+        <Route path="/billing" element={<Billing />} />
+        <Route path="/payment/:result" element={<PaymentResult />} />
+        <Route path="/admin" element={<Protected admin><Admin /></Protected>} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
 
 function App() {
   useEffect(() => { document.documentElement.classList.add("dark"); }, []);
   return (
     <div className="App grain">
       <BrowserRouter>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/journal" element={<Journal />} />
-            <Route path="/stats" element={<Statistics />} />
-            <Route path="/breakouts" element={<Breakouts />} />
-            <Route path="/autotrade" element={<Autotrade />} />
-            <Route path="/self" element={<SelfAnalysis />} />
-            <Route path="/import" element={<ImportCsv />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/pine" element={<PineScript />} />
-            <Route path="/help" element={<Help />} />
-          </Route>
-        </Routes>
+        <AuthProvider>
+          <AppRouter />
+        </AuthProvider>
       </BrowserRouter>
       <Toaster theme="dark" position="bottom-left" />
     </div>

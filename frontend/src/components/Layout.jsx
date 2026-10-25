@@ -1,9 +1,11 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle } from "lucide-react";
+import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle, Shield } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { AssistantWidget } from "@/components/assistant/AssistantWidget";
+import { UserMenu, SubBanner } from "@/components/auth/UserMenu";
 
 const NAV = [
   { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
@@ -39,7 +41,10 @@ const PauseButton = () => {
   );
 };
 
-export const Layout = () => (
+export const Layout = () => {
+  const { user } = useAuth();
+  const nav = user?.role === "admin" ? [...NAV, { to: "/admin", label: "Админ", icon: Shield, id: "nav-admin" }] : NAV;
+  return (
   <div className="relative z-10 min-h-screen">
     <header className="sticky top-0 z-40 bg-[#0a0a0a] border-b border-[#262626]">
       <div className="flex items-center gap-6 px-6 h-14">
@@ -51,19 +56,21 @@ export const Layout = () => (
           <span className="font-mono text-[10px] text-neutral-500 border border-neutral-800 px-1">v1.1</span>
         </div>
         <nav className="flex items-center gap-1 overflow-x-auto scroll-thin">
-          {NAV.map(({ to, label, icon: Icon, id }) => (
+          {nav.map(({ to, label, icon: Icon, id }) => (
             <NavLink key={to} to={to} end data-testid={id}
               className={({ isActive }) => `flex items-center gap-2 px-3 h-14 text-sm border-b-2 whitespace-nowrap transition-colors duration-200 ${isActive ? "border-[#3b82f6] text-white" : "border-transparent text-neutral-400 hover:text-white"}`}>
               <Icon className="w-4 h-4" />{label}
             </NavLink>
           ))}
         </nav>
-        <div className="ml-auto"><PauseButton /></div>
+        <div className="ml-auto flex items-center gap-3"><PauseButton /><UserMenu /></div>
       </div>
+      <SubBanner />
     </header>
     <main className="px-6 py-6 max-w-[1600px]">
       <Outlet />
     </main>
     <AssistantWidget />
   </div>
-);
+  );
+};

@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { EnginePanel } from "@/components/EnginePanel";
 import { TpCapPanel } from "@/components/TpCapPanel";
 import { DataSyncPanel } from "@/components/DataSyncPanel";
+import { OwnBot } from "@/components/settings/OwnBot";
 
 const ALL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY", "XAUUSD"];
 
@@ -56,7 +57,9 @@ export default function Settings() {
             <span className="text-sm">Отправка в Telegram</span>
             <Switch data-testid="telegram-enabled-switch" checked={s.telegram_enabled} onCheckedChange={(v) => save({ telegram_enabled: v })} />
           </div>
-          <div className="text-xs mb-3 font-mono">{s.telegram_bot_configured ? <span className="text-emerald-400">● бот-токен задан</span> : <span className="text-red-400">● нет TELEGRAM_BOT_TOKEN</span>}</div>
+          {s.is_admin
+            ? <div className="text-xs mb-3 font-mono">{s.telegram_bot_configured ? <span className="text-emerald-400">● бот платформы подключён</span> : <span className="text-red-400">● нет TELEGRAM_BOT_TOKEN</span>}</div>
+            : <OwnBot s={s} onChange={() => { load(); loadHook(); }} />}
           <Field label="Chat ID" hint="Напишите боту /start (или добавьте в канал), затем «Найти чат»"><Input data-testid="telegram-chat-input" {...f("telegram_chat_id")} /></Field>
           <div className="flex flex-wrap gap-2">
             <Btn primary data-testid="telegram-save-button" onClick={() => save({ telegram_chat_id: form.telegram_chat_id })}>Сохранить</Btn>

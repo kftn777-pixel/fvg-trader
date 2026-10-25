@@ -8,6 +8,7 @@ from candles import get_candles
 from engine import engine_params
 from backtest import simulate, _iso
 from stats import metrics
+from tenant import PerUser
 
 log = logging.getLogger("selfimprove")
 BARS = 3000
@@ -21,7 +22,7 @@ LABELS = {
     "dev_atr": "Фитиль девиации, ×ATR", "arm_bars": "Окно ожидания H4 FVG, свечей",
 }
 BLOCK_MIN, BLOCK_EXP = 10, -0.15
-_state = {"running": False, "stage": "", "done": 0, "total": 0}
+_state = PerUser({"running": False, "stage": "", "done": 0, "total": 0})
 _DATA = {}
 
 

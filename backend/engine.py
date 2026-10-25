@@ -5,6 +5,7 @@ from core import db, get_settings, pip_size, now_iso
 from candles import get_candles
 from analysis import fractals, fvgs, market_phase, atr
 from trades import process_event, ACTIVE
+from tenant import UserLock
 
 log = logging.getLogger("engine")
 H4, D1, W1 = 14400, 86400, 604800
@@ -22,7 +23,7 @@ def engine_params(s):
     P = {**DEFAULT_ENGINE, **s.get("engine", {})}
     P["enabled"] = {**DEFAULT_ENGINE["enabled"], **P.get("enabled", {})}
     return P
-_lock = asyncio.Lock()
+_lock = UserLock()
 
 
 def _closed(c, sec, t_end):

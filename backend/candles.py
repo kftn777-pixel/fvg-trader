@@ -97,7 +97,8 @@ async def get_candles(sym, gran, count=500, fresh=False):
     src = s.get("candle_source", "tradingview")
     if src == "demo" or (src == "oanda" and not token):
         return demo_candles(sym)[gran][-count:], "demo"
-    key = f"{src}:{sym}:{gran}"
+    ex = (s.get("tv_exchange") or "OANDA").upper()
+    key = f"{src}:{sym}:{gran}" if src != "tradingview" or ex == "OANDA" else f"{src}:{ex}:{sym}:{gran}"
     cached = await db.candle_cache.find_one({"_id": key})
     now = time.time()
     if not fresh and cached and cached["fetched"] + TTL[gran] > now and len(cached["candles"]) >= count:

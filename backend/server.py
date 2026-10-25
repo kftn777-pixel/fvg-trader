@@ -50,6 +50,10 @@ import bybit_diag
 import at_alerts
 import assistant
 import help_kb
+import tenant
+import auth
+import billing
+import admin
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -116,13 +120,22 @@ def _client_ip(req: Request):
     return fwd.split(",")[0].strip() if fwd else (req.client.host if req.client else "")
 
 
-def _public_settings(s):
+async def _me_doc():
+    c = tenant.me()
+    return await db.users.find_one({"user_id": c["user_id"]}, {"_id": 0, "password_hash": 0}) if c else None
+
+
+async def _public_settings(s):
     token, acct, env = oanda_creds(s)
-    out = {k: v for k, v in s.items() if k != "oanda_token"}
+    out = {k: v for k, v in s.items() if k not in ("oanda_token", "sync_key")}
     out["oanda_configured"] = bool(token)
     out["oanda_token_masked"] = (token[:4] + "…" + token[-4:]) if token else ""
-    out["telegram_bot_configured"] = bool(os.environ.get("TELEGRAM_BOT_TOKEN"))
-    out["webhook_secret"] = os.environ["WEBHOOK_SECRET"]
+    out["telegram_bot_configured"] = bool(tenant.tg_token())
+    u = await _me_doc() or {}
+    out["telegram_own_bot"] = bool(u.get("tg_token"))
+    out["telegram_bot_username"] = u.get("tg_bot_username") or ""
+    out["is_admin"] = tenant.is_admin()
+    out["webhook_secret"] = os.environ["WEBHOOK_SECRET"] if tenant.is_admin() else u.get("webhook_secret", "")
     out["tv_ips"] = TV_IPS
     return out
 
@@ -141,9 +154,12 @@ async def root():
 
 @api.post("/webhook/tradingview")
 async def webhook(ev: WebhookEvent, request: Request):
-    s = await get_settings()
     if ev.secret != os.environ["WEBHOOK_SECRET"]:
-        raise HTTPException(401, "invalid secret")
+        u = await tenant.user_by_token("webhook", ev.secret or "")
+        if not u or not tenant.is_active(u):
+            raise HTTPException(401, "invalid secret")
+        tenant.current.set(tenant.ctx(u))
+    s = await get_settings()
     if s["signal_source"] == "backend":
         raise HTTPException(409, "сигналы генерирует бэкенд — вебхук Pine отключён в настройках")
     ip = _client_ip(request)
@@ -363,7 +379,7 @@ async def import_csv(file: UploadFile = File(...), symbol: str = Form(...), stra
 
 @api.get("/settings")
 async def read_settings():
-    return _public_settings(await get_settings())
+    return await _public_settings(await get_settings())
 
 
 @api.put("/settings")
@@ -376,9 +392,9 @@ async def update_settings(p: SettingsPatch):
     if "engine" in patch:
         cur = (await get_settings()).get("engine") or {}
         patch["engine"] = {**cur, **patch["engine"], **({"enabled": {**(cur.get("enabled") or {}), **patch["engine"]["enabled"]}} if "enabled" in patch["engine"] else {})}
-    if any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
+    if tenant.is_admin() and any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
         await db.candle_cache.delete_many({})
-    return _public_settings(await save_settings(patch))
+    return await _public_settings(await save_settings(patch))
 
 
 @api.post("/settings/pause")
@@ -403,16 +419,71 @@ class WebhookSetup(BaseModel):
     base_url: str
 
 
+async def _hook_target(base_url):
+    u = await _me_doc() or {}
+    if u.get("tg_token"):
+        return base_url.rstrip("/") + f"/api/telegram/update/{u['user_id']}", u["tg_secret"]
+    if not tenant.is_admin():
+        raise HTTPException(409, "сначала подключите своего бота (токен от @BotFather)")
+    return base_url.rstrip("/") + "/api/telegram/update", os.environ["TELEGRAM_WEBHOOK_SECRET"]
+
+
 @api.post("/telegram/set-webhook")
 async def tg_set_webhook(p: WebhookSetup):
-    url = p.base_url.rstrip("/") + "/api/telegram/update"
+    url, secret = await _hook_target(p.base_url)
     if not url.startswith("https://"):
         raise HTTPException(422, "нужен https URL")
     try:
-        await tg.set_webhook(url, os.environ["TELEGRAM_WEBHOOK_SECRET"])
+        await tg.set_webhook(url, secret)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, str(e))
     return {"ok": True, "url": url}
+
+
+class BotToken(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+    base_url: str
+
+
+@api.post("/telegram/bot")
+async def tg_bot_connect(p: BotToken):
+    import secrets
+    tok = p.token.strip()
+    try:
+        me = await tg._call("getMe", {}, token=tok)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(422, f"Telegram не принял токен: {e}")
+    if tok == os.environ.get("TELEGRAM_BOT_TOKEN"):
+        raise HTTPException(422, "это бот платформы — создайте своего бота у @BotFather")
+    uid = tenant.me()["user_id"]
+    await db.users.update_one({"user_id": uid}, {"$set": {"tg_token": tok, "tg_bot_username": me.get("username"), "tg_secret": secrets.token_urlsafe(24)}})
+    auth.invalidate(uid)
+    await save_settings({"telegram_chat_id": ""})
+    await db.tg_chats.delete_many({})
+    u = await _me_doc()
+    tenant.current.set(tenant.ctx(u))
+    hook = None
+    if p.base_url.startswith("https://"):
+        url, secret = await _hook_target(p.base_url)
+        try:
+            await tg.set_webhook(url, secret)
+            hook = url
+        except Exception as e:  # noqa: BLE001
+            log.warning("set webhook: %s", e)
+    return {"ok": True, "username": me.get("username"), "webhook": hook}
+
+
+@api.delete("/telegram/bot")
+async def tg_bot_disconnect():
+    uid = tenant.me()["user_id"]
+    try:
+        await tg._call("deleteWebhook", {})
+    except Exception:  # noqa: BLE001
+        pass
+    await db.users.update_one({"user_id": uid}, {"$unset": {"tg_token": "", "tg_bot_username": "", "tg_secret": ""}})
+    auth.invalidate(uid)
+    await save_settings({"telegram_chat_id": ""})
+    return {"ok": True}
 
 
 @api.get("/telegram/webhook-info")
@@ -424,10 +495,27 @@ async def tg_webhook_info():
     return {"url": info.get("url", ""), "pending": info.get("pending_update_count", 0), "last_error": info.get("last_error_message")}
 
 
+async def _platform_update(upd):
+    if await billing.on_tg_update(upd):
+        return
+    await handle_tg_update(upd)
+
+
 @api.post("/telegram/update")
 async def tg_update(request: Request, bg: BackgroundTasks, x_telegram_bot_api_secret_token: Optional[str] = Header(None)):
     if not hmac.compare_digest(x_telegram_bot_api_secret_token or "", os.environ["TELEGRAM_WEBHOOK_SECRET"]):
         raise HTTPException(401, "bad secret")
+    tenant.current.set(tenant.ctx(await tenant.admin_user()))
+    bg.add_task(_platform_update, await request.json())
+    return {"ok": True}
+
+
+@api.post("/telegram/update/{uid}")
+async def tg_update_user(uid: str, request: Request, bg: BackgroundTasks, x_telegram_bot_api_secret_token: Optional[str] = Header(None)):
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "password_hash": 0})
+    if not u or not u.get("tg_secret") or not hmac.compare_digest(x_telegram_bot_api_secret_token or "", u["tg_secret"]):
+        raise HTTPException(401, "bad secret")
+    tenant.current.set(tenant.ctx(u))
     bg.add_task(handle_tg_update, await request.json())
     return {"ok": True}
 
@@ -447,7 +535,7 @@ async def cron_daily_report(request: Request, bg: BackgroundTasks, authorization
         return {"status": "duplicate"}
     rid = run_id or new_id()
     await db.reports.insert_one({"run_id": rid, "queued_at": now_iso()})
-    bg.add_task(send_daily_report, rid)
+    bg.add_task(tenant.each, send_daily_report, rid)
     return {"status": "accepted"}
 
 
@@ -488,10 +576,19 @@ async def cron_engine_scan(request: Request, bg: BackgroundTasks, authorization:
     if rid and await db.cron_runs.find_one({"run_id": rid}):
         return {"status": "duplicate"}
     await db.cron_runs.insert_one({"run_id": rid or new_id(), "job": "engine-scan", "at": now_iso()})
-    if (await get_settings())["signal_source"] == "backend":
-        bg.add_task(engine_scan, rid)
-    bg.add_task(bo.scan, rid)
+    bg.add_task(_scan_all, rid)
     return {"status": "accepted"}
+
+
+async def _scan_user(rid):
+    if (await get_settings())["signal_source"] == "backend":
+        await engine_scan(rid)
+    await bo.scan(rid)
+
+
+async def _scan_all(rid):
+    await tenant.each(_scan_user, rid)
+    await billing.check_all_usdt()
 
 
 def _cron_auth(authorization):
@@ -537,7 +634,7 @@ async def cron_self_analysis(request: Request, bg: BackgroundTasks, authorizatio
     rid = await _cron_accept(request, "self-analysis")
     if not rid:
         return {"status": "duplicate"}
-    bg.add_task(sa.analyze, "all", rid)
+    bg.add_task(tenant.each, sa.analyze, "all", rid)
     return {"status": "accepted"}
 
 
@@ -548,7 +645,7 @@ async def cron_self_improve(request: Request, bg: BackgroundTasks, authorization
     rid = await _cron_accept(request, "self-improve")
     if not rid:
         return {"status": "duplicate"}
-    bg.add_task(_weekly_self, rid)
+    bg.add_task(tenant.each, _weekly_self, rid)
     return {"status": "accepted"}
 
 
@@ -932,6 +1029,7 @@ async def sync_key_off():
 
 
 async def _sync_auth(x_sync_key: Optional[str]):
+    await _token_user("sync", x_sync_key or "")
     if not await datasync.key_ok(x_sync_key or ""):
         raise HTTPException(403, "неверный ключ или доступ по ключу выключен")
 
@@ -1523,11 +1621,19 @@ async def instruments_toggle(scope: Literal["main", "bo"], group: Literal["indic
     return await instruments_state()
 
 
+async def _token_user(kind, token):
+    """External callers (MT5 EA, sync peers) are identified by their per-user token; unknown tokens fall back to the admin data."""
+    u = await tenant.user_by_token(kind, token)
+    if u:
+        tenant.current.set(tenant.ctx(u))
+
+
 @api.get("/ea/poll")
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
                   ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
                   open_pos: Optional[str] = None, open_ord: Optional[str] = None):
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300]}
+    await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:
         raise HTTPException(403, "bad token")
@@ -1537,6 +1643,7 @@ async def ea_poll(token: str, account: str = "", balance: float = 0, equity: flo
 @api.post("/ea/report")
 async def ea_report(request: Request):
     f = {k: v[0] for k, v in parse_qs((await request.body()).decode("utf-8", "ignore")).items()}
+    await _token_user("ea", f.get("token", ""))
     num = lambda k: float(f.get(k) or 0)  # noqa: E731
     ok = await autotrade.report(f.get("token", ""), f.get("oid", ""), f.get("status", ""), f.get("ticket", ""),
                                 num("price"), num("lots"), f.get("note", ""), num("profit"), num("open"), f.get("reason", ""), f.get("deal", ""))
@@ -1761,17 +1868,42 @@ async def health():
 
 
 app.include_router(api)
+app.include_router(auth.router)
+app.include_router(billing.router)
+app.include_router(admin.router)
+app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
 
+async def _init_tenant():
+    await boe.seed()
+    await tenant.register_token("ea", (await autotrade.config())["token"])
+    key = (await get_settings()).get("sync_key")
+    if key:
+        await tenant.register_token("sync", key)
+
+
+auth.ON_NEW_USER.append(_init_tenant)
+
+
+async def _platform_hook():
+    """Re-registers the platform bot webhook so Telegram also delivers Stars payment updates (pre_checkout_query)."""
+    try:
+        info = await tg.webhook_info()
+        if info.get("url") and "pre_checkout_query" not in (info.get("allowed_updates") or []):
+            await tg.set_webhook(info["url"], os.environ["TELEGRAM_WEBHOOK_SECRET"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("platform webhook refresh: %s", e)
+
+
 @app.on_event("startup")
 async def startup():
-    await db.events.create_index("key", unique=True)
-    await db.trades.create_index("key", unique=True)
-    await db.trades.create_index("id", unique=True)
-    await db.trades.create_index([("setup_time", -1)])
-    await boe.seed()
+    await auth.seed_admin()
+    for u in await tenant.users(active_only=False):
+        with tenant.as_user(u):
+            await auth.init_user(u)
+    asyncio.create_task(_platform_hook())
     for t in instruments.BYBIT:
         await db.breakouts.update_many({"symbol": t}, {"$set": {"name": bo.label(t)}})
     asyncio.create_task(housekeeping_loop())

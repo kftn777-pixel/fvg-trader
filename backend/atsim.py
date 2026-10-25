@@ -9,6 +9,7 @@ import bo_analysis as boa
 from core import db, get_settings, save_settings
 from engine import engine_params
 from stats import metrics
+from tenant import PerUser
 
 H4 = 4 * 3600
 REASONS = {"engine_off": "пара или стратегия отключена в движке", "bo_filtered": "пробой не проходит фильтры или инструмент без уведомлений",
@@ -16,7 +17,7 @@ REASONS = {"engine_off": "пара или стратегия отключена 
            "daily_stop": "дневной стоп"}
 SRC_RU = {"main": "движок", "bo": "пробой W"}
 DEFAULT_DEPOSIT = 10000.0
-_cache = {"key": None, "at": 0, "res": None}
+_cache = PerUser({"key": None, "at": 0, "res": None})
 
 
 def _ts(iso):

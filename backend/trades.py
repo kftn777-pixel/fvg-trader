@@ -245,10 +245,32 @@ async def update_levels(tr, sl=None, tp=None):
     return await db.trades.find_one({"id": tr["id"]}, {"_id": 0})
 
 
+WELCOME = ("<b>FVG Trader</b>\nЧтобы сигналы приходили сюда, откройте в приложении «Настройки → Отправка в Telegram» и нажмите «Найти чат».\n"
+           "Когда чат подключён, просто напишите вопрос — ответит ИИ-помощник платформы (он видит ваши настройки и ордера, ключи скрыты).")
+
+
+async def _on_text(msg):
+    chat, text = msg["chat"]["id"], (msg.get("text") or "").strip()
+    if text.startswith(("/start", "/help")):
+        return await tg.send_text(chat, WELCOME)
+    text = text[4:].strip() if text.startswith("/ask") else text
+    s = await get_settings()
+    if not text or text.startswith("/") or str(chat) != str(s.get("telegram_chat_id") or ""):
+        return
+    import assistant
+    await assistant.telegram_reply(chat, text)
+
+
 async def handle_tg_update(u):
     ch = tg.chat_of(u)
     if ch:
         await db.tg_chats.update_one({"id": ch["id"]}, {"$set": ch}, upsert=True)
+    if (u.get("message") or {}).get("text"):
+        try:
+            return await _on_text(u["message"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("telegram text: %s", e)
+            return
     cb = u.get("callback_query")
     if cb and (cb.get("data") or "").startswith("b:"):
         import breakout
@@ -273,18 +295,23 @@ async def handle_tg_update(u):
         log.warning("callback reply failed: %s", e)
 
 
+async def _housekeep():
+    async for t in db.trades.find({"charts_status": "pending"}, {"_id": 0, "id": 1}):
+        await deliver_charts(t["id"])
+    s = await get_settings()
+    cutoff = datetime.now(timezone.utc).timestamp() - s["limit_cancel_bars"] * 14400
+    async for t in db.trades.find({"status": "pending", "source": "live"}, {"_id": 0}):
+        if int(t["setup_bar"]) / 1000 < cutoff:
+            await process_event({"symbol": t["symbol"], "strategy": t["strategy"], "event": "cancel",
+                                 "bar_time": int(datetime.now(timezone.utc).timestamp() * 1000),
+                                 "setup_bar": t["setup_bar"], "reason": f"не исполнен за {s['limit_cancel_bars']} свечей H4"})
+
+
 async def housekeeping_loop():
+    import tenant
     while True:
         try:
-            async for t in db.trades.find({"charts_status": "pending"}, {"_id": 0, "id": 1}):
-                await deliver_charts(t["id"])
-            s = await get_settings()
-            cutoff = datetime.now(timezone.utc).timestamp() - s["limit_cancel_bars"] * 14400
-            async for t in db.trades.find({"status": "pending", "source": "live"}, {"_id": 0}):
-                if int(t["setup_bar"]) / 1000 < cutoff:
-                    await process_event({"symbol": t["symbol"], "strategy": t["strategy"], "event": "cancel",
-                                         "bar_time": int(datetime.now(timezone.utc).timestamp() * 1000),
-                                         "setup_bar": t["setup_bar"], "reason": f"не исполнен за {s['limit_cancel_bars']} свечей H4"})
+            await tenant.each(_housekeep)
         except Exception as e:  # noqa: BLE001
             log.warning("housekeeping: %s", e)
         await asyncio.sleep(300)

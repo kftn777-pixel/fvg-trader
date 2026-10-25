@@ -9,6 +9,7 @@ from engine import engine_params
 from backtest import _iso
 from stats import metrics
 import selfimprove as si
+from tenant import PerUser
 
 log = logging.getLogger("stopopt")
 BUFS = [0.1, 0.25, 0.5, 0.75, 1.0]
@@ -17,7 +18,7 @@ TPS = {"same": "тейк на той же цене", "rr": "R:R сохраняе
 TRAILS = [1.0, 1.5, 2.0]
 MIN_PAIR = 20
 BASE = {"buf": 0.0, "mult": 1.0, "tp": "same", "trail": None}
-_state = {"running": False, "done": 0, "total": 0, "stage": ""}
+_state = PerUser({"running": False, "done": 0, "total": 0, "stage": ""})
 
 
 def label(v):

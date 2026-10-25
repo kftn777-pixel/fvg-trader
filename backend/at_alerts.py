@@ -67,9 +67,10 @@ async def check():
 
 
 async def loop():
+    import tenant
     while True:
         try:
-            await check()
+            await tenant.each(check)
         except Exception:  # noqa: BLE001
             log.exception("autotrade alerts failed")
         await asyncio.sleep(60)

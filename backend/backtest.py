@@ -6,10 +6,11 @@ from datetime import datetime, timezone
 from core import db, get_settings, new_id, now_iso
 from candles import get_candles
 from engine import engine_params, evaluate, walk, H4
+from tenant import PerUser
 
 log = logging.getLogger("backtest")
 WARMUP = 300
-_task = {"running": False}
+_task = PerUser({"running": False})
 
 
 def _iso(t):

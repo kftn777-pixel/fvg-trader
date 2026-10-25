@@ -1,7 +1,20 @@
 import axios from "axios";
 
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-export const api = axios.create({ baseURL: `${BACKEND_URL}/api` });
+export const api = axios.create({ baseURL: `${BACKEND_URL}/api`, withCredentials: true });
+
+let refreshing = null;
+api.interceptors.response.use((r) => r, async (e) => {
+  const cfg = e.config || {};
+  const url = cfg.url || "";
+  if (e.response?.status === 401 && !cfg._retry && !url.startsWith("/auth/")) {
+    cfg._retry = true;
+    refreshing = refreshing || api.post("/auth/refresh").finally(() => { refreshing = null; });
+    try { await refreshing; return api(cfg); } catch { window.dispatchEvent(new Event("fvg:logout")); }
+  }
+  if (e.response?.status === 402) window.dispatchEvent(new Event("fvg:expired"));
+  return Promise.reject(e);
+});
 
 const fmtDetail = (d) => (Array.isArray(d)
   ? d.map((x) => (x?.msg ? `${(x.loc || []).filter((l) => l !== "body").join(".") || "поле"}: ${x.msg}` : JSON.stringify(x))).join("; ")

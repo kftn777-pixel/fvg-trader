@@ -10,10 +10,11 @@ from engine import engine_params, RANGE
 from backtest import _iso
 from stats import metrics
 import selfimprove as si
+from tenant import PerUser
 
 log = logging.getLogger("tpcap")
 CAPS = [1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
-_state = {"running": False, "done": 0, "total": 0, "stage": ""}
+_state = PerUser({"running": False, "done": 0, "total": 0, "stage": ""})
 
 
 def label(c):

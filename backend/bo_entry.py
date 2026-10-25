@@ -7,6 +7,7 @@ from core import db, new_id, now_iso, MIN_SAMPLE
 from stats import metrics
 import breakout as bo
 import bo_analysis as boa
+from tenant import PerUser
 
 log = logging.getLogger("bo_entry")
 PARAMS = {
@@ -21,7 +22,7 @@ PARAMS = {
 }
 BASE_FIELDS = ("id", "symbol", "name", "side", "bar_t", "bar", "level", "frac_t", "kind", "phase", "direction", "arrow", "count")
 CLOSED = ("tp", "sl", "timeout")
-_state = {"running": False, "done": 0, "total": 0, "reapplying": False, "stage": None, "evals": 0, "dirty": False}
+_state = PerUser({"running": False, "done": 0, "total": 0, "reapplying": False, "stage": None, "evals": 0, "dirty": False})
 
 
 def fmt(key, v):

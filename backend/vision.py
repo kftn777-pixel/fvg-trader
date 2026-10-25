@@ -13,6 +13,7 @@ from core import db, new_id, now_iso, get_settings, save_settings
 from candles import get_candles
 from stats import metrics
 import vision_cnn as cnn
+from tenant import PerUser
 
 log = logging.getLogger("vision")
 KINDS = {"main": "Основные стратегии", "bo": "Пробои W-фрактала"}
@@ -24,8 +25,8 @@ CONF = 0.6
 MIN_PAIR = 5
 H4_BARS = 5000
 ARCHS = {"cnn": "Лёгкая CNN (numpy)", "resnet": "ResNet-18"}
-_state = {"running": False, "kind": None, "stage": ""}
-_models = {}
+_state = PerUser({"running": False, "kind": None, "stage": ""})
+_models = PerUser({})
 
 
 def _k(h4, t):
