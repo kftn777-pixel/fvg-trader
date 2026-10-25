@@ -535,7 +535,7 @@ async def cron_daily_report(request: Request, bg: BackgroundTasks, authorization
         return {"status": "duplicate"}
     rid = run_id or new_id()
     await db.reports.insert_one({"run_id": rid, "queued_at": now_iso()})
-    bg.add_task(tenant.each, send_daily_report, rid)
+    _spawn(tenant.each(send_daily_report, rid))
     return {"status": "accepted"}
 
 
@@ -576,7 +576,7 @@ async def cron_engine_scan(request: Request, bg: BackgroundTasks, authorization:
     if rid and await db.cron_runs.find_one({"run_id": rid}):
         return {"status": "duplicate"}
     await db.cron_runs.insert_one({"run_id": rid or new_id(), "job": "engine-scan", "at": now_iso()})
-    bg.add_task(_scan_all, rid)
+    _spawn(_scan_all(rid))
     return {"status": "accepted"}
 
 
@@ -634,7 +634,7 @@ async def cron_self_analysis(request: Request, bg: BackgroundTasks, authorizatio
     rid = await _cron_accept(request, "self-analysis")
     if not rid:
         return {"status": "duplicate"}
-    bg.add_task(tenant.each, sa.analyze, "all", rid)
+    _spawn(tenant.each(sa.analyze, "all", rid))
     return {"status": "accepted"}
 
 
@@ -645,7 +645,7 @@ async def cron_self_improve(request: Request, bg: BackgroundTasks, authorization
     rid = await _cron_accept(request, "self-improve")
     if not rid:
         return {"status": "duplicate"}
-    bg.add_task(tenant.each, _weekly_self, rid)
+    _spawn(tenant.each(_weekly_self, rid))
     return {"status": "accepted"}
 
 
@@ -1635,6 +1635,9 @@ async def ea_poll(token: str, account: str = "", balance: float = 0, equity: flo
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300]}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
+    me = tenant.me()
+    if txt and me and not me["active"]:
+        txt = "\n".join(ln for ln in txt.split("\n") if not ln.startswith("ORDER"))
     if txt is None:
         raise HTTPException(403, "bad token")
     return PlainTextResponse(txt)
@@ -1874,6 +1877,16 @@ app.include_router(admin.router)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
+
+
+_jobs = set()
+
+
+def _spawn(coro):
+    """Detached job (not tied to the request, so restarts are not held up by long cron work)."""
+    t = asyncio.create_task(coro)
+    _jobs.add(t)
+    t.add_done_callback(_jobs.discard)
 
 
 async def _init_tenant():

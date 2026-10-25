@@ -63,7 +63,8 @@ export const useAssistant = () => {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal, credentials: "include",
         body: JSON.stringify({ text: q, session_id: sidRef.current, page: window.location.pathname }),
       });
-      if (!res.ok) throw new Error(res.status === 402 ? "Подписка закончилась — помощник недоступен до продления" : `Ошибка ${res.status}`);
+      if (res.status === 401) window.dispatchEvent(new Event("fvg:need-login"));
+      if (!res.ok) throw new Error(res.status === 401 ? "Войдите или зарегистрируйтесь, чтобы задать вопрос помощнику" : res.status === 402 ? "Подписка закончилась — помощник недоступен до продления" : `Ошибка ${res.status}`);
       const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
       for (;;) {
         const { value, done } = await reader.read();

@@ -90,7 +90,7 @@ class Pw(BaseModel):
 
 @router.post("/users/{uid}/password")
 async def set_password(uid: str, body: Pw):
-    r = await db.users.update_one({"user_id": uid}, {"$set": {"password_hash": auth.hash_pw(body.password), "has_password": True}})
+    r = await db.users.update_one({"user_id": uid}, {"$set": {"password_hash": auth.hash_pw(body.password), "has_password": True, "pw_changed": True}})
     if not r.matched_count:
         raise HTTPException(404, "Пользователь не найден")
     auth.invalidate(uid)

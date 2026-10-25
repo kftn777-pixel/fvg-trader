@@ -6,6 +6,7 @@ import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { AssistantWidget } from "@/components/assistant/AssistantWidget";
 import { UserMenu, SubBanner } from "@/components/auth/UserMenu";
+import { GuestBar, GuestLoginButton, AuthDialog } from "@/components/auth/Guest";
 
 const NAV = [
   { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
@@ -63,14 +64,16 @@ export const Layout = () => {
             </NavLink>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-3"><PauseButton /><UserMenu /></div>
+        <div className="ml-auto flex items-center gap-3"><PauseButton /><UserMenu /><GuestLoginButton /></div>
       </div>
       <SubBanner />
+      <GuestBar />
     </header>
     <main className="px-6 py-6 max-w-[1600px]">
       <Outlet />
     </main>
     <AssistantWidget />
+    <AuthDialog />
   </div>
   );
 };

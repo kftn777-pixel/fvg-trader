@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Copy, Check, Loader2 } from "lucide-react";
 import { api, errMsg, fmtDate } from "@/lib/api";
@@ -21,7 +21,12 @@ const CopyRow = ({ label, value, testId }) => {
 export const UsdtInvoice = ({ onClose }) => {
   const { check } = useAuth();
   const [inv, setInv] = useState(null);
-  useEffect(() => { api.post("/billing/usdt/invoice").then((r) => setInv(r.data)).catch((e) => { toast.error(errMsg(e)); onClose(); }); }, [onClose]);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    api.post("/billing/usdt/invoice").then((r) => setInv(r.data)).catch((e) => { toast.error(errMsg(e)); onClose(); });
+  }, [onClose]);
   useEffect(() => {
     if (!inv || inv.status !== "pending") return undefined;
     const t = setInterval(() => api.get(`/billing/usdt/${inv.id}`).then((r) => {

@@ -8,6 +8,7 @@ const left = (s) => (s ? Math.ceil((new Date(s) - Date.now()) / 86400000) : 0);
 
 export const subLabel = (u) => {
   if (u.role === "admin") return { text: "админ", tone: "text-[#a855f7] border-[#a855f7]/40" };
+  if (u.blocked) return { text: "заблокирован", tone: "text-red-400 border-red-500/40" };
   if (!u.active) return { text: "подписка истекла", tone: "text-red-400 border-red-500/40" };
   const trial = !u.paid_until;
   return { text: `${trial ? "пробный" : "активна"} · до ${day(u.until)}`, tone: trial ? "text-amber-300 border-amber-500/40" : "text-emerald-300 border-emerald-500/40" };

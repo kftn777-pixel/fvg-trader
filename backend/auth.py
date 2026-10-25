@@ -1,6 +1,8 @@
 """Accounts: email/password (bcrypt + JWT cookies) and Emergent Google sign-in; ASGI middleware puts the user into tenant context."""
+import json
 import logging
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -26,7 +28,12 @@ PUBLIC_EXACT = {"/api", "/api/", "/api/health"}
 PUBLIC_PREFIX = ("/api/auth/", "/api/webhook/", "/api/telegram/update", "/api/cron/", "/api/ea/", "/api/sync/remote/", "/api/stripe/webhook",
                  "/api/billing/status/")
 INACTIVE_WRITE_OK = ("/api/auth/", "/api/billing/")
+GUEST_DENY = ("/api/assistant/sessions", "/api/telegram/detect-chat", "/api/telegram/chats", "/api/sync/export", "/api/autotrade/ea.mq5", "/api/billing/",
+              "/api/admin/")
+SECRET_KEY = re.compile(r"token|secret|api_?key|password|chat_id|proxy|sync_key|install_id|account|login|email|phone", re.I)
+GUEST_MSG = "Войдите или зарегистрируйтесь, чтобы вносить изменения — у вас будет свой кабинет"
 _cache = {}
+_admin = {"u": None, "at": 0}
 
 
 def hash_pw(p):
@@ -193,7 +200,8 @@ async def login(body: Login, request: Request):
         raise HTTPException(429, f"Слишком много попыток — подождите {LOCK_MIN} минут")
     u = await db.users.find_one({"email": email}, {"_id": 0})
     if not u or not u.get("password_hash") or not verify_pw(body.password, u["password_hash"]):
-        await db.login_attempts.update_one({"identifier": ident}, {"$inc": {"count": 1}, "$set": {"at": time.time()}}, upsert=True)
+        fresh = att.get("at", 0) > time.time() - LOCK_MIN * 60
+        await db.login_attempts.update_one({"identifier": ident}, {"$set": {"count": att.get("count", 0) + 1 if fresh else 1, "at": time.time()}}, upsert=True)
         if u and not u.get("password_hash"):
             raise HTTPException(401, "Для этого аккаунта пароль не задан — войдите через Google")
         raise HTTPException(401, "Неверный email или пароль")
@@ -259,6 +267,50 @@ async def change_password(body: PasswordChange, request: Request):
     return {"ok": True}
 
 
+async def _admin_user():
+    if not _admin["u"] or time.time() - _admin["at"] > 30:
+        _admin.update(u=await tenant.admin_user(), at=time.time())
+    return _admin["u"]
+
+
+def _redact(v):
+    if isinstance(v, dict):
+        return {k: ("" if SECRET_KEY.search(k) and isinstance(x, (str, int, float)) and not isinstance(x, bool) else _redact(x)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_redact(x) for x in v]
+    return v
+
+
+def _redacting(send):
+    """Guests see the showcase (admin) cabinet read-only; secrets are blanked out of every JSON response."""
+    st = {"start": None, "body": b""}
+
+    async def wrapped(msg):
+        if msg["type"] == "http.response.start":
+            st["start"] = msg
+            return
+        if msg["type"] != "http.response.body":
+            return await send(msg)
+        start = st["start"]
+        ctype = dict(start.get("headers") or []).get(b"content-type", b"")
+        if not ctype.startswith(b"application/json"):
+            if start:
+                await send(start)
+                st["start"] = None
+            return await send(msg)
+        st["body"] += msg.get("body", b"")
+        if msg.get("more_body"):
+            return
+        try:
+            body = json.dumps(_redact(json.loads(st["body"] or b"null")), ensure_ascii=False).encode()
+        except ValueError:
+            body = st["body"]
+        headers = [(k, v) for k, v in start["headers"] if k != b"content-length"] + [(b"content-length", str(len(body)).encode())]
+        await send({**start, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
+    return wrapped
+
+
 def _deny(status, detail):
     return JSONResponse({"detail": detail}, status_code=status)
 
@@ -279,7 +331,14 @@ class AuthMiddleware:
                 tenant.current.reset(tok)
         u = await resolve(Request(scope))
         if not u:
-            return await _deny(401, "Требуется вход")(scope, receive, send)
+            if scope["method"] not in ("GET", "HEAD") or path.startswith(GUEST_DENY):
+                return await _deny(401, GUEST_MSG)(scope, receive, send)
+            adm = await _admin_user()
+            tok = tenant.current.set(tenant.ctx(adm) | {"guest": True, "active": False})
+            try:
+                return await self.app(scope, receive, _redacting(send))
+            finally:
+                tenant.current.reset(tok)
         if path.startswith("/api/admin/") and u.get("role") != "admin":
             return await _deny(403, "Только для администратора")(scope, receive, send)
         if u.get("blocked") and u.get("role") != "admin":

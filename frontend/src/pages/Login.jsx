@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -38,28 +38,23 @@ const Pitch = () => (
   </div>
 );
 
-export default function Login() {
-  const { user, setUser } = useAuth();
-  const [mode, setMode] = useState("login");
+export const AuthForm = ({ onDone, initial = "login" }) => {
+  const { setUser } = useAuth();
+  const [mode, setMode] = useState(initial);
   const [form, setForm] = useState({ email: "", password: "", name: "" });
   const [busy, setBusy] = useState(false);
-  if (user) return <Navigate to="/" replace />;
   const f = (k) => ({ value: form[k], onChange: (e) => setForm({ ...form, [k]: e.target.value }) });
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
-    try { setUser((await api.post(`/auth/${mode}`, form)).data); } catch (err) { toast.error(errMsg(err)); } finally { setBusy(false); }
+    try { const r = await api.post(`/auth/${mode}`, form); setUser(r.data); onDone?.(r.data); } catch (err) { toast.error(errMsg(err)); } finally { setBusy(false); }
   };
   const tab = (m, label) => (
     <button type="button" data-testid={`auth-tab-${m}`} onClick={() => setMode(m)}
       className={`flex-1 h-10 text-sm border-b-2 transition-colors duration-200 ${mode === m ? "border-[#3b82f6] text-white" : "border-transparent text-neutral-500 hover:text-white"}`}>{label}</button>
   );
   return (
-    <div className="min-h-screen grid lg:grid-cols-2 relative z-10" data-testid="login-page">
-      <Pitch />
-      <div className="flex items-center justify-center p-6">
         <form onSubmit={submit} className="w-full max-w-sm space-y-5 fade-up" data-testid="auth-form">
-          <div className="lg:hidden mb-6"><Logo /></div>
           <div className="flex">{tab("login", "Вход")}{tab("register", "Регистрация")}</div>
           {mode === "register" && <Field label="Имя" data-testid="auth-name-input" {...f("name")} />}
           <Field label="Email" type="email" required data-testid="auth-email-input" autoComplete="email" {...f("email")} />
@@ -76,6 +71,19 @@ export default function Login() {
           </button>
           <p className="text-[11px] text-neutral-600 leading-relaxed">Регистрируясь, вы получаете отдельный кабинет: свои настройки, движок, сделки, ключи бирж и Telegram-бот.</p>
         </form>
+  );
+};
+
+export default function Login() {
+  const { user } = useAuth();
+  if (user) return <Navigate to="/" replace />;
+  return (
+    <div className="min-h-screen grid lg:grid-cols-2 relative z-10" data-testid="login-page">
+      <Pitch />
+      <div className="flex flex-col items-center justify-center p-6 gap-6">
+        <div className="lg:hidden"><Logo /></div>
+        <AuthForm />
+        <Link to="/" data-testid="login-guest-link" className="text-xs text-neutral-500 hover:text-white underline">Посмотреть платформу без входа</Link>
       </div>
     </div>
   );

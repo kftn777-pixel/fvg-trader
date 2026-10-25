@@ -229,8 +229,16 @@ async def on_tg_update(upd):
     return True
 
 
+_usdt_lock = tenant.UserLock()
+
+
 @router.post("/billing/usdt/invoice")
 async def usdt_invoice():
+    async with _usdt_lock:
+        return await _usdt_invoice()
+
+
+async def _usdt_invoice():
     u, c = tenant.me(), await cfg()
     if not c["usdt_wallet"]:
         raise HTTPException(409, "Оплата USDT пока не настроена администратором")

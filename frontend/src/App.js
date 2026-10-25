@@ -20,10 +20,10 @@ import Billing from "@/pages/Billing";
 import PaymentResult from "@/pages/PaymentResult";
 import Admin from "@/pages/Admin";
 
-const Protected = ({ children, admin }) => {
+const Protected = ({ children, admin, strict = admin }) => {
   const { user } = useAuth();
   if (user === null) return <div className="min-h-screen flex items-center justify-center font-mono text-xs text-neutral-500 animate-pulse" data-testid="auth-loading">загрузка…</div>;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user && strict) return <Navigate to="/login" replace />;
   if (admin && user.role !== "admin") return <Navigate to="/" replace />;
   return children;
 };
@@ -45,7 +45,7 @@ function AppRouter() {
         <Route path="/settings" element={<Settings />} />
         <Route path="/pine" element={<PineScript />} />
         <Route path="/help" element={<Help />} />
-        <Route path="/billing" element={<Billing />} />
+        <Route path="/billing" element={<Protected strict><Billing /></Protected>} />
         <Route path="/payment/:result" element={<PaymentResult />} />
         <Route path="/admin" element={<Protected admin><Admin /></Protected>} />
       </Route>

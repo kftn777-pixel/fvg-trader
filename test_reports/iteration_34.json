@@ -1,0 +1,45 @@
+{
+  "summary": "Multi-tenant release tested end to end. Backend: 24/24 pytest pass. That covers auth (register with a 7-day trial, httpOnly cookies, $2b$ bcrypt hash, duplicate email gives 400, 5 wrong passwords then 429, me/refresh/logout), per-user isolation (new user gets an empty journal, 29 default pairs, their own webhook_secret; their settings changes do not reach admin; admin still sees his closed trades), admin-only endpoints (403 for a user, 200 for admin, rows carry balances and orders), admin extend/block/unblock/password, subscription gating (expired user: PUT gives 402 with Russian text, GET gives 200, the USDT invoice is still allowed), billing plan, Stripe checkout URL, Stars t.me/$ link, USDT invoice (4 decimals, reused), own-bot invalid token gives 422, and AI assistant sessions kept per user (1 LLM call). Frontend: login/register tabs, protected-route redirect, the Google button redirects to accounts.google.com, the trial badge, the user menu (billing, logout, no admin item for a normal user), the Billing page (status, $29, 3 methods, USDT invoice with copy buttons, history), and the full Stripe test-card flow: checkout, /payment/success, 'Оплата прошла — доступ продлён.', badge 'активна · до 01.12.26', DB sub_method=stripe, auto_renew=true, subscription id stored. Cancel autorenew works and shows the toast. Expired user sees the red sub-banner and its 'Продлить доступ' link goes to /billing. All main pages load for a new user and for admin. A user going to /admin is sent to /. In the admin panel: metrics, 4 tabs, users table actions (extend, block, unblock, prompt password; I checked that login with the new password works), orders filters, payments table, and an invalid wallet shows a 422 toast while the stored wallet stays unchanged. Admin Settings shows the platform bot and no own-bot form. Nothing in the admin's trading setup or data was changed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/billing/usdt/invoice", "issue": "Race condition: two requests at the same time create 2 pending invoices with different amounts. This happens in the UI because UsdtInvoice.jsx calls POST in useEffect and React.StrictMode mounts it twice (seen: 29.4364 and 29.8629 created 0.3ms apart for qa.ui1.it34, both shown as 'ожидает' in history). Fix: unique/upsert guard per user+address on the backend (e.g. find_one_and_update with upsert on {user_id, method:'usdt', status:'pending', address}), or a ref guard on the frontend."},
+      {"endpoint": "POST /api/auth/login", "issue": "Lockout never resets its counter. After the 15-minute window the count stays >=5, so one more wrong attempt sets at=now and locks the account again for 15 minutes. Reset count when at < now-15min."},
+      {"endpoint": "POST /api/admin/users/{id}/password", "issue": "Does not set pw_changed=true. If an admin resets the admin account's own password this way, seed_admin overwrites it with ADMIN_PASSWORD on the next restart."},
+      {"endpoint": "/api/ea/poll, /api/ea/report", "issue": "The token-identified user is not checked with is_active. An expired or blocked user's EA keeps polling and can still receive orders that were already queued. Consider halting dispatch when the user is not active."},
+      {"endpoint": "crons (tenant.each)", "issue": "Users are processed one after another (engine scan, housekeep, bybit tick). This will not scale with user count: one slow user delays all others. Consider bounded asyncio.gather. Also, an expired user's open trades are no longer housekept (only active users are processed)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "USDT invoice open", "issue": "Duplicate pending invoices appear in the payment history (see backend minor #1)", "affected_selectors": ["[data-testid='pay-usdt']", "[data-testid='usdt-invoice']"]}
+    ],
+    "design_issues": [
+      {"screen": "Terminal (expired user)", "issues": ["The status pill still says 'АКТИВЕН · 29 пар' and the test signal button 'Сигнал S1' is enabled, but the engine is stopped and any POST returns 402. Show a 'остановлен / подписка' state and disable write buttons for inactive users."]},
+      {"screen": "Admin users table", "issues": ["A blocked user's access badge shows 'ПОДПИСКА ИСТЕКЛА' instead of 'ЗАБЛОКИРОВАН', which is confusing for the admin."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_multitenant_auth_billing.py", "/app/backend/tests/test_multitenant_assistant.py", "/app/test_reports/pytest/pytest_mt_iter34.xml"],
+  "action_items": [
+    "Make the USDT invoice creation idempotent per user (atomic upsert) and/or guard the double useEffect call in UsdtInvoice.jsx",
+    "Reset the login_attempts counter when the lock window has passed",
+    "Set pw_changed in the admin set-password endpoint (or skip seed overwrite)",
+    "Gate EA order dispatch for inactive/blocked users",
+    "UX: show a stopped engine state and disable write actions for expired users on the Terminal; show 'заблокирован' in the admin table",
+    "Clean up test users listed in seed_data_creation"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1911 lines; split routers (telegram, autotrade/ea, assistant, cron) into modules",
+    "tenant.is_admin() returns True when the context is None. Public routes (/api/webhook, /api/ea, /api/sync/remote, /api/cron) therefore run as admin by default; any new public route that forgets to set the tenant will read and write admin data. Prefer an explicit admin context.",
+    "Stripe success relies on polling /api/billing/status plus a webhook; the polling path worked in the sandbox. Many stale 'pending' stripe payment rows pile up (one per checkout click) and are only expired via the webhook.",
+    "The auth middleware user cache is 10s, so a block or role change takes up to 10s on other workers. Invalidation is in-process only, so with multiple uvicorn workers a block can lag."
+  ],
+  "updated_files": ["/app/backend/tests/test_multitenant_auth_billing.py", "/app/backend/tests/test_multitenant_assistant.py"],
+  "success_rate": {"backend": "100% (24/24)", "frontend": "100% of tested flows (minor UX issues noted)"},
+  "seed_data_creation": "Test users created (password qapass123 unless noted). Please delete them along with their t<slug>_* collections and payments: qa.adm.cdd4a5@example.com (user_f3554e3f1072, password changed to adminset999), qa.ai.80671a@example.com (user_c51fb8a8a27d), qa.bf.cdd4a5@example.com (user_467c24c70552, login locked), qa.exp.cdd4a5@example.com (user_7ad9649f74e5, trial set to 2020 via mongo), qa.me.cdd4a5@example.com (user_309b1d77c748), qa.timing1@example.com (user_fb0724128416), qa.u1.26dec4@example.com (user_77de7433c537), qa.u1.bf81aa@example.com (user_072f52281718), qa.u1.cdd4a5@example.com (user_26b5a58ac16e, risk_limit_pct=3.3), qa.ui1.it34@example.com (user_5c8d2458173b, Stripe test subscription sub_1UUPy9Ihd8enkKEaKqW6vlhO paid, cancel_at_period_end). Pending USDT test invoices exist for qa.u1.*, qa.exp.*, qa.ui1.it34.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the backend tests with -n0 (pytest.ini adds xdist -n; module fixtures otherwise create duplicate users). Creating files under /app/backend/tests triggers a uvicorn reload (WatchFiles), so wait ~5s after editing tests. Stripe checkout: click [data-testid=card-accordion-item-button] via JS evaluate, then fill #cardNumber/#cardExpiry/#cardCvc/#billingName, 'Enter address manually', #billingAddressLine1/#billingLocality/#billingPostalCode, select #billingAdministrativeArea NY, uncheck #enableStripePass, and submit with a JS click on button[type=submit]. Admin has real trading; tests here only read admin data.",
+  "test_credentials": "admin kftn777@gmail.com / Fvg-djAsnjlSIrtm (from /app/memory/test_credentials.md) works; trader.test1@example.com exists (not used for destructive tests)."
+}

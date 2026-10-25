@@ -331,11 +331,12 @@ async def restore():
 
 
 async def status():
+    import tenant
     s = await _raw_settings()
     bk = await db.sync_blobs.find_one({"kind": "backup"}, {"at": 1, "sections": 1})
     pend = await db.sync_blobs.find_one({"kind": "pending"}, {"at": 1})
     return {"fingerprint": await fingerprint(), "backup_at": bk and bk["at"], "backup_sections": (bk or {}).get("sections") or [],
-            "pending": bool(pend), "key": s.get("sync_key") or "", "sections": [{"key": k, "name": v[0]} for k, v in SECTIONS.items()],
+            "pending": bool(pend), "key": "" if (tenant.me() or {}).get("guest") else s.get("sync_key") or "", "sections": [{"key": k, "name": v[0]} for k, v in SECTIONS.items()],
             "log": await db.sync_log.find({}, {"_id": 0}).sort("at", -1).to_list(20)}
 
 

@@ -10,7 +10,10 @@ api.interceptors.response.use((r) => r, async (e) => {
   if (e.response?.status === 401 && !cfg._retry && !url.startsWith("/auth/")) {
     cfg._retry = true;
     refreshing = refreshing || api.post("/auth/refresh").finally(() => { refreshing = null; });
-    try { await refreshing; return api(cfg); } catch { window.dispatchEvent(new Event("fvg:logout")); }
+    try { await refreshing; return api(cfg); } catch {
+      window.dispatchEvent(new Event("fvg:logout"));
+      if ((cfg.method || "get").toLowerCase() !== "get" || String(e.response?.data?.detail || "").startsWith("Войдите")) window.dispatchEvent(new Event("fvg:need-login"));
+    }
   }
   if (e.response?.status === 402) window.dispatchEvent(new Event("fvg:expired"));
   return Promise.reject(e);

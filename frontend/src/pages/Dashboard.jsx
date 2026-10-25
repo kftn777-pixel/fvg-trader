@@ -6,6 +6,7 @@ import { api, errMsg, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtDate, 
 import { Panel, Metric, StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
 import { TradeDrawer } from "@/components/TradeDrawer";
+import { useAuth } from "@/context/AuthContext";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const Exposure = ({ exposure, limit }) => {
@@ -35,6 +36,7 @@ const Integration = ({ ok, label, hint, icon: Icon, testId }) => (
 );
 
 export default function Dashboard() {
+  const { user } = useAuth();
   const [ov, setOv] = useState(null);
   const [recent, setRecent] = useState([]);
   const [sym, setSym] = useState("EURUSD");
@@ -73,8 +75,8 @@ export default function Dashboard() {
           <p className="text-neutral-500 text-sm mt-2">Сигналы Pine → журнал → графики → Telegram. Только закрытые бары H4.</p>
         </div>
         {ov && (
-          <div data-testid="system-status" className={`font-mono text-xs px-3 py-2 border ${ov.paused ? "border-red-500 text-red-400 bg-red-500/10" : "border-emerald-500/40 text-emerald-400 bg-emerald-500/5"}`}>
-            {ov.paused ? "● АВАРИЙНАЯ ПАУЗА — новые входы блокируются" : `● АКТИВЕН · ${ov.pairs} пар · ${ov.events_total} событий`}
+          <div data-testid="system-status" className={`font-mono text-xs px-3 py-2 border ${ov.paused || (user && !user.active) ? "border-red-500 text-red-400 bg-red-500/10" : "border-emerald-500/40 text-emerald-400 bg-emerald-500/5"}`}>
+            {user && !user.active ? "● ОСТАНОВЛЕН — подписка закончилась, только просмотр" : ov.paused ? "● АВАРИЙНАЯ ПАУЗА — новые входы блокируются" : `● АКТИВЕН · ${ov.pairs} пар · ${ov.events_total} событий`}
           </div>
         )}
       </div>
