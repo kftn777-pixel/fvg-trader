@@ -7,8 +7,9 @@ import { useAuth } from "@/context/AuthContext";
 import { subLabel } from "@/components/auth/UserMenu";
 import { UsdtInvoice } from "@/components/billing/UsdtInvoice";
 import { ReferralPanel } from "@/components/billing/ReferralPanel";
+import { LeaderboardPanel } from "@/components/billing/LeaderboardPanel";
 
-const METHOD_RU = { stripe: "Карта / Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную (админ)", referral: "Бонус за друга", trial: "Пробный период" };
+const METHOD_RU = { stripe: "Карта / Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную (админ)", referral: "Бонус за друга", referral_top: "Приз рейтинга", trial: "Пробный период" };
 
 const Method = ({ id, icon: Icon, title, desc, price, onClick, disabled, busy }) => (
   <button data-testid={`pay-${id}`} onClick={onClick} disabled={disabled || busy}
@@ -65,6 +66,7 @@ export default function Billing() {
       </div>
       {usdt && <UsdtInvoice onClose={closeUsdt} />}
       <ReferralPanel />
+      <LeaderboardPanel />
       <Panel title="История платежей" testId="billing-history">
         {!p.payments.length ? <p className="text-sm text-neutral-500">Платежей пока нет.</p> : (
           <table className="w-full text-sm font-mono">

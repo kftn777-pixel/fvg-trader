@@ -591,6 +591,7 @@ async def _scan_all(rid):
     await tenant.each(_scan_user, rid)
     await billing.check_all_usdt()
     await billing.remind_all()
+    await billing.award_top()
 
 
 def _cron_auth(authorization):

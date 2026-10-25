@@ -293,6 +293,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Header: nav labels hidden <1700px (icons + tooltips), no overlap; mobile no overflow; main centered max 1680
 - Tested: iteration_36 (backend 13/13 + 59 regression; UI fixes applied after)
 
+## 2026-10 — Referral leaderboard
+- GET /api/billing/leaderboard (month ranking by friends who first paid this month, ties → who reached first; masked emails, "Вы"); billing.award_top() in engine-scan cron gives #1 of previous month +30 days once (platform award-YYYY-MM); LeaderboardPanel on /billing; self-tested (ranking, tie-break, idempotent award, sub_method untouched)
+
 ## Next / backlog
 - Admin: enter USDT TRC20 wallet; claim Stripe account
 - Parallelise per-user crons when user count grows

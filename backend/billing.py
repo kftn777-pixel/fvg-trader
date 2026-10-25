@@ -23,8 +23,10 @@ TRONGRID = "https://api.trongrid.io"
 STARS_PERIOD = 2592000
 USDT_TTL = timedelta(hours=2)
 METHOD_RU = {"stripe": "Карта / Stripe", "stars": "Telegram Stars", "usdt": "USDT TRC20", "manual": "Вручную (админ)", "trial": "Пробный период",
-             "referral": "Бонус за друга"}
+             "referral": "Бонус за друга", "referral_top": "Приз рейтинга"}
 REF_DAYS = 7
+TOP_DAYS = 30
+BONUS_METHODS = ("referral", "referral_top")
 PAID_METHODS = ("stripe", "stars", "usdt")
 
 
@@ -76,7 +78,7 @@ async def extend(user_id, days, method, ref, amount=None, currency=None, pid=Non
         return None
     base = max(x for x in (now_iso(), u.get("paid_until"), u.get("trial_until")) if x)
     until = (datetime.fromisoformat(base) + timedelta(days=days)).isoformat()
-    await db.users.update_one({"user_id": user_id}, {"$set": {"paid_until": until, **({} if method == "referral" else {"sub_method": method}), **(extra or {})}})
+    await db.users.update_one({"user_id": user_id}, {"$set": {"paid_until": until, **({} if method in BONUS_METHODS else {"sub_method": method}), **(extra or {})}})
     doc = {"status": "paid", "ref": ref, "paid_at": now_iso(), "days": days, "until": until}
     if pid:
         await db.payments.update_one({"id": pid}, {"$set": doc})
@@ -85,14 +87,15 @@ async def extend(user_id, days, method, ref, amount=None, currency=None, pid=Non
                                       "created_at": now_iso(), **doc})
     import auth
     auth.invalidate(user_id)
-    msg = (f"🎁 <b>FVG Trader</b>: ваш друг оплатил подписку по реферальной ссылке — +{days} дней. Доступ до {until[:10]}." if method == "referral"
-           else f"✅ <b>FVG Trader</b>: оплата получена ({METHOD_RU.get(method, method)}). Доступ продлён до {until[:10]}.")
+    msg = {"referral": f"🎁 <b>FVG Trader</b>: ваш друг оплатил подписку по реферальной ссылке — +{days} дней. Доступ до {until[:10]}.",
+           "referral_top": f"🏆 <b>FVG Trader</b>: вы заняли 1-е место в рейтинге пригласивших за месяц — +{days} дней. Доступ до {until[:10]}."}.get(
+        method, f"✅ <b>FVG Trader</b>: оплата получена ({METHOD_RU.get(method, method)}). Доступ продлён до {until[:10]}.")
     try:
         await _tell(user_id, msg)
     except Exception:  # noqa: BLE001
         log.warning("payment notify failed")
     if method in PAID_METHODS and u.get("referred_by") and await db.users.find_one_and_update(
-            {"user_id": user_id, "ref_rewarded": {"$ne": True}}, {"$set": {"ref_rewarded": True}}):
+            {"user_id": user_id, "ref_rewarded": {"$ne": True}}, {"$set": {"ref_rewarded": True, "ref_rewarded_at": now_iso()}}):
         await extend(u["referred_by"], REF_DAYS, "referral", f"ref-{user_id}")
     return until
 
@@ -234,6 +237,57 @@ async def referrals():
     paid = sum(1 for r in rows if r.get("ref_rewarded"))
     return {"code": code, "days": REF_DAYS, "invited": len(rows), "paid": paid, "days_earned": paid * REF_DAYS,
             "friends": [{"email": _mask(r["email"]), "created_at": r["created_at"], "paid": bool(r.get("ref_rewarded"))} for r in rows]}
+
+
+def _month(dt=None):
+    return (dt or datetime.now(timezone.utc)).strftime("%Y-%m")
+
+
+def _prev_month():
+    first = datetime.now(timezone.utc).replace(day=1)
+    return _month(first - timedelta(days=1))
+
+
+async def ranking(month):
+    """Inviters ordered by friends who first paid in `month`; ties go to whoever reached the count first."""
+    rows = await db.users.aggregate([
+        {"$match": {"ref_rewarded_at": {"$gte": month, "$lt": month + "~"}, "referred_by": {"$ne": None}}},
+        {"$group": {"_id": "$referred_by", "paid": {"$sum": 1}, "last": {"$max": "$ref_rewarded_at"}}},
+        {"$lookup": {"from": "users", "localField": "_id", "foreignField": "user_id", "as": "u"}},
+        {"$unwind": "$u"}, {"$match": {"u.role": {"$ne": "admin"}}},
+        {"$sort": {"paid": -1, "last": 1}}]).to_list(1000)
+    return [{"user_id": r["_id"], "email": r["u"]["email"], "paid": r["paid"]} for r in rows]
+
+
+@router.get("/billing/leaderboard")
+async def leaderboard():
+    uid, month = tenant.me()["user_id"], _month()
+    rows = await ranking(month)
+    out = [{"place": i + 1, "name": "Вы" if r["user_id"] == uid else _mask(r["email"]), "paid": r["paid"], "me": r["user_id"] == uid}
+           for i, r in enumerate(rows)]
+    mine = next((x for x in out if x["me"]), None)
+    prev = await db.platform.find_one({"_id": f"award-{_prev_month()}"}, {"_id": 0})
+    if prev and prev.get("user_id"):
+        prev = {"month": prev["month"], "paid": prev["paid"], "name": "Вы" if prev["user_id"] == uid else _mask(prev["email"])}
+    else:
+        prev = None
+    return {"month": month, "prize_days": TOP_DAYS, "rows": out[:10], "me": mine, "prev": prev}
+
+
+async def award_top():
+    """On the first cron run of a new month, gives the previous month's #1 inviter TOP_DAYS of access (once)."""
+    month = _prev_month()
+    if await db.platform.find_one({"_id": f"award-{month}"}):
+        return
+    rows = await ranking(month)
+    doc = {"_id": f"award-{month}", "month": month, "at": now_iso(), **({"user_id": rows[0]["user_id"], "email": rows[0]["email"], "paid": rows[0]["paid"]}
+                                                                         if rows else {"user_id": None, "email": "", "paid": 0})}
+    try:
+        await db.platform.insert_one(doc)
+    except Exception:  # noqa: BLE001
+        return
+    if rows:
+        await extend(rows[0]["user_id"], TOP_DAYS, "referral_top", f"top-{month}")
 
 
 async def remind_all():
