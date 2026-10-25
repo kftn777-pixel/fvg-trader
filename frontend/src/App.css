@@ -1,1 +1,12 @@
 .App { min-height: 100vh; }
+
+.assistant-md p { margin: 0 0 0.6rem; }
+.assistant-md ul, .assistant-md ol { margin: 0 0 0.6rem 1.1rem; }
+.assistant-md ul { list-style: disc; }
+.assistant-md ol { list-style: decimal; }
+.assistant-md li { margin: 0.15rem 0; }
+.assistant-md h1, .assistant-md h2, .assistant-md h3 { font-weight: 700; margin: 0.8rem 0 0.4rem; font-size: 0.95rem; color: #fff; }
+.assistant-md strong { color: #fff; }
+.assistant-md code { font-family: ui-monospace, monospace; font-size: 0.8em; background: #1f1f1f; padding: 0 0.25rem; border-radius: 2px; }
+.assistant-md table { font-size: 0.75rem; border-collapse: collapse; margin-bottom: 0.6rem; }
+.assistant-md th, .assistant-md td { border: 1px solid #262626; padding: 0.2rem 0.4rem; }

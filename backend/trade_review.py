@@ -25,8 +25,10 @@ def _q(source, symbol, strategy, result):
     return q
 
 
-async def page(source="all", symbol=None, strategy=None, result="all", pg=1, size=50):
+async def page(source="all", symbol=None, strategy=None, result="all", pg=1, size=50, exclude=None):
     q = _q(source, symbol, strategy, result)
+    if exclude:
+        q["id"] = {"$nin": list(exclude)}
     total = await db.trades.count_documents(q)
     items = await db.trades.find(q, LIST_FIELDS).sort("setup_time", -1).skip((pg - 1) * size).limit(size).to_list(size)
     for t in items:

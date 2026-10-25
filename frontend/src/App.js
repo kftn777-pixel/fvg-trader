@@ -12,6 +12,7 @@ import PineScript from "@/pages/PineScript";
 import SelfAnalysis from "@/pages/SelfAnalysis";
 import Breakouts from "@/pages/Breakouts";
 import Autotrade from "@/pages/Autotrade";
+import Help from "@/pages/Help";
 
 function App() {
   useEffect(() => { document.documentElement.classList.add("dark"); }, []);
@@ -29,10 +30,11 @@ function App() {
             <Route path="/import" element={<ImportCsv />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/pine" element={<PineScript />} />
+            <Route path="/help" element={<Help />} />
           </Route>
         </Routes>
       </BrowserRouter>
-      <Toaster theme="dark" position="bottom-right" />
+      <Toaster theme="dark" position="bottom-left" />
     </div>
   );
 }

@@ -1,8 +1,9 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot } from "lucide-react";
+import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
+import { AssistantWidget } from "@/components/assistant/AssistantWidget";
 
 const NAV = [
   { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
@@ -14,6 +15,7 @@ const NAV = [
   { to: "/import", label: "Импорт CSV", icon: Upload, id: "nav-import" },
   { to: "/pine", label: "Pine Script", icon: Code2, id: "nav-pine" },
   { to: "/settings", label: "Настройки", icon: Cog, id: "nav-settings" },
+  { to: "/help", label: "Помощь", icon: HelpCircle, id: "nav-help" },
 ];
 
 const PauseButton = () => {
@@ -62,5 +64,6 @@ export const Layout = () => (
     <main className="px-6 py-6 max-w-[1600px]">
       <Outlet />
     </main>
+    <AssistantWidget />
   </div>
 );

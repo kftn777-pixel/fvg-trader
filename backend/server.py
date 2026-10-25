@@ -9,7 +9,7 @@ from urllib.parse import quote
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 
@@ -37,6 +37,7 @@ import bo_rules as bor
 import prune
 import stopopt
 import tpcap
+import atsim
 import datasync
 import trade_review as trv
 import mt5report
@@ -47,6 +48,8 @@ import bybit_exec
 import etf_compare
 import bybit_diag
 import at_alerts
+import assistant
+import help_kb
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -320,13 +323,16 @@ async def chart_trades(symbol: str, strategy: Optional[str] = None):
 
 @api.get("/stats")
 async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", strategy: Optional[str] = None, symbol: Optional[str] = None,
-                group: Optional[Literal["forex", "indices", "stocks", "commodities"]] = None):
+                group: Optional[Literal["forex", "indices", "stocks", "commodities"]] = None, as_auto: bool = False):
     q = {} if source == "all" else {"source": source}
     if strategy:
         q["strategy"] = strategy
     if symbol:
         q["symbol"] = symbol
     trades = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
+    if as_auto and source in ("all", "backtest"):
+        excl = await atsim.excluded_ids()
+        trades = [t for t in trades if t["id"] not in excl]
     by_group = {}
     for t in trades:
         if t.get("status") == "closed" and t.get("result_r") is not None and t.get("source") != "manual":
@@ -1065,8 +1071,25 @@ async def prune_enable(body: PruneEnable):
 
 @api.get("/stats/trades")
 async def stats_trades(source: Literal["all", "live", "backtest", "demo"] = "all", symbol: Optional[str] = None, strategy: Optional[str] = None,
-                       result: Literal["all", "win", "loss", "be"] = "all", page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200)):
-    return await trv.page(source, symbol or None, strategy or None, result, page, size)
+                       result: Literal["all", "win", "loss", "be"] = "all", page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200),
+                       as_auto: bool = False):
+    excl = await atsim.excluded_ids() if as_auto and source in ("all", "backtest") else None
+    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl)
+
+
+@api.get("/atsim")
+async def atsim_get():
+    return await atsim.run()
+
+
+class AtSimDeposit(BaseModel):
+    deposit: float = Field(..., ge=100, le=100_000_000)
+
+
+@api.put("/atsim")
+async def atsim_put(body: AtSimDeposit):
+    await atsim.set_deposit(body.deposit)
+    return await atsim.run()
 
 
 @api.get("/trades/{tid}/review")
@@ -1686,6 +1709,49 @@ async def autotrade_ea(url: str):
     src = src.replace("{{URL}}", url.rstrip("/")).replace("{{TOKEN}}", c["token"]).replace("{{HOST}}", f"{u.scheme}://{u.netloc}")
     return Response(b"\xef\xbb\xbf" + src.encode("utf-8"), media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="FVG_Bybit_Bridge.mq5"'})
+
+
+class AskBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    session_id: Optional[str] = None
+    page: Optional[str] = None
+
+
+@api.get("/assistant/faq")
+async def assistant_faq():
+    return help_kb.faq_payload()
+
+
+@api.get("/assistant/sessions")
+async def assistant_sessions():
+    return await assistant.sessions()
+
+
+@api.get("/assistant/sessions/{sid}")
+async def assistant_session(sid: str):
+    return await assistant.history(sid)
+
+
+@api.delete("/assistant/sessions/{sid}")
+async def assistant_session_delete(sid: str):
+    await assistant.delete_session(sid)
+    return {"ok": True}
+
+
+@api.post("/assistant/chat")
+async def assistant_chat(body: AskBody):
+    sid = await assistant.ensure_session(body.session_id, body.text)
+
+    async def gen():
+        yield f"event: session\ndata: {json.dumps({'session_id': sid})}\n\n"
+        try:
+            async for chunk in assistant.stream(sid, body.text, body.page):
+                yield f"data: {json.dumps({'t': chunk}, ensure_ascii=False)}\n\n"
+        except Exception as e:  # noqa: BLE001
+            log.exception("assistant")
+            yield f"event: error\ndata: {json.dumps({'error': 'Ассистент временно недоступен: ' + str(e)[:150]}, ensure_ascii=False)}\n\n"
+        yield "event: done\ndata: {}\n\n"
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.get("/health")

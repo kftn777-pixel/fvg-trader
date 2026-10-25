@@ -9,6 +9,8 @@ import { PrunePanel } from "@/components/stats/PrunePanel";
 import { StopOptPanel } from "@/components/stats/StopOptPanel";
 import { VisionPanel } from "@/components/VisionPanel";
 import { EtfComparePanel } from "@/components/stats/EtfComparePanel";
+import { AtSimPanel } from "@/components/stats/AtSimPanel";
+import { Switch } from "@/components/ui/switch";
 import { GroupToggles } from "@/components/GroupToggles";
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
@@ -85,7 +87,9 @@ export default function Statistics() {
   const [strat, setStrat] = useState("");
   const [tick, setTick] = useState(0);
   const [group, setGroup] = useState("");
-  useEffect(() => { api.get("/stats", { params: { source, group: group || undefined } }).then((r) => setS(r.data)); }, [source, tick, group]);
+  const [asAuto, setAsAuto] = useState(() => localStorage.getItem("stats_as_auto") !== "0");
+  const toggleAuto = (v) => { setAsAuto(v); localStorage.setItem("stats_as_auto", v ? "1" : "0"); };
+  useEffect(() => { api.get("/stats", { params: { source, group: group || undefined, as_auto: asAuto } }).then((r) => setS(r.data)); }, [source, tick, group, asAuto]);
   const tot = s?.total;
   return (
     <div className="space-y-6">
@@ -94,6 +98,9 @@ export default function Statistics() {
           <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Статистика</h1>
           <p className="text-neutral-500 text-sm mt-2">Пара × стратегия. Результаты с менее чем {s?.min_sample || 30} сделками не являются выводом.</p>
         </div>
+        <div className="flex items-center gap-4 flex-wrap">
+        <label className="flex items-center gap-2 text-sm text-neutral-300 cursor-pointer" title="Цифры бэктеста — только по сделкам, которые взяла бы автоторговля с вашими текущими правилами">
+          <Switch data-testid="stats-as-auto" checked={asAuto} onCheckedChange={toggleAuto} />Как в автоторговле</label>
         <div className="flex border border-[#262626]" data-testid="stats-source-tabs">
           {SOURCES.map(([k, l]) => (
             <button key={k} data-testid={`stats-source-${k}`} onClick={() => setSource(k)}
@@ -101,7 +108,9 @@ export default function Statistics() {
           ))}
         </div>
       </div>
+      </div>
       <GroupToggles scope="main" onChanged={() => setTick((x) => x + 1)} />
+      {asAuto && source !== "live" && source !== "demo" && <AtSimPanel tick={tick} />}
       {s && <GroupTabs group={group} onGroup={setGroup} byGroup={s.by_group} />}
       <BacktestPanel onDone={() => setTick((x) => x + 1)} onShow={() => { setSource("backtest"); setTick((x) => x + 1); }} />
       {tot && (
@@ -141,7 +150,7 @@ export default function Statistics() {
           <VisionPanel kind="main" />
           <EtfComparePanel />
           <PrunePanel source={source} onChanged={() => setTick((x) => x + 1)} />
-          <TradeExplorer source={source} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
+          <TradeExplorer source={source} asAuto={asAuto} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
         </>
       )}
     </div>

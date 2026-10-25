@@ -7,13 +7,13 @@ const RES = [["all", "Все результаты"], ["win", "Плюс"], ["loss
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const sel = "h-8 bg-[#0a0a0a] border border-[#262626] px-2 text-xs text-neutral-200";
 
-export const TradeExplorer = ({ source, pairs, pair, onPair, strategy, onStrategy, tick }) => {
+export const TradeExplorer = ({ source, asAuto, pairs, pair, onPair, strategy, onStrategy, tick }) => {
   const [q, setQ] = useState({ result: "all", page: 1, size: 50 });
   const [d, setD] = useState(null);
   const [open, setOpen] = useState(-1);
-  const load = useCallback(() => api.get("/stats/trades", { params: { ...q, source, symbol: pair || undefined, strategy: strategy || undefined } }).then((r) => setD(r.data)), [q, source, pair, strategy]);
+  const load = useCallback(() => api.get("/stats/trades", { params: { ...q, source, as_auto: asAuto, symbol: pair || undefined, strategy: strategy || undefined } }).then((r) => setD(r.data)), [q, source, asAuto, pair, strategy]);
   useEffect(() => { load(); }, [load, tick]);
-  useEffect(() => { setQ((x) => ({ ...x, page: 1 })); }, [source, pair, strategy]);
+  useEffect(() => { setQ((x) => ({ ...x, page: 1 })); }, [source, asAuto, pair, strategy]);
   const set = (k, v) => setQ((x) => ({ ...x, [k]: v, page: k === "page" ? v : 1 }));
   const items = d?.items || [];
   const pages = d ? Math.max(1, Math.ceil(d.total / d.size)) : 1;
@@ -21,7 +21,7 @@ export const TradeExplorer = ({ source, pairs, pair, onPair, strategy, onStrateg
     if (i >= 0 && i < items.length) return setOpen(i);
     const p = q.page + (i < 0 ? -1 : 1);
     if (p < 1 || p > pages) return undefined;
-    const r = await api.get("/stats/trades", { params: { ...q, page: p, source, symbol: pair || undefined, strategy: strategy || undefined } });
+    const r = await api.get("/stats/trades", { params: { ...q, page: p, source, as_auto: asAuto, symbol: pair || undefined, strategy: strategy || undefined } });
     setQ((x) => ({ ...x, page: p }));
     setD(r.data);
     return setOpen(i < 0 ? r.data.items.length - 1 : 0);
