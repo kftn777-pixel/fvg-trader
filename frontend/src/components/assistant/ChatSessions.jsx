@@ -11,7 +11,7 @@ export const ChatSessions = ({ sessions, current, onOpen, onRemove }) => (
           <div className="text-[10px] font-mono text-neutral-500">{fmtDate(s.updated_at)}</div>
         </button>
         <button data-testid={`assistant-session-delete-${s.id}`} onClick={() => onRemove(s.id)} title="Удалить диалог"
-          className="opacity-0 group-hover:opacity-100 text-neutral-500 hover:text-red-400 transition-opacity duration-200"><Trash2 className="w-3.5 h-3.5" /></button>
+          className="opacity-100 md:opacity-0 md:group-hover:opacity-100 text-neutral-500 hover:text-red-400 transition-opacity duration-200"><Trash2 className="w-3.5 h-3.5" /></button>
       </div>
     ))}
   </div>

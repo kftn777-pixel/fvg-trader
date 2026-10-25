@@ -38,7 +38,7 @@ export const AssistantWidget = () => {
   return (
     <>
       {open && (
-        <div data-testid="assistant-panel" className="fixed z-50 bottom-24 right-6 w-[min(460px,calc(100vw-2rem))] h-[min(680px,calc(100vh-8rem))] flex flex-col bg-[#111111]/95 backdrop-blur-xl border border-[#262626] rounded-sm shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200">
+        <div data-testid="assistant-panel" className="fixed z-50 bottom-24 right-6 w-[min(460px,calc(100vw-2rem))] h-[min(680px,calc(100vh-10rem))] flex flex-col bg-[#111111]/95 backdrop-blur-xl border border-[#262626] rounded-sm shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200">
           <div className="flex items-center gap-2 px-4 h-12 border-b border-[#262626]">
             <span className="w-2 h-2 bg-[#eab308]" />
             <span className="font-display font-bold text-sm tracking-tight">ИИ-помощник</span>

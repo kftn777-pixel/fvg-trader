@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { api, BACKEND_URL, errMsg } from "@/lib/api";
 
 const KEY = "fvg:assistant:sid";
@@ -50,7 +51,8 @@ export const useAssistant = () => {
 
   const send = useCallback(async (text, fresh = false) => {
     const q = text.trim();
-    if (!q || busy) return;
+    if (!q) return;
+    if (busy) { toast("Подождите, помощник ещё отвечает на предыдущий вопрос"); return; }
     setBusy(true);
     if (fresh) { setSid(null); sidRef.current = null; localStorage.removeItem(KEY); }
     const pair = [{ role: "user", text: q }, { role: "assistant", text: "", pending: true }];

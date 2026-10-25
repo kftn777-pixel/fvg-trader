@@ -265,3 +265,14 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - History result (40 pairs, 3000 H4): no cap best — R-A +839R vs 2R +210R; R-C +1580R vs 2R +226R → both stay OFF
 - UI: TpCapPanel on /settings under the engine panel
 - Fix: PUT /api/settings engine patch now deep-merges (was wiping stop/stop_pair/range_tp_cap); EnginePanel no longer re-sends 'blocked'
+
+## 2026-06 — AI assistant + «Вопросы и ответы»
+- assistant.py: Claude Opus 5.5 (Emergent LLM key, adaptive thinking, max_tokens 8000), system prompt = help_kb.PRINCIPLES + FAQ + help_ui.json (all UI labels) + read-only secret-free snapshot of settings/autotrade/orders/forward/atsim; sessions in db.assistant_sessions, messages in db.assistant_messages (last 20 as context)
+- API: GET /api/assistant/faq, GET/DELETE /api/assistant/sessions[/{sid}], POST /api/assistant/chat (SSE: event session → data {t} → event done)
+- UI: floating ИИ-помощник button on every page (history, new chat, stop, markdown), page /help (search, section chips, «Спросить ИИ»); toasts moved bottom-left
+- Tested: iteration_33 (backend 100%, frontend 100%)
+
+## Next
+- P0: multi-tenant accounts (Email/Password + Emergent Google), admin kftn777@gmail.com sees all balances/orders, existing data → admin cabinet; call integration_expert first
+- P0: payments (user asked: Telegram, USDT or Stripe) — clarify what is paid (subscription?)
+- P2: one-per-pair phase 2/3

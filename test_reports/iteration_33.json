@@ -1,0 +1,30 @@
+{
+  "summary": "Tested the AI assistant (Claude Opus 5.5 via Emergent key, SSE) and the /help FAQ page on backend and frontend, using 6 LLM calls in total. Backend: 7/7 pytest pass. FAQ returns 13 sections and 58 items with unique ids. Empty text gives 422. The SSE stream sends event: session (session_id) first, then data {t} chunks, then event: done, with no error events. Answers are in Russian. Multi-turn works: 'Что такое R?' and then 'А как это пересчитать в деньги?' was answered with context, using the user's real autotrade risk of 1%. The sessions list and history work (roles user, assistant, user, assistant; no _id). DELETE removes the session and its messages, and an unknown session id returns []. Frontend: assistant-fab is visible on all 8 pages. The panel opens, the 4 suggestions render, send is disabled when the input is empty, and Enter sends. While streaming, the stop button and typing dots show. The markdown answer renders (p/ul/strong). The dialog survives a reload through localStorage. The history list highlights the current session, and clicking a session reopens it with 4 messages. New chat clears the dialog and the localStorage key. Deleting from the history list works (hover). /help: section chips filter (Общее = 6), search 'прокси' finds 2, faq-empty shows for nonsense, the search ask button is disabled when the query is empty, faq-toggle expands the answer, and faq-ask-ai opens a NEW dialog with 'Расскажи подробнее: …' (different sid). faq-ask-ai-search sends the typed query, and stop aborts cleanly. The Toaster is set to position bottom-left in App.js. No page errors. I deleted all sessions I created; 2 older sessions created by the main agent are left.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Help ask-AI while assistant busy", "issue": "useAssistant.send returns silently if busy=true. Clicking faq-ask-ai-* while an answer is streaming opens the panel but drops the question without any feedback.", "selector": "[data-testid^=faq-ask-ai-]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Assistant history list", "issues": ["The delete button is opacity-0 and only appears on group-hover, so it cannot be found on touch/mobile devices. Make it always visible on small screens."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_assistant_iter33.py", "/app/test_reports/pytest/pytest_iter33.xml"],
+  "action_items": [
+    "Optional: queue the message or show feedback when an ask-AI event arrives while busy (or abort the current stream and start a fresh one).",
+    "Optional: make assistant-session-delete visible without hover on touch devices."
+  ],
+  "critical_code_review_comments": [
+    "assistant.snapshot() runs atsim.run() (a full autotrade backtest) on every chat message. Time to first chunk was still acceptable (~6s per turn), but caching the snapshot for 1-5 min would cut latency and load.",
+    "stream() saves the partial answer in a finally block after the client aborts. Awaiting the DB insert inside finally during asyncio cancellation may not be reliable; not verified because I deleted the aborted session.",
+    "No auth: anyone with the URL can list, read and delete assistant sessions, and the system prompt contains balances and order history. This is acceptable for the current single-tenant setup but must be protected once auth is added.",
+    "The AssistantWidget useEffect depends on the object `a`, which is new on every render, so the fvg:ask listener is re-registered every render. It works, but is wasteful."
+  ],
+  "updated_files": ["/app/backend/tests/test_assistant_iter33.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None kept. Test assistant sessions were deleted (54b85777, e56e9ae2 and the aborted search-ask session).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Assistant tests: /app/backend/tests/test_assistant_iter33.py (2 LLM calls, ~14s). Do not touch settings, autotrade, Telegram or Bybit (real account). Two older sessions created by the main agent (a6519a73, 8b5e695f) remain in the DB."
+}
