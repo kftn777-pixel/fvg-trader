@@ -6,6 +6,7 @@ import { Panel } from "@/components/Primitives";
 import { useAuth } from "@/context/AuthContext";
 import { subLabel } from "@/components/auth/UserMenu";
 import { UsdtInvoice } from "@/components/billing/UsdtInvoice";
+import { ReferralPanel } from "@/components/billing/ReferralPanel";
 
 const METHOD_RU = { stripe: "Карта / Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную (админ)" };
 
@@ -63,6 +64,7 @@ export default function Billing() {
           desc="Перевод с любой биржи или кошелька в сети TRON. Оплата находится в блокчейне автоматически за 1–3 минуты. Продление — вручную раз в месяц." />
       </div>
       {usdt && <UsdtInvoice onClose={closeUsdt} />}
+      <ReferralPanel />
       <Panel title="История платежей" testId="billing-history">
         {!p.payments.length ? <p className="text-sm text-neutral-500">Платежей пока нет.</p> : (
           <table className="w-full text-sm font-mono">

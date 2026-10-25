@@ -13,7 +13,7 @@ export const AuthCallback = () => {
     done.current = true;
     const sid = new URLSearchParams(window.location.hash.slice(1)).get("session_id");
     window.history.replaceState(null, "", window.location.pathname);
-    api.post("/auth/google", { session_id: sid })
+    api.post("/auth/google", { session_id: sid, ref: localStorage.getItem("fvg:ref") || "" })
       .then((r) => { setUser(r.data); nav("/", { replace: true }); })
       .catch((e) => { toast.error(errMsg(e)); setUser(false); nav("/login", { replace: true }); });
   }, [nav, setUser]);

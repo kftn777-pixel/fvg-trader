@@ -1,79 +1,106 @@
 {
-  "app_name": "FVG Trader v1.1",
-  "language": "Russian",
   "theme": "dark",
   "typography": {
-    "primary_font": "Chivo, sans-serif",
-    "body_font": "IBM Plex Sans, sans-serif",
-    "mono_font": "JetBrains Mono, monospace",
-    "rules": [
-      "NEVER use Inter for headings.",
-      "Use JetBrains Mono for all financial figures, balances, metrics, and timestamps.",
-      "Use tracking-tight for all headings."
-    ]
+    "headings": "font-display (Chivo-like heavy) - tracking-tight, leading-none, bold weights for impact.",
+    "body": "font-sans - for general readable text, descriptions, and disclaimers.",
+    "numbers": "font-mono (JetBrains Mono) - CRITICAL: MUST be used for all KPIs, percentages, PnL, R-multipliers, dates, and tabular data.",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl font-display text-white",
+      "h2": "text-2xl sm:text-3xl font-display text-white mb-6",
+      "h3": "text-xl font-display text-gray-200",
+      "kpi_value": "text-3xl sm:text-4xl font-mono text-white",
+      "kpi_label": "text-xs sm:text-sm text-gray-400 font-sans uppercase tracking-[0.2em]"
+    }
   },
   "colors": {
-    "background": "#0a0a0a",
-    "surface": "#111111",
-    "surface_elevated": "#1a1a1a",
-    "border": "#262626",
-    "primary": "#3b82f6",
-    "chart_colors": {
-      "w_fvg": "#eab308",
-      "d_fvg": "#f97316",
-      "h4_fvg": "#3b82f6",
-      "fractals": "#a855f7"
+    "background": {
+      "main": "#0a0a0a",
+      "panel": "#111111",
+      "panel_alt": "#0d0d0d"
+    },
+    "border": {
+      "default": "#262626"
+    },
+    "accents": {
+      "yellow": "#eab308",
+      "orange": "#f97316",
+      "blue": "#3b82f6",
+      "purple": "#a855f7",
+      "profit": "#10b981",
+      "loss": "#ef4444"
     },
     "text": {
       "primary": "#ffffff",
       "secondary": "#a3a3a3",
-      "muted": "#737373"
+      "muted": "#525252"
     }
   },
-  "visual_enhancers": {
-    "borders": "1px solid #262626 on all cards and tables. Grid borders for technical look.",
-    "shadows": "Minimal ambient shadows. Rely on 1px borders for separation.",
-    "surfaces": "Solid flat colors. NEVER use glassmorphism on data components."
+  "visual enhancers": {
+    "corners": "rounded-sm (sharp, technical feel, avoid large border radii)",
+    "borders": "1px solid #262626 on all panels, cards, and table cells (grid-borders look)",
+    "textures": "CSS/SVG grain overlay with low opacity over the main #0a0a0a background to kill digital flatness.",
+    "glows": "Subtle inset shadows or 1px colored top borders for strategy cards to give a technical 'terminal' vibe. No heavy drop shadows."
+  },
+  "component name": {
+    "HeroKPIs": "Grid layout for headline stats: Total Return %, Win Rate, Profit Factor, Max Drawdown, Trades, Period, Profitable Months.",
+    "EquityChart": "Recharts AreaChart for cumulative equity (R). Line stroke #10b981, Area fill url(#colorProfit) gradient.",
+    "YearlyBars": "Recharts BarChart for results by year (R and %). Green for positive, red for negative.",
+    "WinrateExplainer": "Highlight panel explaining positive expectancy: 'почему 20% побед — это прибыль' using accent yellow/orange to draw attention.",
+    "StrategyCards": "Cards displaying S1 Коррекция W→H4, S2/S3 Тренд, R-A/R-C Боковик with metrics: winrate/PF/avg R/trades.",
+    "AssetClassBreakdown": "Visual bars for Форекс, Индексы, Акции США, Товары.",
+    "BestTradesTable": "Dense Shadcn Table. Columns: Instrument, Strategy, Direction, Date, +R.",
+    "CTASection": "Bottom conversion block. Primary button 'Начать 7 дней бесплатно' (triggers register), Secondary 'Смотреть терминал'.",
+    "Disclaimer": "Honest disclaimer text at the footer: «Бэктест на исторических данных, не гарантия будущих результатов»"
+  },
+  "grids": {
+    "kpi_grid": "grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 or gap-6",
+    "charts_grid": "grid grid-cols-1 lg:grid-cols-3 gap-6 (Equity curve col-span-1 lg:col-span-2, Yearly bars col-span-1)",
+    "strategy_grid": "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4",
+    "asset_class_grid": "grid grid-cols-2 md:grid-cols-4 gap-4"
   },
   "layouts": {
-    "dashboard": "High Density Grid (Mode B). grid-cols-1 md:grid-cols-3 lg:grid-cols-4 with gap-4.",
-    "padding": "Internal card padding p-4 to p-6. Container padding p-6.",
-    "sidebar_or_nav": "Sticky header with solid background (#0a0a0a) and 1px bottom border. DO NOT use transparent headers."
+    "main_container": "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-16 space-y-16 md:space-y-24",
+    "panel_padding": "p-4 sm:p-6",
+    "section_spacing": "gap-8 flex flex-col"
   },
-  "components": {
-    "table": "Dense table (Shadcn JS). Sticky headers, mono-spaced data cells, hover row highlights (#1a1a1a).",
-    "drawer": "Dark backdrop (#000000/80), solid dark surface. Width 80vw on desktop.",
-    "heatmap": "CSS Grid matrix. Dynamic cell backgrounds from deep red to dark green depending on Win Rate.",
-    "tabs": "Technical tabs. Border-bottom highlight for active state. No pill backgrounds.",
-    "buttons": "Sharp corners or rounded-sm. Explicit hover states.",
-    "toast": "Use Sonner for all notifications. Dark theme configured."
+  "motion": {
+    "hover_states": "Panels use subtle transform translate-y-[-2px] with border color shifting slightly brighter (e.g., border-gray-600).",
+    "charts": "Recharts default smooth animation for area and bars.",
+    "lists": "Staggered fade-in for table rows using simple CSS if applicable, else instant render for terminal speed feel."
   },
-  "data_visualization": {
-    "lightweight_charts": "Strict dark theme. Background #0a0a0a. Grid lines hidden. Rectangles for FVGs with specific opacities.",
-    "recharts": "Equity curves: stroke #3b82f6, fill #3b82f6/20. Tooltip must have background #111111 and border #262626."
+  "accessibility": {
+    "contrast": "Ensure text-gray-400 on #111111 meets 4.5:1 ratio. Use white for primary data values.",
+    "focus_states": "focus:ring-2 focus:ring-[#eab308] focus:outline-none focus:ring-offset-2 focus:ring-offset-[#0a0a0a]",
+    "aria_labels": "Provide descriptive aria-labels for charts and interactive data points."
+  },
+  "media": {
+    "icons": "Use lucide-react for UI icons (ChevronUp, ChevronDown, TrendingUp, Info). Minimal, technical styles."
+  },
+  "3d libraries": {
+    "usage": "Not recommended for this specific view. The requirement is a technical 2D terminal interface relying heavily on Recharts for data visualization."
+  },
+  "image urls": {
+    "background": {
+      "url": "none",
+      "description": "Use CSS-based noise/grain texture, no external raster images needed for background."
+    }
   },
   "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
-    "Create depth through layered design elements with z-index hierarchy.",
-    "You MUST NOT apply universal transition. Eg: transition: all.",
-    "You MUST NOT center align the app container, ie do not add .App { text-align: center; } in the css file.",
-    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style.",
+    "You tend to converge toward generic, 'on distribution' outputs. In frontend design, this creates what users call the 'AI slop' aesthetic. Avoid this: make creative, distinctive frontends that surprise and delight.",
+    "Dark colors look good when used independently without gradients. DO NOT use dark colors as gradients.",
+    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy and strict 1px technical borders.",
+    "You MUST NOT apply universal transition. Eg: `transition: all`. This results in breaking transforms. Always add transitions for specific interactive elements like button, input excluding transforms.",
+    "You MUST NOT center align the app container, ie do not add `.App { text-align: center; }` in the css file. This disrupts the human natural reading flow of text.",
+    "Always use modern button styles like sharp/rounded-sm buttons with interaction animations & color relevant to the app style.",
     "NEVER: use AI assistant Emoji characters like 🤖🧠💭💡🔮🎯 etc for icons.",
-    "Every interaction needs micro-animations - hover states, transitions.",
-    "Subtle grain textures, custom cursors, selection states, and loading animations: separates good from extraordinary.",
-    "Use sonner for toasts. Sonner component are located in /app/src/components/ui/sonner.jsx.",
-    "All interactive and key informational elements MUST include a data-testid attribute to facilitate robust automated testing."
-  ],
-  "instructions_to_main_agent": [
-    "Use React + CRA + Tailwind + Shadcn UI (JS). Do not use TypeScript (.tsx), stick to .js/.jsx.",
-    "Implement exact UI language: Russian.",
-    "Ensure Dashboard layout displays status, pause toggle, and recent signals.",
-    "Create Journal table. Clicking a row opens a Drawer with Lightweight Charts + Telegram images + Checklist (Bot vs Me).",
-    "Render the specific Pine-strategy setups chart: Dark background, W FVG (yellow), D FVG (orange), H4 FVG (blue), Fractals (purple).",
-    "Build Statistics views: Heatmap matrix (pair x strategy), slice filters, equity curves (Recharts), and target comparison.",
-    "Create CSV import functionality from Strategy Tester.",
-    "Create Settings page: Pairs list, risk limit/currency, webhook secret, IP allowlist, Telegram chat ID, OANDA creds.",
-    "Create Pine script page: Code viewer + copy button, webhook URL display, JSON template display.",
-    "NEVER use transparent backgrounds for dropdowns or floating elements.",
-    "Apply data-testid to all core interactive elements (e.g., data-testid='settings-save-button', data-testid='journal-row-1')."
+    "Every interaction needs micro-animations - hover states, transitions. Static = dead.",
+    "Use 2-3x more spacing than feels comfortable between major sections. Cramped designs look cheap.",
+    "Subtle grain textures, noise overlays, custom cursors, selection states, and loading animations: separates good from extraordinary.",
+    "Prioritize using pre-existing components from src/components/ui when applicable.",
+    "All interactive and key informational elements MUST include a `data-testid` attribute. Convention: kebab-case, role-based. Example: data-testid='showcase-cta-trial'",
+    "Use Javascript (.js) not Typescript (.tsx) for components.",
+    "CRITICAL: DO NOT use complete `transparent` background in header, overlays, any surface that has content under it. Example: Dropdown with transparent background.",
+    "Ensure the explainer for 'почему 20% побед — это прибыль' is prominent, effectively communicating positive expectancy despite a low win rate."
   ]
 }

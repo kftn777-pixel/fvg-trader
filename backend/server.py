@@ -54,6 +54,7 @@ import tenant
 import auth
 import billing
 import admin
+import showcase
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -589,6 +590,7 @@ async def _scan_user(rid):
 async def _scan_all(rid):
     await tenant.each(_scan_user, rid)
     await billing.check_all_usdt()
+    await billing.remind_all()
 
 
 def _cron_auth(authorization):
@@ -1871,6 +1873,7 @@ app.include_router(api)
 app.include_router(auth.router)
 app.include_router(billing.router)
 app.include_router(admin.router)
+app.include_router(showcase.router)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])

@@ -6,6 +6,7 @@ import { Panel, Metric } from "@/components/Primitives";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UsersTable } from "@/components/admin/UsersTable";
 import { OrdersTable, PaymentsTable } from "@/components/admin/OrdersTable";
+import { StripeStatus } from "@/components/admin/StripeStatus";
 
 const BillingSettings = () => {
   const [c, setC] = useState(null);
@@ -58,7 +59,7 @@ export default function Admin() {
         <TabsContent value="users"><Panel>{users ? <UsersTable users={users} reload={load} /> : <span className="font-mono text-xs text-neutral-500">загрузка…</span>}</Panel></TabsContent>
         <TabsContent value="orders"><Panel><OrdersTable users={users || []} /></Panel></TabsContent>
         <TabsContent value="payments"><Panel><PaymentsTable /></Panel></TabsContent>
-        <TabsContent value="billing"><Panel><BillingSettings /></Panel></TabsContent>
+        <TabsContent value="billing"><Panel><StripeStatus /><BillingSettings /></Panel></TabsContent>
       </Tabs>
     </div>
   );

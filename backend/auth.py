@@ -26,10 +26,10 @@ LOCK_AFTER, LOCK_MIN = 5, 15
 ON_NEW_USER = []
 PUBLIC_EXACT = {"/api", "/api/", "/api/health"}
 PUBLIC_PREFIX = ("/api/auth/", "/api/webhook/", "/api/telegram/update", "/api/cron/", "/api/ea/", "/api/sync/remote/", "/api/stripe/webhook",
-                 "/api/billing/status/")
+                 "/api/billing/status/", "/api/showcase")
 INACTIVE_WRITE_OK = ("/api/auth/", "/api/billing/")
 GUEST_DENY = ("/api/assistant/sessions", "/api/telegram/detect-chat", "/api/telegram/chats", "/api/sync/export", "/api/autotrade/ea.mq5", "/api/billing/",
-              "/api/admin/")
+              "/api/admin/", "/api/pine")
 SECRET_KEY = re.compile(r"token|secret|api_?key|password|chat_id|proxy|sync_key|install_id|account|login|email|phone", re.I)
 GUEST_MSG = "Войдите или зарегистрируйтесь, чтобы вносить изменения — у вас будет свой кабинет"
 _cache = {}
@@ -102,12 +102,23 @@ async def platform_cfg():
     return await billing.cfg()
 
 
-async def create_user(email, name, password=None, picture=None):
+async def ref_code():
+    while True:
+        code = secrets.token_urlsafe(5).replace("-", "x").replace("_", "y")
+        if not await db.users.find_one({"ref_code": code}):
+            return code
+
+
+async def create_user(email, name, password=None, picture=None, ref=None, app_url=None):
+    import billing
     hexid = secrets.token_hex(6)
     days = (await platform_cfg())["trial_days"]
+    referrer = await db.users.find_one({"ref_code": ref}, {"user_id": 1}) if ref else None
+    days += billing.REF_DAYS if referrer else 0
     u = {"user_id": f"user_{hexid}", "slug": hexid, "email": email, "name": name or email.split("@")[0], "picture": picture, "role": "user",
          "created_at": now_iso(), "trial_until": (datetime.now(timezone.utc) + timedelta(days=days)).isoformat(), "paid_until": None,
-         "has_password": bool(password), "webhook_secret": secrets.token_urlsafe(18)}
+         "has_password": bool(password), "webhook_secret": secrets.token_urlsafe(18), "ref_code": await ref_code(),
+         "referred_by": referrer["user_id"] if referrer else None, "app_url": app_url}
     if password:
         u["password_hash"] = hash_pw(password)
     await db.users.insert_one(dict(u))
@@ -149,6 +160,7 @@ class Register(BaseModel):
     email: str = Field(min_length=3, max_length=200)
     password: str = Field(min_length=6, max_length=200)
     name: str = Field("", max_length=100)
+    ref: str = Field("", max_length=40)
 
 
 class Login(BaseModel):
@@ -158,6 +170,7 @@ class Login(BaseModel):
 
 class GoogleSession(BaseModel):
     session_id: str
+    ref: str = Field("", max_length=40)
 
 
 class PasswordChange(BaseModel):
@@ -177,6 +190,18 @@ def _ip(req):
     return f.split(",")[0].strip() if f else (req.client.host if req.client else "")
 
 
+def _origin(req):
+    o = (req.headers.get("origin") or "").rstrip("/")
+    return o if o.startswith("https://") else None
+
+
+async def _seen(u, req):
+    o = _origin(req)
+    patch = {"last_login": now_iso(), **({"app_url": o} if o else {})}
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": patch})
+    invalidate(u["user_id"])
+
+
 def _ok(u):
     r = JSONResponse(public(u))
     set_cookies(r, u["user_id"])
@@ -184,11 +209,11 @@ def _ok(u):
 
 
 @router.post("/register")
-async def register(body: Register):
+async def register(body: Register, request: Request):
     email = _email(body.email)
     if await db.users.find_one({"email": email}):
         raise HTTPException(400, "Этот email уже зарегистрирован — войдите")
-    return _ok(await create_user(email, body.name.strip(), body.password))
+    return _ok(await create_user(email, body.name.strip(), body.password, ref=body.ref.strip(), app_url=_origin(request)))
 
 
 @router.post("/login")
@@ -206,13 +231,13 @@ async def login(body: Login, request: Request):
             raise HTTPException(401, "Для этого аккаунта пароль не задан — войдите через Google")
         raise HTTPException(401, "Неверный email или пароль")
     await db.login_attempts.delete_many({"identifier": ident})
-    await db.users.update_one({"email": email}, {"$set": {"last_login": now_iso()}})
+    await _seen(u, request)
     u.pop("password_hash", None)
     return _ok(u)
 
 
 @router.post("/google")
-async def google(body: GoogleSession):
+async def google(body: GoogleSession, request: Request):
     async with httpx.AsyncClient(timeout=20) as cl:
         r = await cl.get("https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data", headers={"X-Session-ID": body.session_id})
     if r.status_code != 200:
@@ -221,11 +246,10 @@ async def google(body: GoogleSession):
     email = _email(d.get("email"))
     u = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
     if u:
-        await db.users.update_one({"email": email}, {"$set": {"last_login": now_iso(), "picture": d.get("picture") or u.get("picture"),
-                                                              "name": u.get("name") or d.get("name")}})
-        invalidate(u["user_id"])
+        await db.users.update_one({"email": email}, {"$set": {"picture": d.get("picture") or u.get("picture"), "name": u.get("name") or d.get("name")}})
+        await _seen(u, request)
     else:
-        u = await create_user(email, d.get("name"), picture=d.get("picture"))
+        u = await create_user(email, d.get("name"), picture=d.get("picture"), ref=body.ref.strip(), app_url=_origin(request))
     return _ok(u)
 
 
@@ -343,7 +367,7 @@ class AuthMiddleware:
                 return await self.app(scope, receive, _redacting(send))
             finally:
                 tenant.current.reset(tok)
-        if path.startswith("/api/admin/") and u.get("role") != "admin":
+        if path.startswith(("/api/admin/", "/api/pine")) and u.get("role") != "admin":
             return await _deny(403, "Только для администратора")(scope, receive, send)
         if u.get("blocked") and u.get("role") != "admin":
             return await _deny(403, "Доступ заблокирован администратором")(scope, receive, send)

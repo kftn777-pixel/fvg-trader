@@ -47,7 +47,7 @@ export const AuthForm = ({ onDone, initial = "login" }) => {
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
-    try { const r = await api.post(`/auth/${mode}`, form); setUser(r.data); onDone?.(r.data); } catch (err) { toast.error(errMsg(err)); } finally { setBusy(false); }
+    try { const r = await api.post(`/auth/${mode}`, { ...form, ref: localStorage.getItem("fvg:ref") || "" }); setUser(r.data); onDone?.(r.data); } catch (err) { toast.error(errMsg(err)); } finally { setBusy(false); }
   };
   const tab = (m, label) => (
     <button type="button" data-testid={`auth-tab-${m}`} onClick={() => setMode(m)}

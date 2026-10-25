@@ -19,6 +19,7 @@ import Login from "@/pages/Login";
 import Billing from "@/pages/Billing";
 import PaymentResult from "@/pages/PaymentResult";
 import Admin from "@/pages/Admin";
+import Showcase from "@/pages/Showcase";
 
 const Protected = ({ children, admin, strict = admin }) => {
   const { user } = useAuth();
@@ -30,6 +31,10 @@ const Protected = ({ children, admin, strict = admin }) => {
 
 function AppRouter() {
   const location = useLocation();
+  useEffect(() => {
+    const ref = new URLSearchParams(location.search).get("ref");
+    if (ref) localStorage.setItem("fvg:ref", ref);
+  }, [location.search]);
   if (location.hash?.includes("session_id=")) return <AuthCallback />;
   return (
     <Routes>
@@ -43,8 +48,9 @@ function AppRouter() {
         <Route path="/self" element={<SelfAnalysis />} />
         <Route path="/import" element={<ImportCsv />} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/pine" element={<PineScript />} />
+        <Route path="/pine" element={<Protected admin><PineScript /></Protected>} />
         <Route path="/help" element={<Help />} />
+        <Route path="/showcase" element={<Showcase />} />
         <Route path="/billing" element={<Protected strict><Billing /></Protected>} />
         <Route path="/payment/:result" element={<PaymentResult />} />
         <Route path="/admin" element={<Protected admin><Admin /></Protected>} />

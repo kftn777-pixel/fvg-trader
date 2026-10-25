@@ -22,7 +22,10 @@ USDT_TRC20 = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 TRONGRID = "https://api.trongrid.io"
 STARS_PERIOD = 2592000
 USDT_TTL = timedelta(hours=2)
-METHOD_RU = {"stripe": "Карта / Stripe", "stars": "Telegram Stars", "usdt": "USDT TRC20", "manual": "Вручную (админ)", "trial": "Пробный период"}
+METHOD_RU = {"stripe": "Карта / Stripe", "stars": "Telegram Stars", "usdt": "USDT TRC20", "manual": "Вручную (админ)", "trial": "Пробный период",
+             "referral": "Бонус за друга"}
+REF_DAYS = 7
+PAID_METHODS = ("stripe", "stars", "usdt")
 
 
 async def cfg():
@@ -73,7 +76,7 @@ async def extend(user_id, days, method, ref, amount=None, currency=None, pid=Non
         return None
     base = max(x for x in (now_iso(), u.get("paid_until"), u.get("trial_until")) if x)
     until = (datetime.fromisoformat(base) + timedelta(days=days)).isoformat()
-    await db.users.update_one({"user_id": user_id}, {"$set": {"paid_until": until, "sub_method": method, **(extra or {})}})
+    await db.users.update_one({"user_id": user_id}, {"$set": {"paid_until": until, **({} if method == "referral" else {"sub_method": method}), **(extra or {})}})
     doc = {"status": "paid", "ref": ref, "paid_at": now_iso(), "days": days, "until": until}
     if pid:
         await db.payments.update_one({"id": pid}, {"$set": doc})
@@ -82,10 +85,15 @@ async def extend(user_id, days, method, ref, amount=None, currency=None, pid=Non
                                       "created_at": now_iso(), **doc})
     import auth
     auth.invalidate(user_id)
+    msg = (f"🎁 <b>FVG Trader</b>: ваш друг оплатил подписку по реферальной ссылке — +{days} дней. Доступ до {until[:10]}." if method == "referral"
+           else f"✅ <b>FVG Trader</b>: оплата получена ({METHOD_RU.get(method, method)}). Доступ продлён до {until[:10]}.")
     try:
-        await _tell(user_id, f"✅ <b>FVG Trader</b>: оплата получена ({METHOD_RU.get(method, method)}). Доступ продлён до {until[:10]}.")
+        await _tell(user_id, msg)
     except Exception:  # noqa: BLE001
         log.warning("payment notify failed")
+    if method in PAID_METHODS and u.get("referred_by") and not u.get("ref_rewarded"):
+        await db.users.update_one({"user_id": user_id}, {"$set": {"ref_rewarded": True}})
+        await extend(u["referred_by"], REF_DAYS, "referral", f"ref-{user_id}")
     return until
 
 
@@ -190,19 +198,71 @@ def _platform_bot():
     return os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
 
+async def _stars_invoice(user_id, stars):
+    import telegram_client as tg
+    return await tg._call("createInvoiceLink", {"title": "FVG Trader — доступ на 30 дней", "description": "Подписка на платформу FVG Trader с автопродлением каждые 30 дней",
+                                                "payload": f"sub:{user_id}", "currency": "XTR", "prices": [{"label": "30 дней", "amount": int(stars)}],
+                                                "subscription_period": STARS_PERIOD}, token=_platform_bot())
+
+
 @router.post("/billing/stars/link")
 async def stars_link():
-    import telegram_client as tg
     if not _platform_bot():
         raise HTTPException(409, "Оплата звёздами не настроена")
     u, c = tenant.me(), await cfg()
     try:
-        link = await tg._call("createInvoiceLink", {"title": "FVG Trader — доступ на 30 дней", "description": "Подписка на платформу FVG Trader с автопродлением каждые 30 дней",
-                                                    "payload": f"sub:{u['user_id']}", "currency": "XTR", "prices": [{"label": "30 дней", "amount": int(c["stars"])}],
-                                                    "subscription_period": STARS_PERIOD}, token=_platform_bot())
+        link = await _stars_invoice(u["user_id"], c["stars"])
     except RuntimeError as e:
         raise HTTPException(502, f"Telegram: {e}")
     return {"link": link, "stars": c["stars"]}
+
+
+def _mask(email):
+    name, _, dom = (email or "").partition("@")
+    return f"{name[:2]}{'•' * max(len(name) - 2, 1)}@{dom}"
+
+
+@router.get("/billing/referrals")
+async def referrals():
+    import auth
+    me = await db.users.find_one({"user_id": tenant.me()["user_id"]}, {"_id": 0, "ref_code": 1})
+    code = me.get("ref_code")
+    if not code:
+        code = await auth.ref_code()
+        await db.users.update_one({"user_id": tenant.me()["user_id"]}, {"$set": {"ref_code": code}})
+    rows = await db.users.find({"referred_by": tenant.me()["user_id"]}, {"_id": 0, "email": 1, "created_at": 1, "ref_rewarded": 1}).sort("created_at", -1).to_list(500)
+    paid = sum(1 for r in rows if r.get("ref_rewarded"))
+    return {"code": code, "days": REF_DAYS, "invited": len(rows), "paid": paid, "days_earned": paid * REF_DAYS,
+            "friends": [{"email": _mask(r["email"]), "created_at": r["created_at"], "paid": bool(r.get("ref_rewarded"))} for r in rows]}
+
+
+async def remind_all():
+    """Telegram reminder ~2 days before access ends, once per access period, for users without auto-renew."""
+    from core import get_settings
+    from trades import notify
+    soon = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    adm = await tenant.admin_user() or {}
+    c = await cfg()
+    for u in await tenant.users():
+        until = tenant._until(u)
+        if u.get("role") == "admin" or u.get("auto_renew") or not until or until > soon or u.get("reminded_for") == until:
+            continue
+        with tenant.as_user(u):
+            if not (await get_settings()).get("telegram_chat_id"):
+                continue
+            url = (u.get("app_url") or adm.get("app_url") or "").rstrip("/")
+            rows = [[{"text": "Продлить доступ", "url": f"{url}/billing"}]] if url else []
+            if _platform_bot():
+                try:
+                    rows.append([{"text": f"Оплатить {c['stars']} ⭐ в Telegram", "url": await _stars_invoice(u["user_id"], c["stars"])}])
+                except RuntimeError as e:
+                    log.warning("stars link for reminder: %s", e)
+            hours = max(int((datetime.fromisoformat(until) - datetime.now(timezone.utc)).total_seconds() // 3600), 0)
+            mid = await notify(f"⏳ <b>FVG Trader</b>: доступ заканчивается {until[:10]} (через ~{hours} ч).\n"
+                               "Продлите подписку, чтобы движок, сигналы и автоторговля не остановились. Данные сохранятся в любом случае.",
+                               markup={"inline_keyboard": rows} if rows else None)
+        if mid:
+            await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"reminded_for": until}})
 
 
 async def on_tg_update(upd):

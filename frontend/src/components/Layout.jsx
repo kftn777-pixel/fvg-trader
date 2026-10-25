@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle, Shield } from "lucide-react";
+import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle, Shield, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -10,13 +10,14 @@ import { GuestBar, GuestLoginButton, AuthDialog } from "@/components/auth/Guest"
 
 const NAV = [
   { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
+  { to: "/showcase", label: "Результаты", icon: Trophy, id: "nav-showcase" },
   { to: "/journal", label: "Журнал", icon: BookOpen, id: "nav-journal" },
   { to: "/stats", label: "Статистика", icon: BarChart3, id: "nav-stats" },
   { to: "/breakouts", label: "Пробои", icon: Radar, id: "nav-breakouts" },
   { to: "/autotrade", label: "Автоторговля", icon: Bot, id: "nav-autotrade" },
   { to: "/self", label: "Самоанализ", icon: Brain, id: "nav-self" },
   { to: "/import", label: "Импорт CSV", icon: Upload, id: "nav-import" },
-  { to: "/pine", label: "Pine Script", icon: Code2, id: "nav-pine" },
+  { to: "/pine", label: "Pine Script", icon: Code2, id: "nav-pine", admin: true },
   { to: "/settings", label: "Настройки", icon: Cog, id: "nav-settings" },
   { to: "/help", label: "Помощь", icon: HelpCircle, id: "nav-help" },
 ];
@@ -44,7 +45,8 @@ const PauseButton = () => {
 
 export const Layout = () => {
   const { user } = useAuth();
-  const nav = user?.role === "admin" ? [...NAV, { to: "/admin", label: "Админ", icon: Shield, id: "nav-admin" }] : NAV;
+  const isAdmin = user?.role === "admin";
+  const nav = [...NAV.filter((n) => !n.admin || isAdmin), ...(isAdmin ? [{ to: "/admin", label: "Админ", icon: Shield, id: "nav-admin" }] : [])];
   return (
   <div className="relative z-10 min-h-screen">
     <header className="sticky top-0 z-40 bg-[#0a0a0a] border-b border-[#262626]">

@@ -104,6 +104,13 @@ class BillingCfg(BaseModel):
     trial_days: Optional[int] = Field(None, ge=0, le=90)
 
 
+@router.get("/stripe")
+async def stripe_info():
+    import os
+    key = os.environ.get("STRIPE_SECRET_KEY", "")
+    return {"mode": "live" if key.startswith(("sk_live", "rk_live")) else "test", "onboarding_url": os.environ.get("STRIPE_ONBOARDING_URL", "")}
+
+
 @router.get("/billing")
 async def billing_get():
     return await billing.cfg()
