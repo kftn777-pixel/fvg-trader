@@ -283,7 +283,17 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Cron jobs spawned detached (_spawn) so reloads aren't blocked
 - Tested: iteration_34 (24/24), iteration_35 (36/36 guest + fixes), pytest 59 passed
 
+
+## 2026-10 — Showcase, referrals, reminders, Stripe go-live, Pine admin-only
+- showcase.py: public GET /api/showcase (admin backtest, 1% fixed risk, cached 10 min) → page /showcase «Результаты» (KPIs, time-scaled equity + drawdown, years, explainer, strategies, asset classes, best trades, CTA, disclaimer)
+- Referrals: users.ref_code; link {origin}/showcase?ref=CODE (stored in localStorage fvg:ref, sent on register/google); friend gets +7 trial days; inviter +7 days once per friend on first real payment (stripe/stars/usdt), atomic via find_one_and_update; GET /api/billing/referrals; ReferralPanel on /billing
+- Reminders: billing.remind_all() from engine-scan cron — 48h before access end, users without auto_renew and with Telegram chat, once per until (reminded_for); buttons: app_url/billing + Stars invoice link
+- Stripe: claimable sandbox (test mode). Admin → Настройки оплаты shows mode + «Подтвердить аккаунт Stripe» (STRIPE_ONBOARDING_URL in .env). Tax mode: Stripe-managed (managed payments). Sandbox expires 2026-12-24 if unclaimed
+- Pine Script (/api/pine, /pine, nav) admin-only; MT5 EA stays for all
+- Header: nav labels hidden <1700px (icons + tooltips), no overlap; mobile no overflow; main centered max 1680
+- Tested: iteration_36 (backend 13/13 + 59 regression; UI fixes applied after)
+
 ## Next / backlog
-- Admin: enter real USDT TRC20 wallet; claim Stripe sandbox for live payments
+- Admin: enter USDT TRC20 wallet; claim Stripe account
 - Parallelise per-user crons when user count grows
 - P2: one-per-pair phase 2/3

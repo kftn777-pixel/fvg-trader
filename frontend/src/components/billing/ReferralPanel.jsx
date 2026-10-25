@@ -30,7 +30,7 @@ export const ReferralPanel = () => {
       {r.friends.length > 0 && (
         <div className="mt-4 space-y-1 text-xs font-mono">
           {r.friends.map((f, i) => (
-            <div key={i} className="flex justify-between border-b border-[#1a1a1a] py-1" data-testid={`referral-friend-${i}`}>
+            <div key={i} className="flex flex-wrap gap-x-4 justify-between border-b border-[#1a1a1a] py-1" data-testid={`referral-friend-${i}`}>
               <span>{f.email}</span><span className="text-neutral-500">{fmtDate(f.created_at)}</span>
               <span className={f.paid ? "text-emerald-400" : "text-neutral-500"}>{f.paid ? `+${r.days} дн.` : "пробный"}</span>
             </div>

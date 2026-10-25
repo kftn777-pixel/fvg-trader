@@ -1,0 +1,17 @@
+qa.inviter.c28c31@example.com
+qa.friend.c28c31@example.com
+qa.plain.c28c31@example.com
+qa.bogus.c28c31@example.com
+qa.remdue.c28c31@example.com
+qa.remauto.c28c31@example.com
+qa.remfar.c28c31@example.com
+qa.remnochat.c28c31@example.com
+
+qa.inviter.6633a3@example.com
+qa.friend.6633a3@example.com
+qa.plain.6633a3@example.com
+qa.bogus.6633a3@example.com
+qa.remdue.6633a3@example.com
+qa.remauto.6633a3@example.com
+qa.remfar.6633a3@example.com
+qa.remnochat.6633a3@example.com

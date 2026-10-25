@@ -35,10 +35,10 @@ const PauseButton = () => {
   };
   if (paused === null) return null;
   return (
-    <button data-testid="emergency-pause-toggle" onClick={toggle}
-      className={`flex items-center gap-2 px-3 py-1.5 text-xs font-mono uppercase tracking-wider border rounded-sm transition-colors duration-200 ${paused ? "bg-red-600 border-red-500 text-white hover:bg-red-500" : "border-neutral-700 text-neutral-300 hover:border-red-500 hover:text-red-400"}`}>
+    <button data-testid="emergency-pause-toggle" onClick={toggle} title={paused ? "Снять аварийную паузу" : "Аварийная пауза — заблокировать новые входы"}
+      className={`flex items-center gap-2 px-2.5 py-1.5 text-xs font-mono uppercase tracking-wider whitespace-nowrap border rounded-sm transition-colors duration-200 ${paused ? "bg-red-600 border-red-500 text-white hover:bg-red-500" : "border-neutral-700 text-neutral-300 hover:border-red-500 hover:text-red-400"}`}>
       {paused ? <Play className="w-3.5 h-3.5" /> : <OctagonPause className="w-3.5 h-3.5" />}
-      {paused ? "Пауза · снять" : "Аварийная пауза"}
+      <span className="hidden lg:inline">{paused ? "Пауза · снять" : "Аварийная пауза"}</span>
     </button>
   );
 };
@@ -50,28 +50,28 @@ export const Layout = () => {
   return (
   <div className="relative z-10 min-h-screen">
     <header className="sticky top-0 z-40 bg-[#0a0a0a] border-b border-[#262626]">
-      <div className="flex items-center gap-6 px-6 h-14">
+      <div className="flex items-center gap-4 px-4 sm:px-6 h-14">
         <div className="flex items-center gap-2 shrink-0" data-testid="app-logo">
           <div className="w-6 h-6 grid grid-cols-2 gap-[2px]">
             <span className="bg-[#eab308]" /><span className="bg-[#f97316]" /><span className="bg-[#3b82f6]" /><span className="bg-[#a855f7]" />
           </div>
-          <span className="font-display font-black tracking-tight text-lg">FVG<span className="text-neutral-500">/</span>TRADER</span>
-          <span className="font-mono text-[10px] text-neutral-500 border border-neutral-800 px-1">v1.1</span>
+          <span className="hidden sm:inline font-display font-black tracking-tight text-lg">FVG<span className="text-neutral-500">/</span>TRADER</span>
+          <span className="hidden xl:inline font-mono text-[10px] text-neutral-500 border border-neutral-800 px-1">v1.1</span>
         </div>
-        <nav className="flex items-center gap-1 overflow-x-auto scroll-thin">
+        <nav className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto scroll-thin">
           {nav.map(({ to, label, icon: Icon, id }) => (
-            <NavLink key={to} to={to} end data-testid={id}
-              className={({ isActive }) => `flex items-center gap-2 px-3 h-14 text-sm border-b-2 whitespace-nowrap transition-colors duration-200 ${isActive ? "border-[#3b82f6] text-white" : "border-transparent text-neutral-400 hover:text-white"}`}>
-              <Icon className="w-4 h-4" />{label}
+            <NavLink key={to} to={to} end data-testid={id} title={label}
+              className={({ isActive }) => `flex items-center gap-1.5 px-2.5 h-14 text-[13px] border-b-2 whitespace-nowrap shrink-0 transition-colors duration-200 ${isActive ? "border-[#3b82f6] text-white" : "border-transparent text-neutral-400 hover:text-white"}`}>
+              <Icon className="w-4 h-4" /><span className="hidden min-[1700px]:inline">{label}</span>
             </NavLink>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-3"><PauseButton /><UserMenu /><GuestLoginButton /></div>
+        <div className="shrink-0 flex items-center gap-2 sm:gap-3"><PauseButton /><UserMenu /><GuestLoginButton /></div>
       </div>
       <SubBanner />
       <GuestBar />
     </header>
-    <main className="px-6 py-6 max-w-[1600px]">
+    <main className="px-4 sm:px-6 py-6 pb-28 max-w-[1680px] mx-auto">
       <Outlet />
     </main>
     <AssistantWidget />

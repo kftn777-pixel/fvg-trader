@@ -18,9 +18,9 @@ const Cta = () => {
         <h2 className="font-display font-black text-3xl sm:text-4xl tracking-tight">Свой кабинет с этими стратегиями</h2>
         <p className="text-neutral-400 mt-2">Сигналы в ваш Telegram, автоторговля через MT5 или Bybit, свой бэктест и настройки. 7 дней бесплатно.</p>
       </div>
-      <div className="flex gap-3">
-        {!user && <button data-testid="showcase-cta-trial" onClick={() => setAskLogin(true)} className="h-12 px-6 bg-[#eab308] hover:bg-[#facc15] text-black font-medium inline-flex items-center gap-2 transition-colors duration-200">Начать 7 дней бесплатно<ArrowRight className="w-4 h-4" /></button>}
-        <Link to="/" data-testid="showcase-cta-terminal" className="h-12 px-6 border border-[#262626] hover:border-neutral-500 inline-flex items-center transition-colors duration-200">Смотреть терминал</Link>
+      <div className="flex flex-col sm:flex-row gap-3">
+        {!user && <button data-testid="showcase-cta-trial" onClick={() => setAskLogin(true)} className="min-h-12 py-3 px-6 bg-[#eab308] hover:bg-[#facc15] text-black font-medium inline-flex items-center justify-center gap-2 transition-colors duration-200">Начать 7 дней бесплатно<ArrowRight className="w-4 h-4" /></button>}
+        <Link to="/" data-testid="showcase-cta-terminal" className="min-h-12 py-3 px-6 border border-[#262626] hover:border-neutral-500 inline-flex items-center justify-center transition-colors duration-200">Смотреть терминал</Link>
       </div>
     </div>
   );

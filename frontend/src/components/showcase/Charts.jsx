@@ -13,7 +13,7 @@ const Kpi = ({ label, value, sub, tone = "text-white", testId, big }) => (
 
 export const HeroKpis = ({ d }) => (
   <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3" data-testid="showcase-kpis">
-    <Kpi big testId="kpi-return" label="Доходность" value={signed(d.return_pct, 0, "%")} tone="text-emerald-400" sub={`≈ ${signed(d.yearly_pct, 0, "%")} в год · риск ${d.risk_pct}% на сделку`} />
+    <Kpi big testId="kpi-return" label="Доходность" value={signed(d.return_pct, 0, "%")} tone="text-emerald-400" sub={`медиана ${signed(d.median_year_pct, 0, "%")} в год · риск ${d.risk_pct}% на сделку`} />
     <Kpi testId="kpi-winrate" label="Винрейт" value={`${num(d.total.winrate)}%`} sub={`${d.total.wins} прибыльных`} />
     <Kpi testId="kpi-pf" label="Profit factor" value={num(d.total.pf, 2)} tone="text-[#eab308]" />
     <Kpi testId="kpi-dd" label="Макс. просадка" value={`−${num(d.max_dd_pct)}%`} tone="text-red-400" sub={`${num(d.max_dd_r)}R`} />
@@ -25,24 +25,39 @@ export const HeroKpis = ({ d }) => (
 
 const tip = { contentStyle: { background: "#111", border: "1px solid #262626", fontFamily: "JetBrains Mono", fontSize: 12 }, labelStyle: { color: "#a3a3a3" } };
 
-const yearTicks = (curve) => curve.filter((p, i) => i === 0 || p.t.slice(0, 4) !== curve[i - 1].t.slice(0, 4)).map((p) => p.t);
+const yearTicks = (curve) => {
+  const y0 = Number(curve[0].t.slice(0, 4)) + 1;
+  const y1 = Number(curve[curve.length - 1].t.slice(0, 4));
+  return Array.from({ length: Math.max(y1 - y0 + 1, 0) }, (_, i) => Date.UTC(y0 + i, 0, 1));
+};
+const yearOf = (ts) => new Date(ts).getUTCFullYear();
 
 export const EquityChart = ({ d }) => (
-  <div className="lg:col-span-2 bg-[#111111] border border-[#262626] p-5" data-testid="showcase-equity">
-    <div className="flex items-baseline gap-3 mb-4">
+  <div className="lg:col-span-2 bg-[#111111] border border-[#262626] p-5 flex flex-col" data-testid="showcase-equity">
+    <div className="flex flex-wrap items-baseline gap-x-3 mb-4">
       <h3 className="font-display font-bold text-lg">Кривая капитала</h3>
       <span className="text-xs text-neutral-500 font-mono">накопленный результат в R (1R = риск одной сделки)</span>
     </div>
-    <div className="h-72" aria-label="Кривая капитала в R">
+    <div className="flex-1 min-h-[260px]" aria-label="Кривая капитала в R">
       <ResponsiveContainer>
         <AreaChart data={d.curve} margin={{ left: 0, right: 8, top: 8 }}>
           <defs><linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#10b981" stopOpacity={0.35} /><stop offset="100%" stopColor="#10b981" stopOpacity={0} /></linearGradient></defs>
           <CartesianGrid stroke="#1f1f1f" vertical={false} />
-          <XAxis dataKey="t" ticks={yearTicks(d.curve)} tick={{ fill: "#525252", fontSize: 11 }} tickFormatter={(t) => t.slice(0, 4)} stroke="#262626" />
-          <YAxis tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" width={56} domain={[(m) => Math.floor(m / 100) * 100, "auto"]} tickFormatter={(v) => `${v}R`} />
-          <Tooltip {...tip} formatter={(v, k) => [`${num(v)}R`, k === "r" ? "капитал" : "просадка"]} />
+          <XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} ticks={yearTicks(d.curve)} tickFormatter={yearOf} tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" />
+          <YAxis tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" width={56} domain={[0, "auto"]} allowDataOverflow tickFormatter={(v) => `${v}R`} />
+          <Tooltip {...tip} labelFormatter={(ts) => new Date(ts).toISOString().slice(0, 10)} formatter={(v) => [`${num(v)}R`, "капитал"]} />
           <Area type="monotone" dataKey="r" stroke="#10b981" strokeWidth={2} fill="url(#eqFill)" />
-          <Area type="monotone" dataKey="dd" stroke="#ef4444" strokeWidth={1} fill="#ef4444" fillOpacity={0.12} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+    <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mt-4 mb-1">Просадка от максимума, R</div>
+    <div className="h-24" aria-label="Просадка">
+      <ResponsiveContainer>
+        <AreaChart data={d.curve} margin={{ left: 0, right: 8, top: 4 }}>
+          <XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} hide />
+          <YAxis tick={{ fill: "#525252", fontSize: 10 }} stroke="#262626" width={56} tickFormatter={(v) => `${v}R`} />
+          <Tooltip {...tip} labelFormatter={(ts) => new Date(ts).toISOString().slice(0, 10)} formatter={(v) => [`${num(v)}R`, "просадка"]} />
+          <Area type="monotone" dataKey="dd" stroke="#ef4444" strokeWidth={1} fill="#ef4444" fillOpacity={0.25} />
         </AreaChart>
       </ResponsiveContainer>
     </div>

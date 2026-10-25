@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 36: tested Showcase (public API + UI at 1920/390), the Referral program end to end (ref capture -> register -> 14-day trial -> a REAL Stripe sandbox test-card payment by the friend -> inviter +7d), the Telegram reminder (remind_all unit-level with notify/stars monkeypatched and tenant.users limited to QA users), the admin Stripe status/claim link, and Pine admin-only gating plus MT5 EA download. Backend: 13/13 new tests pass, and the regression suites test_guest_mode + test_multitenant_auth_billing pass (59/59). Frontend: every requested flow works. Main bug: on the admin header at 1920 the emergency-pause button overlaps the 'Админ' nav link. There are also mobile layout glitches.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "billing.extend (referral reward)", "issue": "The ref_rewarded check-then-set is not atomic. If the Stripe webhook and /billing/status/{sid} both run _stripe_paid at the same moment, both can pass the pending/ref checks, which can double-extend the friend (and theoretically double-reward the inviter). Use find_one_and_update({user_id, ref_rewarded:{$ne:true}}, {$set:{ref_rewarded:true}}) and an atomic pending->paid transition in _stripe_paid."},
+      {"endpoint": "billing.remind_all", "issue": "If notify fails (invalid chat), nothing is marked. So every engine-scan cron retries and creates a new Stars invoice link each time (extra Telegram API calls). Consider marking an attempt or caching the link."},
+      {"endpoint": "showcase yearly_pct", "issue": "'≈ +536% в год' is total_r/years, but trade counts jump from ~350/yr (2021-2024) to 2237 (2025) and 1959 (2026) because more instruments have history in later years. The average-per-year figure is skewed and could mislead guests. Consider showing per-year values or the median. Max DD -51.9% is shown prominently, which is accurate but worth noting for marketing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Layout header (admin, 1920px)", "issue": "Adding nav-showcase made the nav too wide. nav-admin (x 1605-1696) is overlapped by emergency-pause-toggle (x 1641-1788). The 'Админ' link is hidden under the pause button, and clicking where the link should be can trigger EMERGENCY PAUSE on the real-trading admin account. The pause label also wraps to 2 lines.", "selector": "[data-testid=nav-admin], [data-testid=emergency-pause-toggle]", "priority": "HIGH"},
+      {"component": "Layout header (mobile 390)", "issue": "Page-level horizontal overflow: document.scrollWidth=514 > 390. emergency-pause-toggle and header-login-button / user menu run past the right edge, and the 'АВАРИЙНАЯ ПАУЗА' text is cut off.", "selector": "header .ml-auto", "priority": "MEDIUM"},
+      {"component": "Showcase CTA (mobile 390)", "issue": "The 'Начать 7 дней бесплатно' button text wraps onto 3 lines and overflows the fixed h-12 (scrollHeight 60 > 48). 'Смотреть терминал' also wraps. Stack the buttons vertically and make them full width on mobile, or drop the fixed height.", "selector": "[data-testid=showcase-cta-trial], [data-testid=showcase-cta-terminal]", "priority": "MEDIUM"},
+      {"component": "Billing payment history", "issue": "METHOD_RU in Billing.jsx (and admin OrdersTable.jsx) has no 'referral' key, so the history shows the raw word 'referral' instead of 'Бонус за друга'. Admin's map also lacks 'trial'.", "selector": "[data-testid^=billing-payment-]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Showcase equity chart", "issues": ["The X axis is categorical by trade index, not by time. 2021-2025 are squeezed into the left ~60% and 2026 takes ~40%. Use a time-scaled axis or per-day points.", "The equity card has a large empty area under the chart (the card is stretched to the height of the yearly card).", "The drawdown line is a thin red line near 0R and is almost invisible."]},
+      {"screen": "Showcase (desktop 1920)", "issues": ["Content stops at ~1290px and is left-aligned, leaving a ~600px empty band on the right. The app-wide container is not centered."]},
+      {"screen": "Guest banner (mobile)", "issues": ["The demo-mode banner takes about 220px of vertical space on 390px screens, covering a large part of the viewport while scrolling."]},
+      {"screen": "Referral panel (mobile)", "issues": ["Friend rows are cramped: the email, date and '+7 дн.' collide. The history 'оплачено · до …' text is cut under the floating chat button."]},
+      {"screen": "Copy text", "issues": ["A friend who arrives via a ref link sees 'Начать 7 дней бесплатно' (showcase CTA) and '7 дней бесплатно' (billing subtitle), but actually gets 14 days. Show +7 when fvg:ref is present."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter36_showcase_referral_reminder.py", "/app/test_reports/pytest/iter36.xml"],
+  "action_items": [
+    "HIGH: fix header overflow at 1920 for admin. nav-admin is hidden under emergency-pause-toggle, so a misclick can pause real trading. Compact the nav (icons only below ~2000px, or a 'More' menu) or let the nav shrink or scroll.",
+    "Fix mobile header horizontal overflow (scrollWidth 514 at 390).",
+    "Fix the showcase CTA buttons on mobile (text overflow in the h-12 button).",
+    "Add 'referral': 'Бонус за друга' (and 'trial') to METHOD_RU in Billing.jsx and admin OrdersTable.jsx.",
+    "Make the referral reward and stripe paid transition atomic (find_one_and_update).",
+    "Optional: a time-proportional X axis on the equity chart, a clearer yearly_pct, and 14-day CTA text for referred guests."
+  ],
+  "critical_code_review_comments": [
+    "billing.extend: the ref_rewarded read then write is not atomic, and _stripe_paid is racy between the webhook and the status poll.",
+    "remind_all creates a Stars invoice per due user on each cron run until a notify succeeds.",
+    "No self-referral or abuse guard: the same person can register a second email with their own code. Acceptable for an MVP, since the reward requires a real payment.",
+    "showcase build() loads up to 200k docs into memory. Fine with a 10-minute cache, but the first guest request after the TTL pays the cost. Consider warming the cache from the cron."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter36_showcase_referral_reminder.py"],
+  "success_rate": {"backend": "100% (13/13 new, 59/59 regression)", "frontend": "~88% (all flows work; 1 HIGH header overlap bug + mobile layout glitches)"},
+  "test_credentials": "admin kftn777@gmail.com / Fvg-djAsnjlSIrtm; trader.test1@example.com / test12345 (ref 00yPyd4 verified); QA users use password qapass123",
+  "seed_data_creation": "QA users: qa.uiinv.35730@example.com (inviter, ref tSmvPlI, rewarded +7d) and qa.uifriend.35747@example.com (friend, referred, paid via Stripe sandbox, auto_renew true, a real test subscription in Stripe). Pytest runs c28c31 and 6633a3 each created: qa.inviter/friend/plain/bogus/remdue/remauto/remfar/remnochat.<run>@example.com (listed in /app/test_reports/pytest/iter36_users.txt). The test sets fake telegram_chat_id '-100TEST' for rem* users and clears it in teardown. Regression suites also created qa.* users (c0bd8f etc).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n0. Server date is Oct 2026 (the backtest period 2021-06..2026-10 is valid). /api/autotrade/ea.mq5 needs the ?url= param. Stripe checkout automation: JS click [data-testid=card-accordion-item-button], fill #cardNumber/#cardExpiry/#cardCvc/#billingName, 'Enter address manually', the address fields, select #billingAdministrativeArea NY, uncheck #enableStripePass, JS click button[type=submit]. Do not click near nav-admin on the admin header (it overlaps the pause button). remind_all tests monkeypatch trades.notify, billing._stars_invoice and tenant.users so real users are never touched."
+}

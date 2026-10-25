@@ -8,7 +8,7 @@ import { subLabel } from "@/components/auth/UserMenu";
 import { UsdtInvoice } from "@/components/billing/UsdtInvoice";
 import { ReferralPanel } from "@/components/billing/ReferralPanel";
 
-const METHOD_RU = { stripe: "Карта / Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную (админ)" };
+const METHOD_RU = { stripe: "Карта / Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную (админ)", referral: "Бонус за друга", trial: "Пробный период" };
 
 const Method = ({ id, icon: Icon, title, desc, price, onClick, disabled, busy }) => (
   <button data-testid={`pay-${id}`} onClick={onClick} disabled={disabled || busy}

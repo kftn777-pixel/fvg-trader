@@ -46,7 +46,7 @@ export const OrdersTable = ({ users }) => {
   );
 };
 
-const METHOD_RU = { stripe: "Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную" };
+const METHOD_RU = { stripe: "Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную", referral: "Бонус за друга", trial: "Пробный период" };
 
 export const PaymentsTable = () => {
   const [rows, setRows] = useState([]);

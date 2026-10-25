@@ -91,8 +91,8 @@ async def extend(user_id, days, method, ref, amount=None, currency=None, pid=Non
         await _tell(user_id, msg)
     except Exception:  # noqa: BLE001
         log.warning("payment notify failed")
-    if method in PAID_METHODS and u.get("referred_by") and not u.get("ref_rewarded"):
-        await db.users.update_one({"user_id": user_id}, {"$set": {"ref_rewarded": True}})
+    if method in PAID_METHODS and u.get("referred_by") and await db.users.find_one_and_update(
+            {"user_id": user_id, "ref_rewarded": {"$ne": True}}, {"$set": {"ref_rewarded": True}}):
         await extend(u["referred_by"], REF_DAYS, "referral", f"ref-{user_id}")
     return until
 
@@ -125,8 +125,8 @@ async def stripe_checkout(body: Origin):
 
 
 async def _stripe_paid(s):
-    rec = await db.payments.find_one({"session_id": s["id"]})
-    if not rec or rec.get("status") == "paid":
+    rec = await db.payments.find_one_and_update({"session_id": s["id"], "status": {"$ne": "paid"}, "claimed": {"$ne": True}}, {"$set": {"claimed": True}})
+    if not rec:
         return
     c = await cfg()
     await extend(rec["user_id"], c["period_days"], "stripe", s["id"], pid=rec["id"],
@@ -261,8 +261,7 @@ async def remind_all():
             mid = await notify(f"⏳ <b>FVG Trader</b>: доступ заканчивается {until[:10]} (через ~{hours} ч).\n"
                                "Продлите подписку, чтобы движок, сигналы и автоторговля не остановились. Данные сохранятся в любом случае.",
                                markup={"inline_keyboard": rows} if rows else None)
-        if mid:
-            await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"reminded_for": until}})
+        await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"reminded_for": until, "reminded_ok": bool(mid)}})
 
 
 async def on_tg_update(upd):

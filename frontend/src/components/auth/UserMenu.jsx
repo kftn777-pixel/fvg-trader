@@ -35,7 +35,7 @@ export const UserMenu = () => {
     <DropdownMenu>
       <DropdownMenuTrigger data-testid="user-menu-trigger" className="flex items-center gap-2 h-8 pl-1 pr-3 border border-neutral-800 hover:border-neutral-600 rounded-sm transition-colors duration-200 outline-none">
         {user.picture ? <img src={user.picture} alt="" className="w-6 h-6 rounded-sm" /> : <span className="w-6 h-6 bg-neutral-800 flex items-center justify-center"><User className="w-3.5 h-3.5" /></span>}
-        <span className={`font-mono text-[10px] uppercase tracking-wider border px-1.5 py-0.5 ${l.tone}`} data-testid="user-sub-badge">{l.text}</span>
+        <span className={`hidden sm:inline font-mono text-[10px] uppercase tracking-wider border px-1.5 py-0.5 whitespace-nowrap ${l.tone}`} data-testid="user-sub-badge">{l.text}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60 bg-[#111] border-[#262626]">
         <DropdownMenuLabel className="font-normal">

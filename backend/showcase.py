@@ -1,6 +1,8 @@
 """Public results showcase: the platform's strategy backtest (admin data), aggregated for guests. Fixed 1% risk per trade, no compounding."""
+import statistics
 import time
 from collections import defaultdict
+from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
@@ -26,7 +28,8 @@ def _curve(rows, n=320):
         eq += t["result_r"]
         peak = max(peak, eq)
         mdd = max(mdd, peak - eq)
-        pts.append({"t": _day(t), "r": round(eq, 2), "dd": round(eq - peak, 2)})
+        d = _day(t)
+        pts.append({"t": d, "ts": int(datetime.fromisoformat(d).replace(tzinfo=timezone.utc).timestamp() * 1000), "r": round(eq, 2), "dd": round(eq - peak, 2)})
     step = max(1, len(pts) // n)
     return (pts[::step] + pts[-1:]) if pts else [], round(mdd, 2)
 
@@ -57,6 +60,7 @@ async def build():
     return {
         "risk_pct": RISK_PCT, "period": [first, last], "years": round(years, 1),
         "total": total, "return_pct": round(total["total_r"] * RISK_PCT, 1), "yearly_pct": round(total["total_r"] * RISK_PCT / years, 1),
+        "median_year_pct": round(statistics.median(y["pct"] for y in by_year), 1),
         "max_dd_r": mdd, "max_dd_pct": round(mdd * RISK_PCT, 1),
         "profitable_months": round(sum(1 for m in months.values() if m["total_r"] > 0) / len(months) * 100, 1), "months": len(months),
         "avg_win_r": round(sum(wins) / len(wins), 2) if wins else 0,
