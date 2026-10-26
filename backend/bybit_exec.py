@@ -463,7 +463,7 @@ async def commands(cfg, pos):
 async def _queue(cfg, c, equity, dd):
     active = {o.get("bybit_symbol") async for o in db.ea_orders.find({"bybit": True, "status": {"$in": LIVE}}, {"bybit_symbol": 1})}
     async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}).sort("created_at", 1):
-        if not c["enabled"] and o["source"] != "test":
+        if (not c["enabled"] and o["source"] != "test") or await at.waiting(o):
             continue
         if dd:
             await _reject(o, f"достигнут дневной стоп {c['daily_loss_pct']}% — новые входы заблокированы до завтра (МСК)")

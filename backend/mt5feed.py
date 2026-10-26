@@ -18,6 +18,7 @@ WANT_DAYS = 3
 ONLINE_S = 90
 MAX_DEEP, MAX_LINES, TRIES = 6, 30, 2
 EA_FEED_VER = 3
+EA_LATEST = 4
 
 
 async def ea():
@@ -110,6 +111,10 @@ async def _store(sym, tf, rows):
                                                            "synced_at": now, "err": None}}, upsert=True)
 
 
+def _swap(f):
+    return {"swap_mode": int(_num(f[0])), "swap_long": _num(f[1]), "swap_short": _num(f[2]), "swap3": int(_num(f[3]))} if len(f) >= 4 else {}
+
+
 def _num(x):
     try:
         return float(x)
@@ -133,7 +138,8 @@ async def ingest_candles(body, off):
                 await db.mt5_series.update_one({"_id": f"{f[1]}|{f[2]}"}, {"$set": {"err": f[3][:120], "synced_at": time.time()}})
             elif f[0] == "P" and len(f) >= 10:
                 spec = {"tick_value": _num(f[2]), "tick_size": _num(f[3]), "vol_min": _num(f[4]), "vol_step": _num(f[5]), "vol_max": _num(f[6]),
-                        "point": _num(f[8]), "digits": int(_num(f[9])), "spec_at": time.time()}
+                        "point": _num(f[8]), "digits": int(_num(f[9])), "spec_at": time.time(), **_swap(f[10:14]),
+                        **({"comm_lot": _num(f[14]), "comm_vol": _num(f[15])} if len(f) >= 16 and _num(f[14]) >= 0 else {})}
                 sp = int(_num(f[7]))
                 await db.mt5_symbols.update_one({"_id": f[1]}, {"$set": spec, **({"$push": {"spreads": {"$each": [sp], "$slice": -50}}} if sp > 0 else {})})
         elif cur and line:
@@ -159,7 +165,7 @@ async def ingest_symbols(body, reset, last):
             continue
         doc = {"desc": f[1], "path": f[2], "digits": int(_num(f[3])), "point": _num(f[4]), "vol_min": _num(f[5]), "vol_step": _num(f[6]),
                "vol_max": _num(f[7]), "contract": _num(f[8]), "tick_value": _num(f[9]), "tick_size": _num(f[10]), "trade_mode": int(_num(f[12])),
-               "cur_profit": f[13], "cur_base": f[14], "batch": batch}
+               "cur_profit": f[13], "cur_base": f[14], "batch": batch, **_swap(f[15:19])}
         sp = int(_num(f[11]))
         ops.append(UpdateOne({"_id": f[0]}, {"$set": doc, **({"$push": {"spreads": {"$each": [sp], "$slice": -50}}} if sp > 0 else {})}, upsert=True))
     if ops:
@@ -256,7 +262,9 @@ async def status():
         seen[b] = {"base": b, "ids": [a], "name": instruments.NAMES.get(b) or b.replace("MT5:", ""), "broker": bs,
                    "bars": sr.get("n") or 0, "last": sr.get("last_t"), "err": sr.get("err")}
         rows.append(seen[b])
-    return {"online": online(e), "at": e.get("at"), "ver": int(e.get("ver") or 0), "need_ver": EA_FEED_VER, "account": e.get("account"),
+    errs = [{"series": d["_id"], "err": d["err"]} async for d in db.mt5_series.find({"err": {"$nin": [None, ""]}}, {"err": 1}).limit(8)]
+    return {"online": online(e), "at": e.get("at"), "ver": int(e.get("ver") or 0), "need_ver": EA_FEED_VER, "latest": EA_LATEST, "account": e.get("account"),
+            "feed_err": e.get("feed_err") or "", "ea_error": e.get("ea_error") or "", "series_errs": errs,
             "server": e.get("server"), "company": e.get("company"), "off": e.get("off"), "symbols": meta.get("count") or 0,
             "symbols_at": meta.get("at"), "candle_source": s["candle_source"], "rows": rows}
 
@@ -280,6 +288,8 @@ async def symbols(q="", cat="", offset=0, limit=100):
         aid = await mt5map.app_id(name)
         grp = instruments.GROUP_OF.get(aid) if aid in instruments.TV else None
         items.append({"name": name, "desc": d.get("desc"), "path": d.get("path"), "digits": d.get("digits"), "vol_min": d.get("vol_min"),
+                      "comm_lot": d.get("comm_lot") if (d.get("comm_vol") or 0) > 0 else None, "swap_mode": d.get("swap_mode"),
+                      "swap_long": d.get("swap_long"), "swap_short": d.get("swap_short"),
                       "vol_step": d.get("vol_step"), "spread": round(_spread(d), 8), "trade_mode": d.get("trade_mode"), "id": aid,
                       "group": grp and instruments.GROUPS[grp]["name"],
                       "main": (s["groups"].get(grp) if grp else aid in s["pairs"]),

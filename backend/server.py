@@ -1654,8 +1654,9 @@ async def _token_user(kind, token):
 @api.get("/ea/poll")
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
                   ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
-                  open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0):
-    info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300], "off": off}
+                  open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0, ferr: str = ""):
+    info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300], "off": off,
+            "feed_err": ferr[:300]}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:
@@ -1711,6 +1712,8 @@ async def mt5_instrument(body: Mt5Instrument):
 
 class ExecCosts(BaseModel):
     enabled: Optional[bool] = None
+    commission: Optional[float] = Field(None, ge=0, le=10000)
+    swap: Optional[bool] = None
     deposit: Optional[float] = Field(None, gt=0, le=1e9)
     risk_pct: Optional[float] = Field(None, gt=0, le=10)
     delay_s: Optional[float] = Field(None, ge=0, le=3600)
@@ -1755,6 +1758,8 @@ class AutoCfg(BaseModel):
     alerts: Optional[bool] = None
     one_per_pair: Optional[bool] = None
     broker_only: Optional[bool] = None
+    pair_mode: Optional[Literal["block", "reverse"]] = None
+    skip_alerts: Optional[bool] = None
 
 
 class BybitCfg(BaseModel):

@@ -152,6 +152,19 @@ export default function Autotrade() {
             <Toggle testId="at-src-bo" label="Сигналы пробоев W-фрактала" checked={!!c.sources.bo} onChange={(v) => save({ sources: { ...c.sources, bo: v } })} hint="Вход по первому H4 FVG после пробоя (и после выхода из D FVG, если правило включено)." />
             <Toggle testId="at-one-per-pair-switch" label="Одна сделка на пару" checked={c.one_per_pair !== false} onChange={(v) => save({ one_per_pair: v }, v ? "Одна сделка на пару: включено" : "Одна сделка на пару: выключено")}
               hint={`Новый ордер по паре не уходит в ${dst}, пока по ней есть ордер в очереди, ожидающий подтверждения, лимитка или открытая позиция. Сигналы и Telegram — как раньше.`} />
+            {c.one_per_pair !== false && (
+              <div className="ml-12 flex flex-wrap gap-2" data-testid="at-pair-mode">
+                {[["block", "Блокировать вторую сделку"], ["reverse", "Разворот: противоположный сигнал закрывает текущую"]].map(([v, l]) => (
+                  <button key={v} data-testid={`at-pair-mode-${v}`} onClick={() => save({ pair_mode: v }, v === "reverse" ? "Режим «Разворот»: противоположный сигнал закроет сделку и откроет новую" : "Вторая сделка по паре блокируется")}
+                    className={`h-8 px-3 text-xs border transition-colors ${(c.pair_mode || "block") === v ? "border-[#3b82f6] text-white bg-[#3b82f6]/10" : "border-[#262626] text-neutral-400 hover:text-white"}`}>{l}</button>
+                ))}
+                <p className="w-full text-xs text-neutral-500">{(c.pair_mode || "block") === "reverse"
+                  ? "Сигнал в ту же сторону — пропуск. Противоположный — прежняя сделка закрывается (лимитка снимается), новая уходит после закрытия (до 15 мин), безопасно и для неттинговых счетов."
+                  : "Любой второй сигнал по паре — пропуск с сообщением в Telegram."}</p>
+              </div>
+            )}
+            <Toggle testId="at-skip-alerts-switch" label="Сообщать о неотправленных ордерах" checked={c.skip_alerts !== false} onChange={(v) => save({ skip_alerts: v }, v ? "Сообщения о пропусках включены" : "Сообщения о пропусках выключены")}
+              hint="Ответом на сигнал в Telegram: почему ордер не ушёл (пара занята, нет у брокера, лимит сделок…) и о развороте." />
             {!bb && <Toggle testId="at-broker-only-switch" label="Только символы брокера" checked={!!c.broker_only} onChange={(v) => save({ broker_only: v }, v ? "Сигналы по инструментам, которых нет у брокера, будут пропускаться" : "Ограничение по брокеру снято")}
               hint={d.broker_symbols ? `Сигнал по инструменту, которого нет у брокера (список: ${d.broker_symbols} символов от советника), не уходит в MT5 и пишется как пропуск.` : "Список символов брокера ещё не получен — нужен советник v3 на связи."} />}
             <Toggle testId="at-alerts-switch" label="Предупреждения в Telegram" checked={c.alerts !== false} onChange={(v) => save({ alerts: v }, v ? "Предупреждения включены" : "Предупреждения выключены")}

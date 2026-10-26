@@ -1,6 +1,8 @@
 """Execution realism for backtests (engine + breakout history): the broker's min lot (trade skipped when the risk lot is smaller)
-and costs = spread + slippage. Slippage = 0.8 × ATR(14) × √(delay / bar length): expected adverse move during the execution delay
-on market entries and stop / market exits; limit entries and take-profits fill at their price."""
+and costs = spread + slippage + commission − swap. Slippage = 0.8 × ATR(14) × √(delay / bar length): expected adverse move during
+the execution delay on market entries and stop / market exits; limit entries and take-profits fill at their price.
+Commission per lot (round turn) comes from the account's MT5 deal history, else the user's number; swap from the broker spec,
+charged at each server-midnight rollover on trading days (×3 on the triple-swap weekday)."""
 import math
 import statistics
 from bisect import bisect_right
@@ -9,7 +11,7 @@ from core import db, get_settings, save_settings, pip_size
 import instruments
 import mt5map
 
-DEFAULT = {"enabled": True, "deposit": 10000.0, "risk_pct": 1.0, "delay_s": 10, "broker_only": False}
+DEFAULT = {"enabled": True, "deposit": 10000.0, "risk_pct": 1.0, "delay_s": 10, "broker_only": False, "commission": 0.0, "swap": True}
 MAD = 0.8
 H4 = 14400
 STOP_EXITS = ("sl", "timeout", "rule_exit")
@@ -32,17 +34,46 @@ def slip(atr_v, delay_s, tf_sec=H4):
 def _spec(d):
     sp = d.get("spreads") or []
     return {"broker": d["_id"], "spread": statistics.median(sp) * (d.get("point") or 0) if sp else 0, "tick_value": d.get("tick_value") or 0,
-            "tick_size": d.get("tick_size") or 0, "vol_min": d.get("vol_min") or 0, "vol_step": d.get("vol_step") or 0}
+            "tick_size": d.get("tick_size") or 0, "vol_min": d.get("vol_min") or 0, "vol_step": d.get("vol_step") or 0, "point": d.get("point") or 0,
+            "comm_lot": d.get("comm_lot") if (d.get("comm_vol") or 0) > 0 else None, "swap_mode": d.get("swap_mode") or 0,
+            "swap_long": d.get("swap_long") or 0, "swap_short": d.get("swap_short") or 0, "swap3": d.get("swap3", 3)}
 
 
 async def context(syms):
+    import mt5feed
     c = await config()
     specs = {}
     for sym in syms:
         b = await mt5map.resolve(sym)
-        d = b and await db.mt5_symbols.find_one({"_id": b}, {"_id": 1, "spreads": 1, "point": 1, "tick_value": 1, "tick_size": 1, "vol_min": 1, "vol_step": 1})
+        d = b and await db.mt5_symbols.find_one({"_id": b}, {"desc": 0, "path": 0, "batch": 0})
         specs[sym] = _spec(d) if d else None
-    return {"cfg": c, "specs": specs}
+    return {"cfg": c, "specs": specs, "off": (await mt5feed.ea()).get("off") or 0}
+
+
+def nights(t0, t1, off, swap3=3):
+    """Rollovers held: server-midnight crossings whose ending day is Mon–Fri; ×3 on the triple-swap day (MT5: 0=Sunday … 3=Wednesday)."""
+    if not t0 or not t1 or t1 <= t0:
+        return 0
+    triple, n = (int(swap3) - 1) % 7, 0
+    for d in range(int((t0 + off) // 86400), int((t1 + off) // 86400)):
+        wd = (d + 3) % 7
+        if wd < 5:
+            n += 3 if wd == triple else 1
+    return n
+
+
+def swap_money(sp, long, price):
+    """Swap per lot per night in account currency (positive = credit)."""
+    v, m = sp["swap_long"] if long else sp["swap_short"], sp["swap_mode"]
+    if not v or not sp["tick_size"]:
+        return 0.0
+    if m == 1:
+        return v * sp["point"] / sp["tick_size"] * sp["tick_value"]
+    if m in (2, 3, 4, 9):
+        return v
+    if m in (5, 6):
+        return price / sp["tick_size"] * sp["tick_value"] * v / 100 / 360
+    return 0.0
 
 
 async def filter_broker(syms):
@@ -59,7 +90,7 @@ def atr_at(h4, t):
     return atr(h4[max(0, i - 16): i])
 
 
-def cost(ctx, sym, entry, sl, r_gross, market_in, stop_out, atr_v, fallback_spread):
+def cost(ctx, sym, entry, sl, r_gross, market_in, stop_out, atr_v, fallback_spread, long=True, t_in=None, t_out=None):
     c, sp = ctx["cfg"], ctx["specs"].get(sym)
     risk = abs(entry - sl)
     if risk <= 0:
@@ -72,11 +103,15 @@ def cost(ctx, sym, entry, sl, r_gross, market_in, stop_out, atr_v, fallback_spre
     if sp and sp["tick_value"] > 0 and sp["tick_size"] > 0 and sp["vol_step"] > 0:
         per_lot = risk / sp["tick_size"] * sp["tick_value"]
         lots = math.floor(c["deposit"] * c["risk_pct"] / 100 / per_lot / sp["vol_step"] + 1e-9) * sp["vol_step"]
-        out.update(lots=round(lots, 4), vol_min=sp["vol_min"])
+        comm = sp["comm_lot"] if sp["comm_lot"] is not None else c["commission"]
+        n = nights(t_in, t_out, ctx.get("off") or 0, sp["swap3"]) if c["swap"] else 0
+        sw = swap_money(sp, long, entry) * n
+        out.update(lots=round(lots, 4), vol_min=sp["vol_min"], comm_lot=round(comm, 4), comm_src="mt5" if sp["comm_lot"] is not None else "manual",
+                   comm_r=round(comm / per_lot, 4), nights=n, swap_r=round(sw / per_lot, 4), r=round(out["r"] - comm / per_lot + sw / per_lot, 3))
         if lots < sp["vol_min"] - 1e-12:
             out["skip"] = True
         else:
-            out["pnl"] = round(out["r"] * lots * per_lot, 2)
+            out.update(pnl=round(out["r"] * lots * per_lot, 2), comm_money=round(comm * lots, 2), swap_money=round(sw * lots, 2))
     return out
 
 
@@ -85,7 +120,8 @@ def engine_docs(docs, h4, ctx):
     kept, skipped = [], 0
     for d in docs:
         k = cost(ctx, d["symbol"], d["entry"], d["sl"], d["result_r"], d["order_type"] == "market", d.get("outcome") == "sl",
-                 atr_at(h4, int(d["setup_bar"]) // 1000), d.get("spread") or 0)
+                 atr_at(h4, int(d["setup_bar"]) // 1000), d.get("spread") or 0, d["direction"] == "long",
+                 d.get("fill_t") or int(d["setup_bar"]) // 1000, d.get("close_t"))
         if not k:
             kept.append(d)
             continue
@@ -107,7 +143,8 @@ def bo_event(ev, h4, ctx):
         return
     base = instruments.BYBIT.get(ev["symbol"], ev["symbol"])
     k = cost(ctx, ev["symbol"], tr["entry"], tr["sl"], g["result_r"], tr.get("mode", "market") == "market", g["status"] in STOP_EXITS,
-             atr_at(h4, tr.get("entry_t") or tr.get("order_t") or ev["bar_t"]), 1.2 * pip_size(base))
+             atr_at(h4, tr.get("entry_t") or tr.get("order_t") or ev["bar_t"]), 1.2 * pip_size(base), tr["direction"] == "long",
+             tr.get("entry_t") or tr.get("order_t"), tr.get("exit_t"))
     if not k:
         return
     tr.update(gross=g, cost=k, result_r=None if k.get("skip") else k["r"], status="no_lot" if k.get("skip") else g["status"])
@@ -117,5 +154,8 @@ def summary(items):
     """items: cost dicts of executed trades."""
     ks = [k for k in items if k]
     pnl = [k["pnl"] for k in ks if "pnl" in k]
-    return {"n": len(ks), "avg_cost_r": round(sum(k["cost_r"] for k in ks) / len(ks), 3) if ks else 0,
+    avg = lambda f: round(sum(k.get(f) or 0 for k in ks) / len(ks), 4) if ks else 0  # noqa: E731
+    tot = lambda f: round(sum(k.get(f) or 0 for k in ks), 2)  # noqa: E731
+    return {"n": len(ks), "avg_cost_r": round(sum(k["cost_r"] for k in ks) / len(ks), 3) if ks else 0, "avg_comm_r": avg("comm_r"), "avg_swap_r": avg("swap_r"),
+            "comm_money": tot("comm_money"), "swap_money": tot("swap_money"), "comm_mt5": sum(1 for k in ks if k.get("comm_src") == "mt5"),
             "pnl": round(sum(pnl), 2) if pnl else None, "with_broker": sum(1 for k in ks if k.get("broker"))}

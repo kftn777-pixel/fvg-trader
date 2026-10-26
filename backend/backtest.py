@@ -52,7 +52,7 @@ def simulate(sym, h4, d, w, P, cancel_bars):
             tr = {**p, "setup_bar": p["bar_time"], "status": "open" if p["order_type"] == "market" else "pending", "be": False}
             r = resolve(tr, h4, P, cancel_bars)
             tr.update({"_final": r["final"] if r["end"] else tr["status"], "_end": r["end"], "exit_price": r["exit_price"],
-                       "result_r": r["result_r"], "outcome": r["outcome"], "be": r["be"]})
+                       "result_r": r["result_r"], "outcome": r["outcome"], "be": r["be"], "_fill": r["fill_t"]})
             trades.append(tr)
     docs = []
     for tr in trades:
@@ -68,7 +68,7 @@ def simulate(sym, h4, d, w, P, cancel_bars):
             "closed_time": _iso(tr["_end"]), "status": "closed", "be": tr["be"], "result_r": tr["result_r"],
             "exit_price": tr["exit_price"], "outcome": tr["outcome"], "events": [], "user_decision": None,
             "user_result_r": None, "charts_status": "none", "tg_message_id": None, "created_at": now_iso(),
-            "range_key": tr.get("range_key"),
+            "range_key": tr.get("range_key"), "fill_t": tr.get("_fill"), "close_t": tr["_end"],
         })
     return docs
 

@@ -21,7 +21,7 @@ SYMS = [("EURUSD.m", "Euro vs US Dollar", "Forex\\Majors", 5, 0.00001, 0.01, 0.0
 
 
 def sym_body():
-    return "".join(f"{n}|{d}|{p}|{dg}|{pt}|{vmin}|{vstep}|100|100000|{tv}|{ts}|{sp}|4|USD|EUR\n" for n, d, p, dg, pt, vmin, vstep, tv, _x, ts, sp in SYMS)
+    return "".join(f"{n}|{d}|{p}|{dg}|{pt}|{vmin}|{vstep}|100|100000|{tv}|{ts}|{sp}|4|USD|EUR|1|-6.5|2.1|3\n" for n, d, p, dg, pt, vmin, vstep, tv, _x, ts, sp in SYMS)
 
 
 async def tv_bars(app, tf):
@@ -31,6 +31,7 @@ async def tv_bars(app, tf):
     return (d or {}).get("candles") or []
 
 
+COMM = {"EURUSD.m": 7.0, "GBPUSD.m": 7.0}
 APP = {"EURUSD.m": "EURUSD", "GBPUSD.m": "GBPUSD", "US500.cash": "US500", "GOLD": "XAUUSD"}
 
 
@@ -57,7 +58,7 @@ async def main(tok, rounds=3, drop=0):
                         body += f"E|{sym}|{tf}|copy_error_4401\n"
                         continue
                     sp = next(x for x in SYMS if x[0] == sym)
-                    body += f"P|{sym}|{sp[7]}|{sp[9]}|{sp[5]}|{sp[6]}|100|{sp[10]}|{sp[4]}|{sp[3]}\nS|{sym}|{tf}|{len(bars)}\n"
+                    body += f"P|{sym}|{sp[7]}|{sp[9]}|{sp[5]}|{sp[6]}|100|{sp[10]}|{sp[4]}|{sp[3]}|1|-6.5|2.1|3|{COMM.get(sym, -1)}|{5 if sym in COMM else 0}\nS|{sym}|{tf}|{len(bars)}\n"
                     body += "".join(f"{b['t'] + OFF},{b['o']},{b['h']},{b['l']},{b['c']}\n" for b in bars)
             if body:
                 r2 = await c.post(f"{API}/api/ea/candles", params={"token": tok, "off": OFF}, content=body.encode(), headers={"Content-Type": "text/plain"})

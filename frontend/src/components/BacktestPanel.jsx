@@ -13,6 +13,8 @@ const CostSummary = ({ last }) => {
       Исполнение как у брокера: депозит {last.costs.deposit} · риск {last.costs.risk_pct}% · задержка {last.costs.delay_s} с ·
       издержки в среднем <span className="text-amber-300">−{cs.avg_cost_r}R</span>/сделку ·
       пропущено по мин. лоту <span data-testid="backtest-skipped-lot" className="text-amber-300">{cs.skipped_lot}</span>
+      {cs.avg_comm_r > 0 && <> · комиссия −{cs.avg_comm_r}R ({cs.comm_money} всего{cs.comm_mt5 ? `, из истории MT5: ${cs.comm_mt5}` : ""})</>}
+      {cs.avg_swap_r !== undefined && cs.avg_swap_r !== 0 && <> · своп {cs.avg_swap_r > 0 ? "+" : ""}{cs.avg_swap_r}R ({cs.swap_money} всего)</>}
       {cs.pnl != null && <> · итог <span className={cs.pnl >= 0 ? "text-emerald-400" : "text-red-400"}>{cs.pnl > 0 ? "+" : ""}{cs.pnl}</span> в валюте счёта</>}
       {cs.no_spec?.length > 0 && <span className="block text-neutral-600">без данных брокера (спред движка, лот не проверялся): {cs.no_spec.join(", ")}</span>}
       {last.sources && <span className="block text-neutral-600">источники свечей: {Object.entries(last.sources).map(([k, v]) => `${k} ${v}`).join(" · ")}</span>}

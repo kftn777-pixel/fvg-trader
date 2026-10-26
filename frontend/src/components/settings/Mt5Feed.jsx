@@ -3,6 +3,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { api, fmtDate, BACKEND_URL } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Mt5Symbols } from "@/components/settings/Mt5Symbols";
+import { EaHints } from "@/components/settings/EaHints";
 
 const utc = (off) => (off == null ? "—" : `UTC${off >= 0 ? "+" : "−"}${Math.abs(off / 3600)}`);
 const bar = (t) => (t ? fmtDate(new Date(t * 1000).toISOString()) : "—");
@@ -18,7 +19,9 @@ const Status = ({ f }) => (
       <div data-testid="mt5-feed-last-poll">последний опрос: {f.at ? fmtDate(f.at) : "ещё не было"} · время сервера {utc(f.off)}</div>
       <div>список символов: {f.symbols_at ? fmtDate(new Date(f.symbols_at * 1000).toISOString()) : "ещё не получен"}</div>
     </div>
-    {f.at && f.ver < f.need_ver && <div data-testid="mt5-feed-outdated" className="text-xs text-amber-300 mt-2">Советник версии {f.ver} не умеет передавать свечи — скачайте и скомпилируйте v{f.need_ver}.</div>}
+    {f.at && f.ver < f.need_ver && <div data-testid="mt5-feed-outdated" className="text-xs text-amber-300 mt-2">Советник версии {f.ver} не умеет передавать свечи — скачайте и скомпилируйте v{f.latest}.</div>}
+    {f.at && f.ver >= f.need_ver && f.ver < f.latest && <div data-testid="mt5-feed-update" className="text-xs text-sky-300 mt-2">Есть v{f.latest}: передаёт свопы и комиссию за лот для бэктеста — скачайте и скомпилируйте заново.</div>}
+    {(f.feed_err || f.ea_error) && <div data-testid="mt5-feed-error" className="font-mono text-[11px] text-red-300 mt-2 break-all">последняя ошибка: {f.feed_err || f.ea_error}</div>}
     {f.candle_source !== "mt5" && <div data-testid="mt5-feed-not-source" className="text-xs text-neutral-500 mt-2">Свечи сейчас из другого источника — выберите «MetaTrader 5» в блоке «Свечи» выше.</div>}
   </div>
 );
@@ -63,6 +66,7 @@ export const Mt5Feed = () => {
           <Status f={f} />
           <a data-testid="mt5-download-ea" href={`${BACKEND_URL}/api/autotrade/ea.mq5?url=${encodeURIComponent(BACKEND_URL)}`}
             className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400 transition-colors"><Download className="w-4 h-4" />Скачать FVG_MT5_Bridge.mq5</a>
+          <EaHints testId="mt5-hints" texts={[f.feed_err, f.ea_error, ...(f.series_errs || []).map((x) => x.err)]} />
           <p className="text-[11px] text-neutral-600 leading-relaxed">Один советник на любом брокере: передаёт список символов и свечи H4/D/W, а при исполнителе «MT5» ещё и ставит ордера. Разрешите WebRequest для <span className="text-sky-300">{BACKEND_URL}</span> и повесьте советник на любой график. Голубые свечи на графиках — подстановка из TradingView (символа нет у брокера или терминал был офлайн).</p>
         </div>
         <div className="lg:col-span-2">

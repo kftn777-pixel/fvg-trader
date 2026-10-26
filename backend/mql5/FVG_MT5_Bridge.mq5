@@ -5,11 +5,13 @@
 //| reports account type, errors and profit of closed trades.         |
 //| v3: sends the broker symbol list and H4/D/W candles to the app    |
 //|     (candle source «MetaTrader 5» in Settings).                   |
+//| v4: swap spec + average commission per lot from deal history      |
+//|     (backtest costs), feed errors reported to the app.            |
 //| Сервис > Настройки > Советники > Разрешить WebRequest для:        |
 //|   {{HOST}}                                                         |
 //+------------------------------------------------------------------+
 #property strict
-#property version "3.00"
+#property version "4.00"
 #include <Trade/Trade.mqh>
 
 input string InpUrl      = "{{URL}}";
@@ -23,7 +25,10 @@ CTrade trade;
 double gRisk = 0.5, gDailyLoss = 3.0;
 int    gMaxOpen = 5;
 bool   gHalted = false;
-string gConn = "ещё не было опроса", gLastErr = "нет", gLastPoll = "—", gFeed = "ещё не было запросов";
+string gConn = "ещё не было опроса", gLastErr = "нет", gLastPoll = "—", gFeed = "ещё не было запросов", gFeedErr = "";
+string gCommSym[];
+double gCommSum[], gCommVol[];
+datetime gCommAt = 0;
 
 struct ClosedDeal { ulong deal; long pos; double price, profit, vol; long reason; };
 
@@ -32,7 +37,7 @@ int OnInit()
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpSlippage);
    EventSetTimer(MathMax(2, InpPollSec));
-   Print("FVG MT5 bridge v3 started: ", InpUrl);
+   Print("FVG MT5 bridge v4 started: ", InpUrl);
    ShowStatus();
    return(INIT_SUCCEEDED);
 }
@@ -67,7 +72,7 @@ bool AlgoAllowed()
 void ShowStatus()
 {
    string kind = AccountKind() == "demo" ? "ДЕМО" : (AccountKind() == "real" ? "РЕАЛЬНЫЙ" : "конкурс");
-   Comment("FVG MT5 Bridge v3 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
+   Comment("FVG MT5 Bridge v4 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
            "Связь с приложением: ", gConn, " · последний опрос ", gLastPoll, "\n",
            "Алготорговля: ", (AlgoAllowed() ? "включена" : "ВЫКЛЮЧЕНА — нажмите «Алготорговля» на панели"), "\n",
            "Стоп всё: ", (gHalted ? "ДА" : "нет"), " · риск ", DoubleToString(gRisk, 2), "% · макс. сделок ", gMaxOpen, "\n",
@@ -290,11 +295,66 @@ string PostText(string path, string body)
    int code = WebRequest("POST", InpUrl + path, "Content-Type: text/plain; charset=utf-8\r\n", 30000, data, result, rh);
    if(code == 200) return CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
    gFeed = "ОШИБКА отправки свечей: код " + IntegerToString(code) + " err " + IntegerToString(GetLastError());
+   gFeedErr = "post " + IntegerToString(code) + " err " + IntegerToString(GetLastError());
    Print("POST ", path, " failed: ", code);
    return "";
 }
 
 string D(double v, int dg) { return DoubleToString(v, dg); }
+
+string Swap(string s)
+{
+   return IntegerToString(SymbolInfoInteger(s, SYMBOL_SWAP_MODE)) + "|" + D(SymbolInfoDouble(s, SYMBOL_SWAP_LONG), 4) + "|" +
+          D(SymbolInfoDouble(s, SYMBOL_SWAP_SHORT), 4) + "|" + IntegerToString(SymbolInfoInteger(s, SYMBOL_SWAP_ROLLOVER3DAYS));
+}
+
+// Average commission per lot (round turn) by symbol from the last 90 days of account deals; refreshed hourly.
+void LoadCommissions()
+{
+   if(gCommAt > 0 && TimeCurrent() - gCommAt < 3600) return;
+   gCommAt = TimeCurrent();
+   ArrayResize(gCommSym, 0);
+   ArrayResize(gCommSum, 0);
+   ArrayResize(gCommVol, 0);
+   if(!HistorySelect(TimeCurrent() - 90 * 86400, TimeCurrent() + 3600)) return;
+   int n = HistoryDealsTotal();
+   for(int i = 0; i < n; i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      string s = HistoryDealGetString(d, DEAL_SYMBOL);
+      if(s == "") continue;
+      int k = -1;
+      for(int j = 0; j < ArraySize(gCommSym); j++) if(gCommSym[j] == s) { k = j; break; }
+      if(k < 0)
+      {
+         k = ArraySize(gCommSym);
+         ArrayResize(gCommSym, k + 1);
+         ArrayResize(gCommSum, k + 1);
+         ArrayResize(gCommVol, k + 1);
+         gCommSym[k] = s;
+         gCommSum[k] = 0;
+         gCommVol[k] = 0;
+      }
+      gCommSum[k] -= HistoryDealGetDouble(d, DEAL_COMMISSION);
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) == DEAL_ENTRY_IN) gCommVol[k] += HistoryDealGetDouble(d, DEAL_VOLUME);
+   }
+}
+
+string Comm(string s)
+{
+   for(int j = 0; j < ArraySize(gCommSym); j++)
+      if(gCommSym[j] == s && gCommVol[j] > 0) return D(gCommSum[j] / gCommVol[j], 4) + "|" + D(gCommVol[j], 2);
+   return "-1|0";
+}
+
+string Spec(string s)
+{
+   return "P|" + s + "|" + D(SymbolInfoDouble(s, SYMBOL_TRADE_TICK_VALUE), 8) + "|" + D(SymbolInfoDouble(s, SYMBOL_TRADE_TICK_SIZE), 10) + "|" +
+          D(SymbolInfoDouble(s, SYMBOL_VOLUME_MIN), 4) + "|" + D(SymbolInfoDouble(s, SYMBOL_VOLUME_STEP), 4) + "|" +
+          D(SymbolInfoDouble(s, SYMBOL_VOLUME_MAX), 2) + "|" + IntegerToString(SymbolInfoInteger(s, SYMBOL_SPREAD)) + "|" +
+          D(SymbolInfoDouble(s, SYMBOL_POINT), 10) + "|" + IntegerToString(SymbolInfoInteger(s, SYMBOL_DIGITS)) + "|" + Swap(s) + "|" + Comm(s) + "\n";
+}
 
 void SendSymbols()
 {
@@ -310,7 +370,7 @@ void SendSymbols()
               D(SymbolInfoDouble(s, SYMBOL_VOLUME_MAX), 2) + "|" + D(SymbolInfoDouble(s, SYMBOL_TRADE_CONTRACT_SIZE), 4) + "|" +
               D(SymbolInfoDouble(s, SYMBOL_TRADE_TICK_VALUE), 8) + "|" + D(SymbolInfoDouble(s, SYMBOL_TRADE_TICK_SIZE), 10) + "|" +
               IntegerToString(SymbolInfoInteger(s, SYMBOL_SPREAD)) + "|" + IntegerToString(SymbolInfoInteger(s, SYMBOL_TRADE_MODE)) + "|" +
-              SymbolInfoString(s, SYMBOL_CURRENCY_PROFIT) + "|" + SymbolInfoString(s, SYMBOL_CURRENCY_BASE) + "\n";
+              SymbolInfoString(s, SYMBOL_CURRENCY_PROFIT) + "|" + SymbolInfoString(s, SYMBOL_CURRENCY_BASE) + "|" + Swap(s) + "\n";
       if(StringLen(body) > 200000 || i == total - 1)
       {
          string q = "/api/ea/symbols?token=" + UrlEncode(InpToken) + "&reset=" + (first ? "1" : "0") + "&last=" + (i == total - 1 ? "1" : "0");
@@ -320,14 +380,6 @@ void SendSymbols()
       }
    }
    gFeed = "список символов отправлен (" + IntegerToString(total) + ")";
-}
-
-string Spec(string s)
-{
-   return "P|" + s + "|" + D(SymbolInfoDouble(s, SYMBOL_TRADE_TICK_VALUE), 8) + "|" + D(SymbolInfoDouble(s, SYMBOL_TRADE_TICK_SIZE), 10) + "|" +
-          D(SymbolInfoDouble(s, SYMBOL_VOLUME_MIN), 4) + "|" + D(SymbolInfoDouble(s, SYMBOL_VOLUME_STEP), 4) + "|" +
-          D(SymbolInfoDouble(s, SYMBOL_VOLUME_MAX), 2) + "|" + IntegerToString(SymbolInfoInteger(s, SYMBOL_SPREAD)) + "|" +
-          D(SymbolInfoDouble(s, SYMBOL_POINT), 10) + "|" + IntegerToString(SymbolInfoInteger(s, SYMBOL_DIGITS)) + "\n";
 }
 
 // Bars in broker server time; the app converts with &off=. The last (forming) bar is included for live charts.
@@ -350,18 +402,25 @@ void Feed(string &need[], bool syms)
 {
    if(!InpFeed) return;
    string q = "/api/ea/candles?token=" + UrlEncode(InpToken) + "&off=" + IntegerToString(ServerOffset());
-   string body = "";
+   string body = "", errs = "";
    int sent = 0;
+   LoadCommissions();
    for(int i = 0; i < ArraySize(need); i++)
    {
       string f[];
       if(StringSplit(need[i], '|', f) < 5) continue;
-      body += Series(f[1], f[2], StringToInteger(f[3]), (int)StringToInteger(f[4]));
+      string part = Series(f[1], f[2], StringToInteger(f[3]), (int)StringToInteger(f[4]));
+      if(StringSubstr(part, 0, 2) == "E|") errs = StringSubstr(part, 2, StringLen(part) - 3);
+      body += part;
       sent++;
       if(StringLen(body) > 600000) { if(PostText(q, body) == "") return; body = ""; }
    }
    if(body != "" && PostText(q, body) == "") return;
-   if(sent > 0) gFeed = "OK · рядов за последний опрос: " + IntegerToString(sent) + " · " + TimeToString(TimeLocal(), TIME_SECONDS);
+   if(sent > 0)
+   {
+      gFeed = "OK · рядов за последний опрос: " + IntegerToString(sent) + " · " + TimeToString(TimeLocal(), TIME_SECONDS) + (errs != "" ? " · ошибка: " + errs : "");
+      gFeedErr = errs;
+   }
    if(syms) SendSymbols();
 }
 
@@ -370,7 +429,7 @@ void OnTimer()
    bool dd = DailyLossHit();
    string url = InpUrl + "/api/ea/poll?token=" + UrlEncode(InpToken) + "&account=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) +
                 "&balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "&equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) +
-                "&dd=" + (dd ? "1" : "0") + "&ver=3&off=" + IntegerToString(ServerOffset()) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
+                "&dd=" + (dd ? "1" : "0") + "&ver=4&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
                 "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders();

@@ -5,6 +5,7 @@ import { api, errMsg } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 
 const PAGE = 50;
+const SWAP_MODE = { 1: "в пунктах", 2: "в валюте символа", 3: "в валюте маржи", 4: "в валюте счёта", 5: "% годовых от текущей цены", 6: "% годовых от цены открытия", 9: "в валюте прибыли" };
 
 const Row = ({ it, onToggle }) => (
   <tr className="border-t border-[#1a1a1a]" data-testid={`mt5-sym-${it.name}`}>
@@ -12,6 +13,8 @@ const Row = ({ it, onToggle }) => (
     <td className="text-[11px] text-neutral-500">{it.path}</td>
     <td className="font-mono text-[11px]">{it.vol_min ?? "—"} / {it.vol_step ?? "—"}</td>
     <td className="font-mono text-[11px]">{it.spread || "—"}</td>
+    <td className="font-mono text-[11px]" data-testid={`mt5-sym-comm-${it.name}`}>{it.comm_lot != null ? it.comm_lot : "—"}</td>
+    <td className="font-mono text-[11px] text-neutral-400" title={SWAP_MODE[it.swap_mode] || ""}>{it.swap_mode ? `${it.swap_long} / ${it.swap_short}` : "—"}</td>
     <td className="font-mono text-[11px] text-neutral-400">{it.id.startsWith("MT5:") ? "новый" : it.id}</td>
     {it.group
       ? <td colSpan={2} className="text-[11px] text-neutral-500" data-testid={`mt5-sym-group-${it.name}`}>группа «{it.group}»: движок {it.main ? "вкл" : "выкл"} · пробои {it.bo ? "вкл" : "выкл"}</td>
@@ -55,7 +58,7 @@ export const Mt5Symbols = ({ onChange }) => {
       <div className="overflow-x-auto scroll-thin max-h-[28rem]">
         <table className="w-full" data-testid="mt5-sym-table">
           <thead><tr className="text-[10px] uppercase tracking-wider text-neutral-500 text-left">
-            {["Символ", "Раздел", "Мин. лот / шаг", "Спред", "В приложении", "Движок", "Пробои"].map((h) => <th key={h} className="pb-2 font-medium">{h}</th>)}
+            {["Символ", "Раздел", "Мин. лот / шаг", "Спред", "Комиссия/лот", "Своп L / S", "В приложении", "Движок", "Пробои"].map((h) => <th key={h} className="pb-2 font-medium">{h}</th>)}
           </tr></thead>
           <tbody>{d.items.map((it) => <Row key={it.name} it={it} onToggle={toggle} />)}</tbody>
         </table>

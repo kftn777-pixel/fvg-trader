@@ -11,14 +11,17 @@ import tenant
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
-           "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False}
+           "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False,
+           "pair_mode": "block", "skip_alerts": True}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 3
+EA_VERSION = 4
+REVERSE_WAIT_S = 15 * 60
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
         "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5"}
 BUSY = {"queued": "в очереди", "confirm": "ждёт подтверждения", "sent": "отправлен", "placed": "лимитка", "filled": "в позиции"}
 SRC_RU = {"main": "движок", "bo": "пробой W"}
+DIR_RU = {"long": "лонг", "short": "шорт"}
 RETCODE = {10004: "реквота", 10006: "брокер отклонил запрос", 10007: "запрос отменён", 10011: "ошибка обработки запроса",
            10012: "запрос отменён по таймауту", 10013: "неправильный запрос", 10014: "неправильный объём (лот)", 10015: "неправильная цена",
            10016: "неправильные стопы — SL/TP слишком близко к цене", 10017: "торговля по символу запрещена", 10018: "рынок закрыт",
@@ -119,12 +122,17 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
             if via in ("manual", "auto"):
                 await _log(source, ref, app_sym, "not_at_broker", f"символа {_base(app_sym)} нет у брокера MT5 — включено «только символы брокера»")
             return None
-    busy = c.get("one_per_pair", True) and not test and await _pair_busy(app_sym)
+    busy = await _pair_orders(app_sym) if c.get("one_per_pair", True) and not test else []
+    after = []
     if busy:
-        if via in ("manual", "auto"):
-            await _log(source, ref, app_sym, "pair_busy", f"по паре уже есть сделка: {busy}")
-        return None
-    if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}}) >= c["max_open"]:
+        if c.get("pair_mode") != "reverse" or any(o["direction"] == direction for o in busy):
+            if via in ("manual", "auto"):
+                same = c.get("pair_mode") == "reverse"
+                await _log(source, ref, app_sym, "pair_busy", f"по паре уже есть сделка: {_busy_text(busy[0])}" +
+                           (" в ту же сторону — разворот только на противоположный сигнал" if same else ""))
+            return None
+        after = await _reverse(busy, source, app_sym, direction)
+    if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}, "oid": {"$nin": after}}) >= c["max_open"]:
         if not test:
             await _log(source, ref, app_sym, "max_open", f"лимит открытых сделок {c['max_open']}")
         return None
@@ -132,19 +140,63 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
-         "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди"}]}
+         "created_at": now_iso(), "after": after,
+         "events": [{"at": now_iso(), "status": "queued", "note": "в очереди — ждёт закрытия прежней сделки (разворот)" if after else "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
 
 
-async def _pair_busy(app_sym):
+async def _pair_orders(app_sym):
     """Engine and breakout ids of one instrument share a pair (US500 == OANDA:SPX500USD); test orders never occupy it."""
     base = _base(app_sym)
     q = {"status": {"$in": ACTIVE}, "source": {"$ne": "test"}, "foreign": {"$ne": True}}
-    async for o in db.ea_orders.find(q, {"_id": 0, "app_symbol": 1, "status": 1, "source": 1}).sort("created_at", 1):
-        if o.get("app_symbol") and _base(o["app_symbol"]) == base:
-            return f"{base}: {BUSY[o['status']]} · {SRC_RU.get(o['source'], o['source'])}"
-    return None
+    return [o async for o in db.ea_orders.find(q, {"_id": 0, "oid": 1, "app_symbol": 1, "status": 1, "source": 1, "direction": 1}).sort("created_at", 1)
+            if o.get("app_symbol") and _base(o["app_symbol"]) == base]
+
+
+def _busy_text(o):
+    return f"{_base(o['app_symbol'])}: {BUSY[o['status']]} · {SRC_RU.get(o['source'], o['source'])} · {DIR_RU.get(o.get('direction'), '')}"
+
+
+async def _reverse(orders, source, app_sym, direction):
+    """Opposite signal: cancel queued orders, close/cancel the live ones at the executor; the new order waits for them (netting-safe)."""
+    note = f"разворот: противоположный сигнал ({SRC_RU.get(source, source)} · {DIR_RU[direction]})"
+    after = []
+    for o in orders:
+        if o["status"] in ("queued", "confirm"):
+            await _set(o["oid"], "cancelled", note)
+            continue
+        await db.ea_commands.insert_one({"id": new_id(), "oid": o["oid"], "action": "close" if o["status"] == "filled" else "cancel",
+                                         "status": "new", "note": note, "at": now_iso()})
+        await db.ea_orders.update_one({"oid": o["oid"]}, {"$push": {"events": {"at": now_iso(), "status": o["status"], "note": note}}})
+        after.append(o["oid"])
+    old = " + ".join(f"{DIR_RU.get(o.get('direction'), '')} ({SRC_RU.get(o['source'], o['source'])})" for o in orders)
+    await _tell(source, None, f"🔄 <b>Разворот {_base(app_sym)}</b>\nЗакрываю {old}, затем открываю {DIR_RU[direction]} ({SRC_RU.get(source, source)}).")
+    return after
+
+
+async def waiting(o):
+    """Reversal: the new order is held until the old ones are closed; gives up after REVERSE_WAIT_S."""
+    if not o.get("after") or not await db.ea_orders.count_documents({"oid": {"$in": o["after"]}, "status": {"$in": ACTIVE}}):
+        return False
+    age = datetime.now(timezone.utc).timestamp() - datetime.fromisoformat(o["created_at"]).timestamp()
+    if age > REVERSE_WAIT_S:
+        await _set(o["oid"], "cancelled", f"разворот не завершён: прежняя сделка не закрылась за {REVERSE_WAIT_S // 60} мин")
+    return True
+
+
+async def _tell(source, ref, text):
+    """Telegram notice about a signal that did not go to the executor (as a reply to the signal message when known)."""
+    if not (await config()).get("skip_alerts", True):
+        return
+    from trades import notify
+    reply = None
+    if ref and source == "main":
+        reply = ((await db.trades.find_one({"id": ref}, {"tg_message_id": 1})) or {}).get("tg_message_id")
+    elif ref and source == "bo":
+        ev = await db.breakouts.find_one({"id": ref}, {"fvg_message_id": 1, "tg_message_id": 1}) or {}
+        reply = ev.get("fvg_message_id") or ev.get("tg_message_id")
+    await notify(text, reply)
 
 
 async def _log(source, ref, app_sym, reason, note):
@@ -152,6 +204,8 @@ async def _log(source, ref, app_sym, reason, note):
         return
     await db.ea_orders.insert_one({"id": new_id(), "oid": "", "source": source, "ref": ref, "app_symbol": app_sym, "symbol": app_sym, "status": "skipped",
                                    "reason": reason, "created_at": now_iso(), "events": [{"at": now_iso(), "status": "skipped", "note": note}]})
+    tip = "\nЧтобы противоположный сигнал закрывал текущую сделку, включите режим «Разворот» в «Автоторговле»." if reason == "pair_busy" and "разворот" not in note else ""
+    await _tell(source, ref, f"⛔ <b>Ордер не отправлен · {_base(app_sym)}</b> ({SRC_RU.get(source, source)})\n{note}{tip}")
 
 
 async def on_main(tid, via):
@@ -238,7 +292,7 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     me = tenant.me()
     if not c["halted"] and (not me or me["active"]):
         async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
-            if not c["enabled"] and o["source"] != "test":
+            if (not c["enabled"] and o["source"] != "test") or await waiting(o):
                 continue
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())

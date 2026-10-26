@@ -2,11 +2,13 @@
 current autotrade rules — sources on/off, «Одна сделка на пару», «Макс. открытых», daily stop, risk % of a compounding deposit.
 A signal occupies its slot from the close of the signal bar until the close of its exit bar (pending limits count as open orders)."""
 import time
+from bisect import bisect_right
 from datetime import datetime, timezone
 import autotrade as at
 import breakout as bo
 import bo_analysis as boa
 from core import db, get_settings, save_settings
+from candles import get_candles
 from engine import engine_params
 from stats import metrics
 from tenant import PerUser
@@ -43,11 +45,13 @@ async def signals():
     off_pairs, blocked = set(s.get("disabled_pairs") or []), set(P.get("blocked") or [])
     out = []
     q = {"source": "backtest", "origin": "engine_bt", "status": "closed", "result_r": {"$ne": None}}
-    async for t in db.trades.find(q, {"_id": 0, "id": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1}):
+    async for t in db.trades.find(q, {"_id": 0, "id": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1,
+                                      "entry": 1, "sl": 1, "fill_t": 1}):
         t0 = _ts(t["setup_time"]) + H4
         off = t["symbol"] in off_pairs or not P["enabled"].get(t["strategy"], True) or f"{t['symbol']}|{t['strategy']}" in blocked
         out.append({"src": "main", "id": t["id"], "symbol": t["symbol"], "kind": t["strategy"], "dir": t["direction"], "t0": t0,
-                    "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else None})
+                    "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else None,
+                    "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t")})
     cfg = await bo.config()
     f, muted = boa.filters(cfg), cfg.get("muted") or []
     evs = await db.breakouts.find({"backfill": True, "trade.status": {"$in": list(bo.CLOSED)}, "trade.result_r": {"$ne": None}},
@@ -56,7 +60,8 @@ async def signals():
         tr = e["trade"]
         t0 = tr["order_t"] + H4
         out.append({"src": "bo", "id": e["id"], "symbol": e["symbol"], "kind": e.get("name") or e["symbol"], "dir": tr["direction"], "t0": t0,
-                    "t1": max((tr.get("exit_t") or tr["order_t"]) + H4, t0), "r": tr["result_r"], "pre": None if boa.passes(e, f, muted) else "bo_filtered"})
+                    "t1": max((tr.get("exit_t") or tr["order_t"]) + H4, t0), "r": tr["result_r"], "pre": None if boa.passes(e, f, muted) else "bo_filtered",
+                    "entry": tr.get("entry"), "sl": tr.get("sl"), "fill": tr.get("entry_t")})
     for x in out:
         x["base"] = at._base(x["symbol"])
     return out
@@ -67,9 +72,18 @@ def _midnight(t):
     return datetime(d.year, d.month, d.day, tzinfo=at.MSK).timestamp()
 
 
-def replay(sigs, c, dep):
-    """Pure function: chronological portfolio replay. Returns taken/skipped signals, balance curve, drawdown."""
-    sigs = sorted(sigs, key=lambda x: (x["t0"], x["src"], x["id"]))
+def _r_at(o, px):
+    """R of an open trade closed by a reversal at price px (0 if the limit was not filled yet)."""
+    if o.get("fill") and o["fill"] + H4 > o["rev_t"]:
+        return 0.0
+    risk = abs((o.get("entry") or 0) - (o.get("sl") or 0))
+    return round((px - o["entry"]) / risk * (1 if o["dir"] == "long" else -1), 3) if risk else None
+
+
+def replay(sigs, c, dep, price=None):
+    """Pure function: chronological portfolio replay. Returns taken/skipped signals, balance curve, drawdown.
+    pair_mode=reverse: an opposite signal closes the open trade of the pair at the H4 close (price(symbol, t)) and is taken."""
+    sigs = sorted([dict(x) for x in sigs], key=lambda x: (x["t0"], x["src"], x["id"]))
     st = {"bal": dep, "peak": dep, "dd": 0.0}
     open_, curve, taken, skipped = [], [], [], []
 
@@ -90,8 +104,20 @@ def replay(sigs, c, dep):
             day, day_start = m, st["bal"]
         close_until(x["t0"])
         why = x["pre"] or (None if c["sources"].get(x["src"], True) else "source_off")
-        if not why and c.get("one_per_pair", True) and any(o["base"] == x["base"] for o in open_):
+        same = [o for o in open_ if o["base"] == x["base"]]
+        if not why and c.get("one_per_pair", True) and same:
             why = "pair_busy"
+            if c.get("pair_mode") == "reverse" and price and all(o["dir"] != x["dir"] for o in same):
+                rs = []
+                for o in same:
+                    o["rev_t"] = x["t0"]
+                    px = price(o["symbol"], x["t0"])
+                    rs.append(px is not None and _r_at(o, px))
+                if all(r is not None and r is not False for r in rs):
+                    for o, r in zip(same, rs):
+                        o.update(r=r, t1=x["t0"], reversed=True)
+                    close_until(x["t0"])
+                    why = None
         if not why and len(open_) >= c["max_open"]:
             why = "max_open"
         if not why and st["bal"] - day_start <= -c["daily_loss_pct"] / 100 * day_start:
@@ -104,7 +130,7 @@ def replay(sigs, c, dep):
         open_.append(x)
         taken.append(x)
     close_until(float("inf"))
-    return {"taken": taken, "skipped": skipped, "final": st["bal"], "max_dd": st["dd"], "curve": curve}
+    return {"taken": taken, "skipped": skipped, "final": st["bal"], "max_dd": st["dd"], "curve": curve, "reversed": sum(1 for x in taken if x.get("reversed"))}
 
 
 def _thin(curve, n=400):
@@ -119,13 +145,13 @@ def _row(x):
 
 async def run():
     c, dep = await at.config(), await deposit()
-    key = (dep, *(str(c.get(k)) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources")),
+    key = (dep, *(str(c.get(k)) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")),
            await db.trades.count_documents({"source": "backtest"}), await db.breakouts.count_documents({"backfill": True}),
            str((await get_settings()).get("engine", {}).get("blocked")), str((await get_settings()).get("disabled_pairs")))
     if _cache["key"] == key and time.time() - _cache["at"] < 120:
         return _cache["res"]
     sigs = await signals()
-    r = replay(sigs, c, dep)
+    r = replay(sigs, c, dep, await _prices(sigs) if c.get("one_per_pair", True) and c.get("pair_mode") == "reverse" else None)
     tk, sk = r["taken"], r["skipped"]
     by_reason = {k: {"label": v, "n": sum(1 for x in sk if x["reason"] == k), "r": round(sum(x["r"] for x in sk if x["reason"] == k), 2)} for k, v in REASONS.items()}
     days = {}
@@ -138,11 +164,27 @@ async def run():
            "signals": len(sigs), "taken": len(tk), "skipped_n": len(sk), "reasons": by_reason,
            "metrics": metrics([x["r"] for x in tk]), "all_metrics": metrics([x["r"] for x in sigs]),
            "by_src": {s: {"taken": metrics([x["r"] for x in tk if x["src"] == s]), "all": metrics([x["r"] for x in sigs if x["src"] == s])} for s in SRC_RU},
-           "rules": {k: c.get(k) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources")},
+           "rules": {k: c.get(k) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")}, "reversed": r["reversed"],
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"]}
     _cache.update(key=key, at=time.time(), res=res)
     return res
+
+
+async def _prices(sigs):
+    """H4 closes per symbol for reversal exits (closed bar at or before t)."""
+    bars = {}
+    for sym in {x["symbol"] for x in sigs}:
+        try:
+            bars[sym] = (await get_candles(sym, "H4", 3000))[0]
+        except Exception:  # noqa: BLE001
+            bars[sym] = []
+
+    def price(sym, t):
+        b = bars.get(sym) or []
+        i = bisect_right(b, t - H4, key=lambda c: c["t"])
+        return b[i - 1]["c"] if i else None
+    return price
 
 
 async def excluded_ids():

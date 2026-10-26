@@ -10,7 +10,7 @@ const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
 
 const Rules = ({ r }) => (
   <div className="flex flex-wrap gap-2 text-xs" data-testid="atsim-rules">
-    {[`риск ${r.risk_pct}% на сделку`, `макс. открытых ${r.max_open}`, `дневной стоп ${r.daily_loss_pct}%`, r.one_per_pair ? "одна сделка на пару" : "несколько сделок на пару",
+    {[`риск ${r.risk_pct}% на сделку`, `макс. открытых ${r.max_open}`, `дневной стоп ${r.daily_loss_pct}%`, r.one_per_pair ? (r.pair_mode === "reverse" ? "одна сделка на пару · разворот" : "одна сделка на пару") : "несколько сделок на пару",
       `движок ${r.sources?.main === false ? "выкл" : "вкл"}`, `пробои W ${r.sources?.bo === false ? "выкл" : "вкл"}`].map((t) => (
       <span key={t} className="border border-[#262626] px-2 py-0.5 text-neutral-300">{t}</span>))}
     <Link to="/autotrade" className="text-[#3b82f6] hover:underline" data-testid="atsim-rules-link">изменить в «Автоторговле»</Link>
@@ -84,7 +84,7 @@ export const AtSimPanel = ({ tick, onDeposit }) => {
           </label>
           <Metric testId="atsim-final" label="Итоговый депозит" value={money(d.final)} sub={`${d.return_pct > 0 ? "+" : ""}${d.return_pct}%`} tone={d.return_pct >= 0 ? "text-emerald-400" : "text-red-400"} />
           <Metric testId="atsim-dd" label="Макс. просадка" value={`−${d.max_dd_pct}%`} sub={`худший день ${money(d.worst_day)}`} tone="text-red-400" />
-          <Metric testId="atsim-taken" label="Взято сигналов" value={`${d.taken} из ${d.signals}`} sub={`пропущено ${d.skipped_n}`} />
+          <Metric testId="atsim-taken" label="Взято сигналов" value={`${d.taken} из ${d.signals}`} sub={`пропущено ${d.skipped_n}${d.reversed ? ` · развороты ${d.reversed}` : ""}`} />
           <Metric testId="atsim-r" label="R взятых" value={sg(m.total_r)} sub={`все сигналы ${sg(d.all_metrics.total_r)}`} tone={m.total_r >= 0 ? "text-emerald-400" : "text-red-400"} />
           <Metric testId="atsim-wr" label="Винрейт · PF взятых" value={`${m.winrate}% · ${m.pf}`} sub={`движок ${sg(d.by_src.main.taken.total_r)} · пробои ${sg(d.by_src.bo.taken.total_r)}`} />
         </div>
