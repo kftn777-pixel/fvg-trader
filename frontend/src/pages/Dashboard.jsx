@@ -113,7 +113,7 @@ export default function Dashboard() {
           <Panel title="Риск по валютам" testId="exposure-panel"><Exposure exposure={ov?.exposure} limit={ov?.risk_limit_pct || 3} /></Panel>
           <Panel title="Интеграции" testId="integrations-panel">
             <Integration testId="integration-telegram" icon={Send} ok={ov?.telegram_chat} label="Telegram" hint="нет chat_id" />
-            <Integration testId="integration-oanda" icon={Database} ok={ov && (ov.candle_source === "tradingview" || (ov.candle_source === "oanda" && ov.oanda))} label={`Свечи: ${ov?.candle_source === "tradingview" ? "TradingView" : ov?.candle_source === "oanda" ? "OANDA" : "Demo"}`} hint="DEMO свечи" />
+            <Integration testId="integration-oanda" icon={Database} ok={ov && (["tradingview", "mt5"].includes(ov.candle_source) || (ov.candle_source === "oanda" && ov.oanda))} label={`Свечи: ${{ tradingview: "TradingView", mt5: "MetaTrader 5", oanda: "OANDA" }[ov?.candle_source] || "Demo"}`} hint="DEMO свечи" />
             <Integration testId="integration-webhook" icon={Radio} ok label="Вебхук TradingView" />
             {!ov?.telegram_chat && <Link to="/settings" data-testid="go-settings-link" className="block text-xs text-[#3b82f6] hover:underline mt-2">Настроить →</Link>}
           </Panel>

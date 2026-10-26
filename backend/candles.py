@@ -91,12 +91,20 @@ def _ts(s):
 
 
 async def get_candles(sym, gran, count=500, fresh=False):
-    """Returns (candles, source). source: oanda|cache|stale|demo."""
+    """Returns (candles, source). source: oanda|tradingview|cache|stale|demo|mt5|mt5+tv|tv (TradingView in place of MT5)."""
     s = await get_settings()
     token, acct, env = oanda_creds(s)
     src = s.get("candle_source", "tradingview")
+    if src == "mt5":
+        import mt5feed
+        return await mt5feed.get(sym, gran, count, lambda a, g, n: _remote(s, "tradingview", a, g, n, False))
     if src == "demo" or (src == "oanda" and not token):
         return demo_candles(sym)[gran][-count:], "demo"
+    return await _remote(s, src, sym, gran, count, fresh)
+
+
+async def _remote(s, src, sym, gran, count, fresh):
+    token, acct, env = oanda_creds(s)
     ex = (s.get("tv_exchange") or "OANDA").upper()
     key = f"{src}:{sym}:{gran}" if src != "tradingview" or ex == "OANDA" else f"{src}:{ex}:{sym}:{gran}"
     cached = await db.candle_cache.find_one({"_id": key})

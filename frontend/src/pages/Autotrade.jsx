@@ -104,7 +104,7 @@ export default function Autotrade() {
           <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Автоторговля</h1>
           <p className="text-neutral-500 text-sm mt-2 max-w-3xl" data-testid="at-subtitle">{bb
             ? "Исполнение через API Bybit: сервер приложения раз в 15 с ставит ордера на фьючерсы TradFi (USDT) с нашими SL/TP, считает объём по риску, переносит стоп в безубыток и снимает/закрывает сделку, когда её отменяет приложение. Демо или реальный счёт — переключатель в блоке подключения; первый реальный ордер ждёт вашего подтверждения."
-            : "Мост в Bybit MT5: советник FVG_Bybit_Bridge в вашем терминале раз в несколько секунд забирает сигналы, открывает сделку с нашими SL/TP, считает лот по риску, переносит стоп в безубыток и снимает/закрывает сделку, когда её отменяет приложение. Сначала проверьте на демо-счёте."}</p>
+            : "Мост MT5 для любого брокера (в т.ч. Bybit MT5): советник FVG_MT5_Bridge в вашем терминале раз в несколько секунд забирает сигналы, открывает сделку с нашими SL/TP, считает лот по риску, переносит стоп в безубыток и снимает/закрывает сделку, когда её отменяет приложение. Он же передаёт список символов брокера и свечи (источник «MetaTrader 5» в настройках). Сначала проверьте на демо-счёте."}</p>
         </div>
         {c.halted
           ? <button data-testid="at-resume-button" onClick={() => act(() => api.post("/autotrade/halt", { on: false }), "Торговля возобновлена")} className="flex items-center gap-2 h-10 px-4 border border-emerald-500/60 text-emerald-300 hover:bg-emerald-500/10"><Play className="w-4 h-4" />Возобновить</button>
@@ -131,8 +131,8 @@ export default function Autotrade() {
         ) : (
         <div className="border border-[#262626] p-4">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Советник для MT5</div>
-          <a data-testid="at-download-ea" href={`${API}/api/autotrade/ea.mq5?url=${encodeURIComponent(API)}`} className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400"><Download className="w-4 h-4" />Скачать FVG_Bybit_Bridge.mq5</a>
-          <div className="text-xs text-neutral-500 mt-2">Версия 2: тип счёта, понятные ошибки и прибыль по закрытым сделкам — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
+          <a data-testid="at-download-ea" href={`${API}/api/autotrade/ea.mq5?url=${encodeURIComponent(API)}`} className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400"><Download className="w-4 h-4" />Скачать FVG_MT5_Bridge.mq5</a>
+          <div className="text-xs text-neutral-500 mt-2">Версия 3: любой брокер, список символов и свечи для приложения — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
         </div>
         )}
       </div>
@@ -152,6 +152,8 @@ export default function Autotrade() {
             <Toggle testId="at-src-bo" label="Сигналы пробоев W-фрактала" checked={!!c.sources.bo} onChange={(v) => save({ sources: { ...c.sources, bo: v } })} hint="Вход по первому H4 FVG после пробоя (и после выхода из D FVG, если правило включено)." />
             <Toggle testId="at-one-per-pair-switch" label="Одна сделка на пару" checked={c.one_per_pair !== false} onChange={(v) => save({ one_per_pair: v }, v ? "Одна сделка на пару: включено" : "Одна сделка на пару: выключено")}
               hint={`Новый ордер по паре не уходит в ${dst}, пока по ней есть ордер в очереди, ожидающий подтверждения, лимитка или открытая позиция. Сигналы и Telegram — как раньше.`} />
+            {!bb && <Toggle testId="at-broker-only-switch" label="Только символы брокера" checked={!!c.broker_only} onChange={(v) => save({ broker_only: v }, v ? "Сигналы по инструментам, которых нет у брокера, будут пропускаться" : "Ограничение по брокеру снято")}
+              hint={d.broker_symbols ? `Сигнал по инструменту, которого нет у брокера (список: ${d.broker_symbols} символов от советника), не уходит в MT5 и пишется как пропуск.` : "Список символов брокера ещё не получен — нужен советник v3 на связи."} />}
             <Toggle testId="at-alerts-switch" label="Предупреждения в Telegram" checked={c.alerts !== false} onChange={(v) => save({ alerts: v }, v ? "Предупреждения включены" : "Предупреждения выключены")}
               hint={`Дневной стоп, нет связи с ${bb ? "API Bybit" : "советником MT5"} больше 5 минут и «связь восстановлена» — по одному сообщению на случай.`} />
             <div className="flex items-start gap-3">
@@ -167,7 +169,8 @@ export default function Autotrade() {
               <Num testId="at-daily-loss" label="Дневной стоп" value={c.daily_loss_pct} step="0.5" suffix="% от баланса на начало дня" onSave={(v) => save({ daily_loss_pct: v }, "Дневной стоп сохранён")} />
             </div>
             {!bb && <>
-            <label className="flex flex-col gap-1 text-xs text-neutral-500">Суффикс символов в Bybit MT5 (если есть, напр. «.s»)
+            {d.broker_symbols > 0 && <p data-testid="at-broker-autosym" className="text-xs text-emerald-300/80">Символы подбираются автоматически по списку брокера ({d.broker_symbols}): EURUSD → EURUSD.m, US500 → US500.cash, XAUUSD → GOLD… Суффикс нужен, только если подбор не нашёл символ.</p>}
+            <label className="flex flex-col gap-1 text-xs text-neutral-500">Суффикс символов в MT5 (если есть, напр. «.s»)
               <input data-testid="at-suffix" defaultValue={c.suffix} onBlur={(e) => e.target.value !== c.suffix && save({ suffix: e.target.value.trim() }, "Суффикс сохранён")}
                 className="w-40 h-9 bg-[#0e0e0e] border border-[#262626] px-2 font-mono text-sm text-white focus:border-[#3b82f6] outline-none" />
             </label>
@@ -183,10 +186,10 @@ export default function Autotrade() {
       </Panel>
       {!bb && <Panel title="Как подключить" testId="at-howto">
         <ol className="text-sm text-neutral-400 space-y-1 list-decimal pl-5 max-w-4xl">
-          <li>Откройте демо-счёт Bybit MT5 (TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>
+          <li>Откройте демо-счёт у любого MT5-брокера (например, Bybit MT5 TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>
           <li>Сервис → Настройки → Советники: включите «Разрешить алгоритмическую торговлю» и «Разрешить WebRequest», добавьте адрес <code className="text-sky-300">{API}</code>.</li>
           <li>Скачайте советник, положите в MQL5/Experts, откройте в MetaEditor и нажмите «Компилировать».</li>
-          <li>Перетащите FVG_Bybit_Bridge на любой график. Статус выше станет «на связи».</li>
+          <li>Перетащите FVG_MT5_Bridge на любой график. Статус выше станет «на связи».</li>
           <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её крестиком в таблице. Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
         </ol>
       </Panel>}

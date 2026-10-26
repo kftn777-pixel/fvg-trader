@@ -206,7 +206,10 @@ async def reapply():
                     bo.evolve(ev, h4, d, w, E, rules)
                 return evs
             import vision
+            import execcost
+            ctx = await execcost.context([sym])
             for ev in await asyncio.to_thread(work):
+                execcost.bo_event(ev, h4, ctx)
                 await vision.tag_event(ev, h4, w)
                 await db.breakouts.replace_one({"_id": ev["_id"]}, ev)
     finally:

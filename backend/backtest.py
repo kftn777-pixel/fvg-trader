@@ -7,6 +7,8 @@ from core import db, get_settings, new_id, now_iso
 from candles import get_candles
 from engine import engine_params, evaluate, walk, H4
 from tenant import PerUser
+import execcost
+import mt5feed
 
 log = logging.getLogger("backtest")
 WARMUP = 300
@@ -77,26 +79,45 @@ async def run(bars=3000, syms=None):
     try:
         s = await get_settings()
         P = engine_params(s)
-        pairs = syms or s["pairs"]
+        pairs = await execcost.filter_broker(syms or s["pairs"])
         await db.backtest_runs.insert_one({"run_id": rid, "status": "running", "started": now_iso(), "total": len(pairs),
-                                           "done": 0, "bars": bars, "per_pair": {}, "errors": {}})
+                                           "done": 0, "bars": bars, "per_pair": {}, "errors": {}, "stage": ""})
+        if s.get("candle_source") == "mt5":
+            async def prog(a, b):
+                await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": f"загрузка истории из MT5 {a}/{b}"}})
+            pf = await mt5feed.prefetch(pairs, {"H4": bars, "D": 1000, "W": 600}, progress=prog)
+            await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": "", "prefetch": pf}})
+        ctx = await execcost.context(pairs)
+        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"costs": ctx["cfg"]}})
         await db.trades.delete_many({"origin": "engine_bt", **({"symbol": {"$in": syms}} if syms else {})})
+        costs, skipped, no_spec, srcs = [], 0, [], {}
         for sym in pairs:
+            k = sym.replace(".", "_")
             try:
-                h4, _ = await get_candles(sym, "H4", bars, fresh=True)
+                h4, src = await get_candles(sym, "H4", bars, fresh=True)
                 d, _ = await get_candles(sym, "D", 1000, fresh=True)
                 w, _ = await get_candles(sym, "W", 600, fresh=True)
                 docs = await asyncio.to_thread(simulate, sym, h4, d, w, P, s["limit_cancel_bars"])
+                n_skip = 0
+                if ctx["cfg"]["enabled"]:
+                    docs, n_skip = execcost.engine_docs(docs, h4, ctx)
+                    costs += [x.get("cost") for x in docs]
+                    skipped += n_skip
+                    if not ctx["specs"].get(sym):
+                        no_spec.append(sym)
                 if docs:
                     await db.trades.insert_many(docs)
-                upd = {f"per_pair.{sym}": {"trades": len(docs), "from": _iso(h4[WARMUP]["t"]) if len(h4) > WARMUP else None}}
+                srcs[src] = srcs.get(src, 0) + 1
+                upd = {f"per_pair.{k}": {"trades": len(docs), "skipped_lot": n_skip, "source": src,
+                                         "from": _iso(h4[WARMUP]["t"]) if len(h4) > WARMUP else None}}
             except Exception as e:  # noqa: BLE001
                 log.warning("backtest %s: %s", sym, e)
-                upd = {f"errors.{sym}": str(e)}
+                upd = {f"errors.{k}": str(e)}
             await db.backtest_runs.update_one({"run_id": rid}, {"$set": upd, "$inc": {"done": 1}})
-        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "done", "finished": now_iso()}})
+        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "done", "finished": now_iso(), "sources": srcs,
+                                                                     "cost_summary": {**execcost.summary(costs), "skipped_lot": skipped, "no_spec": no_spec}}})
     except Exception as e:  # noqa: BLE001
-        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "failed", "error": str(e)}})
+        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "failed", "error": str(e)}}, upsert=True)
     finally:
         _task["running"] = False
 

@@ -60,6 +60,8 @@ def new_id():
 
 
 def norm_symbol(sym: str) -> str:
+    if (sym or "")[:4].upper() == "MT5:":
+        return "MT5:" + sym[4:].strip()
     s = (sym or "").upper().split(":")[-1].replace("_", "").replace("/", "")
     return s
 
@@ -68,6 +70,8 @@ def pip_size(sym: str) -> float:
     import instruments
     if sym in instruments.PIP:
         return instruments.PIP[sym]
+    if sym in instruments.EXTRA:
+        return instruments.EXTRA[sym]["pip"]
     if sym.startswith("XAU"):
         return 0.1
     return 0.01 if sym.endswith("JPY") else 0.0001
@@ -75,7 +79,7 @@ def pip_size(sym: str) -> float:
 
 def currencies(sym: str):
     import instruments
-    if sym in instruments.TV:
+    if sym in instruments.TV or ":" in sym:
         return [sym]
     return [sym[:3], sym[3:6]]
 
@@ -87,7 +91,8 @@ async def get_settings():
     import instruments
     s["groups"] = {**instruments.MAIN_DEFAULT, **(s.get("groups") or {})}
     s["base_pairs"] = [p for p in s["pairs"] if p not in instruments.TV]
-    s["pairs"] = s["base_pairs"] + instruments.main_syms(s["groups"])
+    s["mt5_extra"] = [x for x in s.get("mt5_extra") or [] if x.startswith("MT5:")]
+    s["pairs"] = s["base_pairs"] + instruments.main_syms(s["groups"]) + s["mt5_extra"]
     return s
 
 

@@ -21,7 +21,7 @@ const rColor = (r) => (r > 0 ? TV.up : r < 0 ? TV.down : TV.flat);
 const useTrades = (symbol, strategy, reload) => {
   const [trades, setTrades] = useState([]);
   useEffect(() => {
-    api.get(`/chart-trades/${symbol}`, { params: strategy ? { strategy } : {} }).then((r) => setTrades(r.data)).catch(() => setTrades([]));
+    api.get(`/chart-trades/${encodeURIComponent(symbol)}`, { params: strategy ? { strategy } : {} }).then((r) => setTrades(r.data)).catch(() => setTrades([]));
   }, [symbol, strategy, reload]);
   return trades;
 };
@@ -48,6 +48,11 @@ const tradeMarkers = (geo, candles) => geo.flatMap(({ tr, ie, ix }) => {
   return out;
 });
 
+// bars TradingView supplied while the source is MetaTrader 5 (symbol missing at the broker / terminal offline)
+const tvBar = ({ tv, ...c }) => (tv ? { ...c, color: c.close >= c.open ? "#bfdbfe" : "#3b82f6", borderColor: "#1d4ed8", wickColor: "#1d4ed8" } : c);
+const SRC_BADGE = { mt5: ["MT5 · свечи брокера", "text-emerald-800 border-emerald-600/60"], "mt5+tv": ["MT5 + голубые свечи TradingView (терминал офлайн)", "text-blue-800 border-blue-500/60"],
+  tv: ["TradingView вместо MT5 — символа нет у брокера / история ещё не пришла", "text-blue-800 border-blue-500/60"] };
+
 const prec = (sym) => (sym.endsWith("JPY") ? 3 : sym.startsWith("XAU") ? 2 : 5);
 
 const useChartData = (symbol, tf) => {
@@ -55,7 +60,8 @@ const useChartData = (symbol, tf) => {
   const [err, setErr] = useState(null);
   useEffect(() => {
     setData(null); setErr(null);
-    api.get(`/chart-data/${symbol}`, { params: { tf } }).then((r) => setData(r.data)).catch((e) => setErr(errMsg(e)));
+    api.get(`/chart-data/${encodeURIComponent(symbol)}`, { params: { tf } })
+      .then((r) => setData({ ...r.data, tvBars: r.data.candles.filter((c) => c.tv).length, candles: r.data.candles.map(tvBar) })).catch((e) => setErr(errMsg(e)));
   }, [symbol, tf]);
   return { data, err };
 };
@@ -265,8 +271,8 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   useEffect(() => {
     if (!data) return undefined;
     let stop = false;
-    const tick = () => api.get(`/live-bar/${data.symbol}`, { params: { tf } }).then((r) => {
-      const b = r.data.bar;
+    const tick = () => api.get(`/live-bar/${encodeURIComponent(data.symbol)}`, { params: { tf } }).then((r) => {
+      const b = r.data.bar && tvBar(r.data.bar);
       if (stop || !b || !seriesRef.current || b.time < data.candles[data.candles.length - 1].time) return;
       try { seriesRef.current.update(b); setLive(b); } catch { /* chart disposed */ }
     }).catch(() => {});
@@ -345,6 +351,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
           {live && <span data-testid={`${testId}-live`} className="font-mono text-[10px] bg-white/90 border border-[#F23645]/60 text-[#131722] px-2 py-1"><span className="inline-block w-1.5 h-1.5 rounded-full bg-[#F23645] animate-pulse mr-1" />LIVE {live.close}</span>}
           {data.source === "demo" && <span className="font-mono text-[10px] text-amber-300 border border-amber-500/40 bg-amber-500/10 px-2 py-1">DEMO DATA</span>}
           {data.source === "stale" && <span className="font-mono text-[10px] text-red-300 border border-red-500/40 px-2 py-1">кэш · источник свечей недоступен</span>}
+          {SRC_BADGE[data.source] && <span data-testid={`${testId}-source-badge`} className={`font-mono text-[10px] bg-white/90 border px-2 py-1 ${SRC_BADGE[data.source][1]}`}>{SRC_BADGE[data.source][0]}{data.tvBars ? ` · голубых: ${data.tvBars}` : ""}</span>}
         </div>
       )}
       <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} showTrades={showTrades} setShowTrades={setShowTrades}

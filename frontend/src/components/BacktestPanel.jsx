@@ -3,6 +3,22 @@ import { FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
+import { ExecCosts } from "@/components/ExecCosts";
+
+const CostSummary = ({ last }) => {
+  const cs = last?.cost_summary;
+  if (!cs || !last.costs?.enabled) return null;
+  return (
+    <div data-testid="backtest-cost-summary" className="font-mono text-[11px] text-neutral-400 mt-2">
+      Исполнение как у брокера: депозит {last.costs.deposit} · риск {last.costs.risk_pct}% · задержка {last.costs.delay_s} с ·
+      издержки в среднем <span className="text-amber-300">−{cs.avg_cost_r}R</span>/сделку ·
+      пропущено по мин. лоту <span data-testid="backtest-skipped-lot" className="text-amber-300">{cs.skipped_lot}</span>
+      {cs.pnl != null && <> · итог <span className={cs.pnl >= 0 ? "text-emerald-400" : "text-red-400"}>{cs.pnl > 0 ? "+" : ""}{cs.pnl}</span> в валюте счёта</>}
+      {cs.no_spec?.length > 0 && <span className="block text-neutral-600">без данных брокера (спред движка, лот не проверялся): {cs.no_spec.join(", ")}</span>}
+      {last.sources && <span className="block text-neutral-600">источники свечей: {Object.entries(last.sources).map(([k, v]) => `${k} ${v}`).join(" · ")}</span>}
+    </div>
+  );
+};
 
 export const BacktestPanel = ({ onDone, onShow }) => {
   const [st, setSt] = useState(null);
@@ -49,9 +65,11 @@ export const BacktestPanel = ({ onDone, onShow }) => {
           <FlaskConical className="w-4 h-4" />{st?.running ? "Идёт бэктест…" : "Запустить бэктест"}
         </button>
         <span data-testid="backtest-status" className="font-mono text-[11px] text-neutral-500">
-          {last ? `${last.status === "running" ? "идёт" : last.status === "done" ? "готово" : last.status} · ${last.done}/${last.total} пар · сделок ${st.trades} · ${fmtDate(last.started)}` : "ещё не запускался"}
+          {last ? `${last.status === "running" ? (last.stage || "идёт") : last.status === "done" ? "готово" : last.status === "failed" ? `ошибка: ${last.error}` : last.status} · ${last.done}/${last.total} пар · сделок ${st.trades} · ${fmtDate(last.started)}` : "ещё не запускался"}
         </span>
       </div>
+      <CostSummary last={last} />
+      <div className="mt-3"><ExecCosts testId="backtest-costs" /></div>
       {st?.running && <div className="h-1.5 bg-[#1a1a1a] mt-3"><div data-testid="backtest-progress" className="h-1.5 bg-[#3b82f6] transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>}
       {last && Object.keys(last.errors || {}).length > 0 && <div className="text-xs text-red-400 mt-2">Ошибки: {Object.keys(last.errors).join(", ")}</div>}
       <p className="text-[11px] text-neutral-600 mt-3">Пошагово по закрытым свечам H4 с теми же правилами, что и живой движок (без заглядывания вперёд). Лимит риска на валюту и Telegram в бэктесте не применяются. Результаты попадают в источник «Бэктест»; предыдущий прогон движка заменяется, импорт CSV не трогается.</p>

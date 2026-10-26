@@ -11,12 +11,12 @@ import tenant
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
-           "executor": "mt5", "alerts": True, "one_per_pair": True}
+           "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 2
+EA_VERSION = 3
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
-        "pair_busy": "по паре уже есть сделка"}
+        "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5"}
 BUSY = {"queued": "в очереди", "confirm": "ждёт подтверждения", "sent": "отправлен", "placed": "лимитка", "filled": "в позиции"}
 SRC_RU = {"main": "движок", "bo": "пробой W"}
 RETCODE = {10004: "реквота", 10006: "брокер отклонил запрос", 10007: "запрос отменён", 10011: "ошибка обработки запроса",
@@ -88,9 +88,11 @@ def _base(app_sym):
     return instruments.BYBIT.get(app_sym) or app_sym.split(":")[-1]
 
 
-def mt5_symbol(c, app_sym):
+async def mt5_symbol(c, app_sym):
+    """«Свои названия» → symbol from the broker list sent by the EA → name + suffix."""
+    import mt5map
     base = _base(app_sym)
-    return c["symbol_map"].get(base) or (base + c["suffix"])
+    return c["symbol_map"].get(base) or await mt5map.resolve(app_sym) or (base + c["suffix"])
 
 
 def digits(app_sym):
@@ -111,6 +113,12 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
         return None
     if await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE + ["closed"]}, "foreign": {"$ne": True}}, {"_id": 1}):
         return None
+    if c.get("broker_only") and c["executor"] == "mt5" and not test:
+        import mt5map
+        if await mt5map.known() and not await mt5map.resolve(app_sym):
+            if via in ("manual", "auto"):
+                await _log(source, ref, app_sym, "not_at_broker", f"символа {_base(app_sym)} нет у брокера MT5 — включено «только символы брокера»")
+            return None
     busy = c.get("one_per_pair", True) and not test and await _pair_busy(app_sym)
     if busy:
         if via in ("manual", "auto"):
@@ -122,7 +130,7 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
         return None
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
-    o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": mt5_symbol(c, app_sym),
+    o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
          "created_at": now_iso(), "events": [{"at": now_iso(), "status": "queued", "note": "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
@@ -355,9 +363,10 @@ async def state():
         return {"config": c, "ea": {**ea, "online": online}, "bybit": {**bx.public(bcfg), "state": {**bst, "online": b_on}}, "orders": orders,
                 "checklist": steps, "ready": ready, "errors": errors, "open": await db.ea_orders.count_documents({"status": {"$in": ACTIVE}})}
     steps, ready = _checklist(c, ea, online, tests)
+    meta = await db.mt5_feed.find_one({"_id": "meta"}, {"_id": 0, "count": 1, "at": 1}) or {}
     errors = [{"at": o["events"][-1]["at"], "symbol": o["symbol"], "text": o["events"][-1]["note"]} for o in own if o["status"] == "rejected"][:5]
     return {"config": c, "ea": {**ea, "online": online, "outdated": bool(ea.get("at")) and int(ea.get("ver") or 0) < EA_VERSION},
-            "orders": orders, "checklist": steps, "ready": ready, "errors": errors,
+            "orders": orders, "checklist": steps, "ready": ready, "errors": errors, "broker_symbols": meta.get("count") or 0,
             "open": await db.ea_orders.count_documents({"status": {"$in": ACTIVE}})}
 
 

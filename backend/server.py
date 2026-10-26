@@ -41,6 +41,9 @@ import atsim
 import datasync
 import trade_review as trv
 import mt5report
+import mt5feed
+import mt5map
+import execcost
 import vision
 import instruments
 import autotrade
@@ -110,7 +113,7 @@ class SettingsPatch(BaseModel):
     oanda_account: Optional[str] = None
     oanda_env: Optional[Literal["practice", "live"]] = None
     limit_cancel_bars: Optional[int] = None
-    candle_source: Optional[Literal["tradingview", "oanda", "demo"]] = None
+    candle_source: Optional[Literal["tradingview", "oanda", "demo", "mt5"]] = None
     signal_source: Optional[Literal["backend", "pine"]] = None
     engine: Optional[Dict] = None
     tv_exchange: Optional[str] = None
@@ -317,7 +320,7 @@ async def chart_data(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
             for k, arr in (("high", ctx["w_highs"]), ("low", ctx["w_lows"])) for f in arr if f["t"] >= t0] if tf == "W" else []
     return {
         "symbol": ctx["symbol"], "source": ctx["source"], "tf": tf,
-        "candles": [{"time": c["t"], "open": c["o"], "high": c["h"], "low": c["l"], "close": c["c"]} for c in candles],
+        "candles": [{"time": c["t"], "open": c["o"], "high": c["h"], "low": c["l"], "close": c["c"], **({"tv": True} if c.get("src") == "tv" else {})} for c in candles],
         "fvg": {"w": [_zone(z) for z in ctx["fvg_w"]],
                 "d": [_zone(z) for z in ctx["fvg_d"]] if tf in ("H4", "D") else [],
                 "h4": [_zone(z) for z in ctx["fvg_h4"] if z["t"] >= t0] if tf == "H4" else []},
@@ -387,7 +390,9 @@ async def read_settings():
 async def update_settings(p: SettingsPatch):
     patch = {k: v for k, v in p.model_dump().items() if v is not None}
     if "pairs" in patch:
-        patch["pairs"] = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x) and norm_symbol(x) not in instruments.TV]
+        ids = [norm_symbol(x) for x in patch["pairs"] if norm_symbol(x)]
+        patch["mt5_extra"] = list(dict.fromkeys(x for x in ids if x.startswith("MT5:")))
+        patch["pairs"] = list(dict.fromkeys(x for x in ids if x not in instruments.TV and not x.startswith("MT5:")))
     if "tv_exchange" in patch:
         patch["tv_exchange"] = patch["tv_exchange"].strip().upper()
     if "engine" in patch:
@@ -721,7 +726,7 @@ async def breakout_config_save(body: BreakoutConfig):
     patch = body.model_dump(exclude_none=True)
     for k in ("symbols", "muted"):
         if k in patch:
-            patch[k] = list(dict.fromkeys(x.strip().upper() for x in patch[k] if x.strip()))
+            patch[k] = list(dict.fromkeys(norm_symbol(x) if x.strip().upper().startswith("MT5:") else x.strip().upper() for x in patch[k] if x.strip()))
     if "beyond_only" in patch:
         await bor.set_rule("beyond", on=patch.pop("beyond_only"))
         asyncio.create_task(boe.reapply())
@@ -794,7 +799,7 @@ async def breakout_beyond_rule():
 @api.post("/breakouts/check")
 async def breakout_check(ticker: str = Query(..., min_length=2)):
     try:
-        return await bo.check_symbol(ticker.strip().upper())
+        return await bo.check_symbol(norm_symbol(ticker) if ticker.strip().upper().startswith("MT5:") else ticker.strip().upper())
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, str(e))
 
@@ -1271,6 +1276,10 @@ async def breakout_thresholds_run(bg: BackgroundTasks):
 async def breakout_rebuild(bg: BackgroundTasks, bars: int = Query(3000, ge=200, le=5000)):
     if bo.status().get("rebuilding") or bo.status().get("thr_running"):
         raise HTTPException(409, "пересчёт истории или сравнение порогов уже идёт")
+    try:
+        await execcost.filter_broker((await bo.config())["symbols"])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
     bo._state["rebuilding"] = True
     bo._state.update(rb_done=0, rb_total=0)
     bg.add_task(bo.rebuild, bars)
@@ -1320,6 +1329,10 @@ async def engine_scan_now(bg: BackgroundTasks):
 async def backtest_run(bg: BackgroundTasks, bars: int = Query(3000, ge=500, le=5000)):
     if bt.running():
         raise HTTPException(409, "бэктест уже идёт")
+    try:
+        await execcost.filter_broker((await get_settings())["pairs"])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
     bg.add_task(bt.run, bars)
     return {"status": "started"}
 
@@ -1377,13 +1390,20 @@ async def engine_status():
 @api.get("/live-bar/{symbol}")
 async def live(symbol: str, tf: Literal["H4", "D", "W"] = "H4"):
     s = await get_settings()
-    if s["candle_source"] != "tradingview":
+    tv = False
+    if s["candle_source"] == "mt5":
+        b = await mt5feed.live(norm_symbol(symbol), tf)
+        if not b and symbol.upper().startswith("MT5:"):
+            return {"bar": None}
+        tv = not b
+    elif s["candle_source"] != "tradingview":
         return {"bar": None}
-    try:
-        b = await live_bar(instruments.tv(symbol.upper()) if ":" in symbol or symbol.upper() in instruments.TV else norm_symbol(symbol), tf, s["tv_exchange"])
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(503, str(e))
-    return {"bar": b and {"time": b["t"], "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"]}}
+    if s["candle_source"] != "mt5" or tv:
+        try:
+            b = await live_bar(instruments.tv(symbol.upper()) if ":" in symbol or symbol.upper() in instruments.TV else norm_symbol(symbol), tf, s["tv_exchange"])
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(503, str(e))
+    return {"bar": b and {"time": b["t"], "open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"], **({"tv": True} if tv and s["candle_source"] == "mt5" else {})}}
 
 
 @api.get("/report/daily/preview")
@@ -1634,13 +1654,78 @@ async def _token_user(kind, token):
 @api.get("/ea/poll")
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
                   ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
-                  open_pos: Optional[str] = None, open_ord: Optional[str] = None):
-    info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300]}
+                  open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0):
+    info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300], "off": off}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:
         raise HTTPException(403, "bad token")
+    if ver >= mt5feed.EA_FEED_VER:
+        txt += "".join(x + "\n" for x in await mt5feed.lines(off))
     return PlainTextResponse(txt)
+
+
+async def _ea_auth(token):
+    await _token_user("ea", token)
+    if not token or token != (await autotrade.config())["token"]:
+        raise HTTPException(403, "bad token")
+
+
+@api.post("/ea/candles")
+async def ea_candles(request: Request, token: str, off: int = 0):
+    await _ea_auth(token)
+    n = await mt5feed.ingest_candles((await request.body()).decode("utf-8", "ignore"), off)
+    return PlainTextResponse(f"OK {n}\n")
+
+
+@api.post("/ea/symbols")
+async def ea_symbols(request: Request, token: str, reset: int = 0, last: int = 0):
+    await _ea_auth(token)
+    n = await mt5feed.ingest_symbols((await request.body()).decode("utf-8", "ignore"), bool(reset), bool(last))
+    return PlainTextResponse(f"OK {n}\n")
+
+
+@api.get("/mt5/feed")
+async def mt5_feed_status():
+    return await mt5feed.status()
+
+
+@api.get("/mt5/symbols")
+async def mt5_symbols(q: str = "", cat: str = "", offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=300)):
+    return await mt5feed.symbols(q, cat, offset, limit)
+
+
+class Mt5Instrument(BaseModel):
+    id: str = Field(min_length=2, max_length=60)
+    scope: Literal["main", "bo"]
+    on: bool
+
+
+@api.post("/mt5/instruments")
+async def mt5_instrument(body: Mt5Instrument):
+    try:
+        return await mt5feed.set_instrument(norm_symbol(body.id), body.scope, body.on)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+class ExecCosts(BaseModel):
+    enabled: Optional[bool] = None
+    deposit: Optional[float] = Field(None, gt=0, le=1e9)
+    risk_pct: Optional[float] = Field(None, gt=0, le=10)
+    delay_s: Optional[float] = Field(None, ge=0, le=3600)
+    broker_only: Optional[bool] = None
+
+
+@api.get("/exec-costs")
+async def exec_costs():
+    meta = await db.mt5_feed.find_one({"_id": "meta"}, {"_id": 0, "count": 1, "server": 1, "company": 1}) or {}
+    return {**(await execcost.config()), "broker": meta}
+
+
+@api.put("/exec-costs")
+async def exec_costs_save(body: ExecCosts):
+    return await execcost.save(body.model_dump(exclude_none=True))
 
 
 @api.post("/ea/report")
@@ -1669,6 +1754,7 @@ class AutoCfg(BaseModel):
     executor: Optional[Literal["mt5", "bybit"]] = None
     alerts: Optional[bool] = None
     one_per_pair: Optional[bool] = None
+    broker_only: Optional[bool] = None
 
 
 class BybitCfg(BaseModel):
@@ -1814,11 +1900,11 @@ async def autotrade_daily_send():
 @api.get("/autotrade/ea.mq5")
 async def autotrade_ea(url: str):
     c = await autotrade.config()
-    src = (ROOT / "mql5" / "FVG_Bybit_Bridge.mq5").read_text(encoding="utf-8")
+    src = (ROOT / "mql5" / "FVG_MT5_Bridge.mq5").read_text(encoding="utf-8")
     u = urlparse(url)
     src = src.replace("{{URL}}", url.rstrip("/")).replace("{{TOKEN}}", c["token"]).replace("{{HOST}}", f"{u.scheme}://{u.netloc}")
     return Response(b"\xef\xbb\xbf" + src.encode("utf-8"), media_type="text/plain; charset=utf-8",
-                    headers={"Content-Disposition": 'attachment; filename="FVG_Bybit_Bridge.mq5"'})
+                    headers={"Content-Disposition": 'attachment; filename="FVG_MT5_Bridge.mq5"'})
 
 
 class AskBody(BaseModel):
@@ -1917,6 +2003,7 @@ async def startup():
     for u in await tenant.users(active_only=False):
         with tenant.as_user(u):
             await auth.init_user(u)
+            await mt5feed.refresh_extras()
     asyncio.create_task(_platform_hook())
     for t in instruments.BYBIT:
         await db.breakouts.update_many({"symbol": t}, {"$set": {"name": bo.label(t)}})

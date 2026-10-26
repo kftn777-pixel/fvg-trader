@@ -7,6 +7,7 @@ import { EnginePanel } from "@/components/EnginePanel";
 import { TpCapPanel } from "@/components/TpCapPanel";
 import { DataSyncPanel } from "@/components/DataSyncPanel";
 import { OwnBot } from "@/components/settings/OwnBot";
+import { Mt5Feed } from "@/components/settings/Mt5Feed";
 
 const ALL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY", "XAUUSD"];
 
@@ -81,8 +82,8 @@ export default function Settings() {
         </Panel>
 
         <Panel title="Свечи" testId="settings-oanda-panel">
-          <Field label="Источник свечей" hint="TradingView — публичный фид графиков (неофициальный, без ключа)">
-            <div className="flex gap-2">{[["tradingview", "TradingView"], ["oanda", "OANDA v20"], ["demo", "Demo"]].map(([v, l]) => (
+          <Field label="Источник свечей" hint={s.candle_source === "mt5" ? "MetaTrader 5 — свечи вашего брокера от советника FVG_MT5_Bridge; чего нет у брокера — из TradingView (голубые свечи)" : "TradingView — публичный фид графиков (неофициальный, без ключа)"}>
+            <div className="flex flex-wrap gap-2">{[["tradingview", "TradingView"], ["mt5", "MetaTrader 5"], ["oanda", "OANDA v20"], ["demo", "Demo"]].map(([v, l]) => (
               <button key={v} data-testid={`candle-source-${v}`} onClick={() => save({ candle_source: v })} className={`h-8 px-3 text-xs border transition-colors ${s.candle_source === v ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] text-neutral-500 hover:text-white"}`}>{l}</button>
             ))}</div>
           </Field>
@@ -108,10 +109,12 @@ export default function Settings() {
         </Panel>
       </div>
 
+      <Mt5Feed />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title={`Инструменты · ${s.pairs.length}/${ALL_PAIRS.length}`} className="lg:col-span-2" testId="settings-pairs-panel">
           <div className="flex flex-wrap gap-2">
-            {ALL_PAIRS.map((p) => (
+            {[...ALL_PAIRS, ...s.base_pairs.filter((p) => !ALL_PAIRS.includes(p)), ...(s.mt5_extra || [])].map((p) => (
               <button key={p} data-testid={`pair-toggle-${p}`} onClick={() => togglePair(p)}
                 className={`font-mono text-xs px-2.5 py-1.5 border transition-colors duration-150 ${s.pairs.includes(p) ? "border-[#3b82f6] bg-[#3b82f6]/10 text-white" : "border-[#262626] text-neutral-600 hover:text-neutral-300"}`}>{p}</button>
             ))}

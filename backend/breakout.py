@@ -85,7 +85,7 @@ async def save_config(patch, reason="ручное изменение"):
 
 
 async def check_symbol(ticker):
-    bars = await fetch_tv(ticker, "W", 3)
+    bars = (await get_candles(ticker, "W", 3))[0] if ticker.startswith("MT5:") else await fetch_tv(ticker, "W", 3)
     return {"ok": bool(bars), "last": bars[-1]["c"] if bars else None}
 
 
@@ -537,7 +537,10 @@ async def backfill(sym, h4, d, w, P, bars=84):
     E = entry_params(cfg)
     with ProcessPoolExecutor(max_workers=1) as pool:
         evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, E, bars, bo_rules.active(cfg, sym))
+    import execcost
+    ctx = await execcost.context([sym])
     for ev in evs:
+        execcost.bo_event(ev, h4, ctx)
         await db.breakouts.update_one({"_id": ev["_id"], "backfill": True}, {"$set": ev}, upsert=False)
         await db.breakouts.update_one({"_id": ev["_id"]}, {"$setOnInsert": ev}, upsert=True)
     return len(evs)
@@ -547,9 +550,17 @@ async def rebuild(bars=3000, syms=None):
     """Recomputes the statistical history for all (or given) instruments (backfill events only)."""
     _state.update(rebuilding=True, rb_done=0, rb_total=0)
     try:
-        cfg, P = await config(), engine_params(await get_settings())
-        syms = syms or cfg["symbols"]
+        import execcost
+        import mt5feed
+        s = await get_settings()
+        cfg, P = await config(), engine_params(s)
+        syms = await execcost.filter_broker(syms or cfg["symbols"])
         _state["rb_total"] = len(syms)
+        if s.get("candle_source") == "mt5":
+            async def prog(a, b):
+                _state["rb_stage"] = f"история MT5 {a}/{b}"
+            await mt5feed.prefetch(syms, {"H4": bars + 100, "D": 1000, "W": 400}, progress=prog)
+            _state["rb_stage"] = ""
         n = 0
         for sym in syms:
             try:
@@ -675,7 +686,10 @@ async def scan_symbol(sym, P):
     evs = await db.breakouts.find(q).to_list(5000)
     all_notes = await asyncio.to_thread(lambda: [evolve(ev, h4, d, w, E, rules) for ev in evs])
     import vision
+    import execcost
+    ctx = await execcost.context([sym])
     for ev, notes in zip(evs, all_notes):
+        execcost.bo_event(ev, h4, ctx)
         await vision.tag_event(ev, h4, w)
         tr = ev.get("trade") or {}
         if notes and tr.get("entry_t") and await db.breakouts.find_one(

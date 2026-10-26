@@ -16,6 +16,7 @@ import { VisionPanel } from "@/components/VisionPanel";
 import { GroupToggles } from "@/components/GroupToggles";
 import { EntryAnalysis } from "@/components/breakouts/EntryAnalysis";
 import { ConfigTimeline } from "@/components/breakouts/ConfigTimeline";
+import { ExecCosts } from "@/components/ExecCosts";
 
 export default function Breakouts() {
   const [cfg, setCfg] = useState(null);
@@ -56,7 +57,7 @@ export default function Breakouts() {
             <Download className="w-4 h-4" />Код для MT5
           </a>
           <button data-testid="breakout-rebuild-button" disabled={st?.rebuilding} onClick={rebuild} className="flex items-center gap-2 h-9 px-4 text-sm rounded-sm border border-[#262626] hover:border-neutral-500 disabled:opacity-50">
-            <History className="w-4 h-4" />{st?.rebuilding ? `История ${st.rb_done}/${st.rb_total}` : "Пересчитать историю"}
+            <History className="w-4 h-4" />{st?.rebuilding ? (st.rb_stage || `История ${st.rb_done}/${st.rb_total}`) : "Пересчитать историю"}
           </button>
           <button data-testid="breakout-scan-button" disabled={st?.running} onClick={scan} className="flex items-center gap-2 h-9 px-4 text-sm rounded-sm bg-[#3b82f6] hover:bg-blue-500 text-white disabled:opacity-50">
             <Radar className="w-4 h-4" />{st?.running ? `Скан ${st.done}/${st.total}` : "Сканировать сейчас"}
@@ -66,6 +67,10 @@ export default function Breakouts() {
       <div data-testid="breakout-last-run" className="font-mono text-[11px] text-neutral-500">
         {st?.last ? `Последний скан: ${fmtDate(st.last.at)} · инструментов ${st.last.symbols} · отправлено ${st.last.sent}${Object.keys(st.last.errors || {}).length ? ` · ошибок ${Object.keys(st.last.errors).length}: ${Object.keys(st.last.errors).join(", ")}` : ""}` : "Сканер ещё не запускался"}
       </div>
+      <details className="group" data-testid="breakout-costs-details">
+        <summary className="cursor-pointer text-xs text-neutral-400 hover:text-white w-fit">Исполнение как у брокера в истории пробоев (мин. лот, спред, проскальзывание) — применяется при «Пересчитать историю»</summary>
+        <div className="mt-2"><ExecCosts testId="breakout-costs" /></div>
+      </details>
       <BreakoutStats tick={tick} muted={cfg.muted || []} onSave={save} onReload={load} />
       <BeyondRule onChanged={load} tick={tick} />
       <TwoFvgRules onChanged={load} tick={tick} />

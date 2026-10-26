@@ -26,6 +26,7 @@ PIP = {b: v[2] for g in GROUPS.values() for b, v in g["items"].items()}
 GROUP_OF = {b: k for k, g in GROUPS.items() for b in g["items"]} | {v[0]: k for k, g in GROUPS.items() for v in g["items"].values()}
 MAIN_DEFAULT = {"indices": False, "stocks": False, "commodities": False}
 BO_DEFAULT = {"indices": True, "stocks": False, "commodities": True}
+EXTRA = {}
 
 
 def tv(sym):
@@ -41,7 +42,7 @@ def bo_syms(groups):
 
 
 def group(sym):
-    return GROUP_OF.get(sym, "forex")
+    return GROUP_OF.get(sym) or EXTRA.get(sym, {}).get("group") or "forex"
 
 
 def public():

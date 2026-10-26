@@ -21,6 +21,12 @@ STYLE = mpf.make_mpf_style(
 )
 
 
+def _tvk(c):
+    """Bars that came from TradingView while the source is MT5 get a blue shade."""
+    m = ["#60a5fa" if x.get("src") == "tv" else None for x in c]
+    return {"marketcolor_overrides": m} if any(m) else {}
+
+
 def _df(c):
     return pd.DataFrame(
         {"Open": [x["o"] for x in c], "High": [x["h"] for x in c], "Low": [x["l"] for x in c], "Close": [x["c"] for x in c]},
@@ -189,7 +195,7 @@ def render_h4(ctx, trade=None, trades=None):
     view = ctx["h4"][-120:]
     times = [x["t"] for x in view]
     lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
+    fig, axes = mpf.plot(_df(view), **_tvk(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
                          datetime_format="%d.%m", xrotation=0, ylabel="")
     ax = axes[0]
     cbv = _cb_values(ctx, times)
@@ -238,7 +244,7 @@ def render_h4(ctx, trade=None, trades=None):
 def render_w1(ctx, trades=None):
     view = ctx["w"][-60:]
     times = [x["t"] for x in view]
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
+    fig, axes = mpf.plot(_df(view), **_tvk(view), type="candle", style=STYLE, returnfig=True, figsize=(12, 6.4),
                          datetime_format="%m.%y", xrotation=0, ylabel="")
     ax = axes[0]
     lo, hi = min(x["l"] for x in view), max(x["h"] for x in view)
@@ -402,7 +408,7 @@ def render_breakout(sym, name, h4, d, w, ev, fvg=None, hd=False, mt5=None):
         levels.append(ev["target"]["price"])
     if mt5 and mt5.get("found"):
         levels += [v for v in (mt5.get("sl"), mt5.get("tp"), mt5["entry"]) if v]
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m %H:%M",
+    fig, axes = mpf.plot(_df(view), **_tvk(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m %H:%M",
                          figsize=(min(max(n * 0.1, 13), 22), 8.6) if hd else (min(max(n * 0.075, 12), 16), 6.6),
                          update_width_config={"candle_linewidth": 0.8, "candle_width": 0.7})
     ax = axes[0]
@@ -499,7 +505,7 @@ def render_trade(name, h4, d, w, tv, hd=False):
     times = [x["t"] for x in view]
     n = len(view)
     levels = [min(x["l"] for x in view), max(x["h"] for x in view), tv["entry"], tv["sl"], tv["tp"]] + ([tv["exit"]] if tv["exit"] is not None else [])
-    fig, axes = mpf.plot(_df(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m %H:%M",
+    fig, axes = mpf.plot(_df(view), **_tvk(view), type="candle", style=STYLE, returnfig=True, xrotation=0, ylabel="", datetime_format="%d.%m %H:%M",
                          figsize=(min(max(n * 0.1, 13), 22), 8.6) if hd else (min(max(n * 0.075, 12), 16), 6.6),
                          update_width_config={"candle_linewidth": 0.8, "candle_width": 0.7})
     ax = axes[0]
