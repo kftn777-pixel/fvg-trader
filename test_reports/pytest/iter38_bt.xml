@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="3" time="885.733" timestamp="2026-10-26T17:33:53.215745+00:00" hostname="agent-env-c989ae37-ec10-423c-b496-404b5ae18fff"><testcase classname="tests.test_iter38_comm_swap_reverse.TestBacktestCosts" name="test_backtest_commission_manual_and_mt5" time="286.317"><failure message="Failed: backtest timeout">self = &lt;test_iter38_comm_swap_reverse.TestBacktestCosts object at 0xff2a2f2bbd10&gt;
+s = &lt;requests.sessions.Session object at 0xff2a316a34d0&gt;
+
+    def test_backtest_commission_manual_and_mt5(self, s):
+        s.put(f"{BASE_URL}/api/exec-costs", json={"broker_only": True, "commission": 5, "swap": True, "enabled": True})
+        _wait_bt(s)
+        r = s.post(f"{BASE_URL}/api/backtest/run", params={"bars": 1500})
+        assert r.status_code == 200, r.text
+        time.sleep(3)
+&gt;       d = _wait_bt(s)
+            ^^^^^^^^^^^
+
+tests/test_iter38_comm_swap_reverse.py:228: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+s = &lt;requests.sessions.Session object at 0xff2a316a34d0&gt;, tmo = 280
+
+    def _wait_bt(s, tmo=280):
+        t0 = time.time()
+        while time.time() - t0 &lt; tmo:
+            d = s.get(f"{BASE_URL}/api/backtest/status").json()
+            if not d["running"]:
+                return d
+            time.sleep(4)
+&gt;       pytest.fail("backtest timeout")
+E       Failed: backtest timeout
+
+tests/test_iter38_comm_swap_reverse.py:218: Failed</failure></testcase><testcase classname="tests.test_iter38_comm_swap_reverse.TestBacktestCosts" name="test_backtest_swap_off" time="300.171"><failure message="requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)">self = &lt;Response [502]&gt;, kwargs = {}
+
+    def json(self, **kwargs: Any) -&gt; Any:
+        r"""Decodes the JSON response body (if any) as a Python object.
+    
+        This may return a dictionary, list, etc. depending on what is in the response.
+    
+        :param \*\*kwargs: Optional arguments that ``json.loads`` takes.
+        :raises requests.exceptions.JSONDecodeError: If the response body does not
+            contain valid json.
+        """
+    
+        if not self.encoding and self.content and len(self.content) &gt; 3:
+            # No encoding set. JSON RFC 4627 section 3 states we should expect
+            # UTF-8, -16 or -32. Detect which one to use; If the detection or
+            # decoding fails, fall back to `self.text` (using charset_normalizer to make
+            # a best guess).
+            encoding = guess_json_utf(self.content)
+            if encoding is not None:
+                try:
+                    return complexjson.loads(self.content.decode(encoding), **kwargs)
+                except UnicodeDecodeError:
+                    # Wrong UTF codec detected; usually because it's not UTF-8
+                    # but some other 8-bit codec.  This is an RFC violation,
+                    # and the server didn't bother to tell us what codec *was*
+                    # used.
+                    pass
+                except JSONDecodeError as e:
+                    raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+    
+        try:
+&gt;           return complexjson.loads(self.text, **kwargs)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+/root/.venv/lib/python3.11/site-packages/requests/models.py:1116: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.11/json/__init__.py:346: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.11/json/decoder.py:337: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;json.decoder.JSONDecoder object at 0xff2a31f20910&gt;
+s = '&lt;!DOCTYPE html&gt;\n&lt;!--[if lt IE 7]&gt; &lt;html class="no-js ie6 oldie" lang="en-US"&gt; &lt;![endif]--&gt;\n&lt;!--[if IE 7]&gt;    &lt;html ...nction(b){e(b);\'loading\'!==document.readyState&amp;&amp;(document.onreadystatechange=e,c())}}}})();&lt;/script&gt;&lt;/body&gt;\n&lt;/html&gt;'
+idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+&gt;           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+/usr/local/lib/python3.11/json/decoder.py:355: JSONDecodeError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;test_iter38_comm_swap_reverse.TestBacktestCosts object at 0xff2a2f2c0390&gt;
+s = &lt;requests.sessions.Session object at 0xff2a316a34d0&gt;
+
+    def test_backtest_swap_off(self, s):
+        s.put(f"{BASE_URL}/api/exec-costs", json={"swap": False})
+        _wait_bt(s)
+        assert s.post(f"{BASE_URL}/api/backtest/run", params={"bars": 1500}).status_code == 200
+        time.sleep(3)
+&gt;       d = _wait_bt(s)
+            ^^^^^^^^^^^
+
+tests/test_iter38_comm_swap_reverse.py:263: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_iter38_comm_swap_reverse.py:214: in _wait_bt
+    d = s.get(f"{BASE_URL}/api/backtest/status").json()
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;Response [502]&gt;, kwargs = {}
+
+    def json(self, **kwargs: Any) -&gt; Any:
+        r"""Decodes the JSON response body (if any) as a Python object.
+    
+        This may return a dictionary, list, etc. depending on what is in the response.
+    
+        :param \*\*kwargs: Optional arguments that ``json.loads`` takes.
+        :raises requests.exceptions.JSONDecodeError: If the response body does not
+            contain valid json.
+        """
+    
+        if not self.encoding and self.content and len(self.content) &gt; 3:
+            # No encoding set. JSON RFC 4627 section 3 states we should expect
+            # UTF-8, -16 or -32. Detect which one to use; If the detection or
+            # decoding fails, fall back to `self.text` (using charset_normalizer to make
+            # a best guess).
+            encoding = guess_json_utf(self.content)
+            if encoding is not None:
+                try:
+                    return complexjson.loads(self.content.decode(encoding), **kwargs)
+                except UnicodeDecodeError:
+                    # Wrong UTF codec detected; usually because it's not UTF-8
+                    # but some other 8-bit codec.  This is an RFC violation,
+                    # and the server didn't bother to tell us what codec *was*
+                    # used.
+                    pass
+                except JSONDecodeError as e:
+                    raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+    
+        try:
+            return complexjson.loads(self.text, **kwargs)
+        except JSONDecodeError as e:
+            # Catch JSON-related errors and raise as requests.JSONDecodeError
+            # This aliases json.JSONDecodeError and simplejson.JSONDecodeError
+&gt;           raise RequestsJSONDecodeError(e.msg, e.doc, e.pos)
+E           requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+/root/.venv/lib/python3.11/site-packages/requests/models.py:1120: JSONDecodeError</failure></testcase><testcase classname="tests.test_iter38_comm_swap_reverse" name="test_breakout_rebuild_costs" time="299.118"><failure message="assert ([])">s = &lt;requests.sessions.Session object at 0xff2a316a34d0&gt;
+
+    def test_breakout_rebuild_costs(s):
+        s.put(f"{BASE_URL}/api/exec-costs", json={"swap": True})
+        r = s.post(f"{BASE_URL}/api/breakouts/rebuild", params={"bars": 1000})
+        assert r.status_code == 200, r.text
+        t0 = time.time()
+        while time.time() - t0 &lt; 280:
+            time.sleep(5)
+            st = s.get(f"{BASE_URL}/api/breakouts/status").json()
+            if not st.get("rebuilding"):
+                break
+    
+        async def evs():
+            import tenant
+            from core import db
+            u = next(x for x in await tenant.users(active_only=False) if x["email"] == EMAIL)
+            with tenant.as_user(u):
+                return [e async for e in db.breakouts.find({"backfill": True, "trade.cost": {"$exists": True}}, {"_id": 0, "symbol": 1, "trade": 1})]
+        es = run(evs())
+        print("bo with cost", len(es), [(e["symbol"], e["trade"]["status"], e["trade"]["cost"].get("comm_r"), e["trade"]["cost"].get("nights")) for e in es[:5]])
+        assert es
+        wc = [e for e in es if "comm_r" in e["trade"]["cost"]]
+&gt;       assert wc and all("swap_r" in e["trade"]["cost"] and "nights" in e["trade"]["cost"] for e in wc)
+E       assert ([])
+
+tests/test_iter38_comm_swap_reverse.py:300: AssertionError</failure></testcase></testsuite></testsuites>

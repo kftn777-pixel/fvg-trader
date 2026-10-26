@@ -80,6 +80,7 @@ async def run(bars=3000, syms=None):
         s = await get_settings()
         P = engine_params(s)
         pairs = await execcost.filter_broker(syms or s["pairs"])
+        cfg = await execcost.config()
         await db.backtest_runs.insert_one({"run_id": rid, "status": "running", "started": now_iso(), "total": len(pairs),
                                            "done": 0, "bars": bars, "per_pair": {}, "errors": {}, "stage": ""})
         if s.get("candle_source") == "mt5":
@@ -87,7 +88,7 @@ async def run(bars=3000, syms=None):
                 await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": f"загрузка истории из MT5 {a}/{b}"}})
             pf = await mt5feed.prefetch(pairs, {"H4": bars, "D": 1000, "W": 600}, progress=prog)
             await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": "", "prefetch": pf}})
-        ctx = await execcost.context(pairs)
+        ctx = {**await execcost.context(pairs), "cfg": cfg}
         await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"costs": ctx["cfg"]}})
         await db.trades.delete_many({"origin": "engine_bt", **({"symbol": {"$in": pairs}} if syms or ctx["cfg"]["broker_only"] else {})})
         costs, skipped, no_spec, srcs = [], 0, [], {}

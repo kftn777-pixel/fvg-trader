@@ -139,7 +139,7 @@ async def ingest_candles(body, off):
             elif f[0] == "P" and len(f) >= 10:
                 spec = {"tick_value": _num(f[2]), "tick_size": _num(f[3]), "vol_min": _num(f[4]), "vol_step": _num(f[5]), "vol_max": _num(f[6]),
                         "point": _num(f[8]), "digits": int(_num(f[9])), "spec_at": time.time(), **_swap(f[10:14]),
-                        **({"comm_lot": _num(f[14]), "comm_vol": _num(f[15])} if len(f) >= 16 and _num(f[14]) >= 0 else {})}
+                        **(({"comm_lot": _num(f[14]), "comm_vol": _num(f[15])} if _num(f[14]) >= 0 else {"comm_lot": None, "comm_vol": 0}) if len(f) >= 16 else {})}
                 sp = int(_num(f[7]))
                 await db.mt5_symbols.update_one({"_id": f[1]}, {"$set": spec, **({"$push": {"spreads": {"$each": [sp], "$slice": -50}}} if sp > 0 else {})})
         elif cur and line:
@@ -237,7 +237,7 @@ async def prefetch(syms, need, timeout=300, progress=None):
         if not pending:
             return {"ok": True, "series": len(keys)}
         await asyncio.sleep(5)
-    return {"ok": bool(keys), "series": len(keys), "timeout": bool(keys)}
+    return {"ok": not keys, "series": len(keys), "timeout": bool(keys)}
 
 
 def _spread(d):

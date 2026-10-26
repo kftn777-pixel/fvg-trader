@@ -311,4 +311,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 
 ## Backlog
 - P1: user to compile EA v3 on a real broker and verify feed/offset; transition to live payments
-- P2: one-trade-per-pair phase 2/3
+- P2: per-group limits for one-trade-per-pair (reverse mode done)
+
+## 2026-06 — Commission & swap in backtests, EA v4 diagnostics, «Разворот» mode
+- EA FVG_MT5_Bridge v4: P| spec + symbol list carry swap_mode/swap_long/swap_short/swap3; P| also average commission per lot round-turn from last 90 days of account deals (LoadCommissions, -1 = none); poll sends &ferr= (last feed error). autotrade.EA_VERSION=4, mt5feed.EA_LATEST=4 (feed still works from v3).
+- execcost: exec_costs.commission (manual per lot, used when MT5 history has none) and swap (bool). r = r_gross − (spread+slip)/risk − comm/per_lot + swap·nights/per_lot; nights = server-midnight rollovers ending Mon–Fri, ×3 on swap3 day; swap modes points / money / interest. Engine docs now store fill_t, close_t. Summary: avg_comm_r, avg_swap_r, comm_money, swap_money, comm_mt5. Backtest uses exec-costs config read at run start.
+- Autotrade «Одна сделка на пару» pair_mode block|reverse: reverse = same-direction signal skipped; opposite closes/cancels the current order(s) via ea_commands and the new order waits (order.after; autotrade.waiting, also in bybit_exec._queue), auto-cancel after 15 min; max_open checked before reversing. skip_alerts: Telegram notice (reply to signal) for every skipped order + reversal notice. atsim replays reversals at H4 close (rules.pair_mode, reversed count).
+- UI: ExecCosts commission input + swap switch; backtest summary commission/swap; MT5 symbols table «Комиссия/лот», «Своп L/S»; EaHints (auto hints from feed_err / ea_error / series errors + compile/connection FAQ); Autotrade pair-mode buttons + skip-alerts toggle.
+- Tests: iteration_38 (testing agent, backend 12/12 fast tests; minor issues fixed after), tests/check_reverse.py, tests/test_iter38_comm_swap_reverse.py (run with -n0).

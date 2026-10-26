@@ -123,19 +123,17 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
                 await _log(source, ref, app_sym, "not_at_broker", f"символа {_base(app_sym)} нет у брокера MT5 — включено «только символы брокера»")
             return None
     busy = await _pair_orders(app_sym) if c.get("one_per_pair", True) and not test else []
-    after = []
-    if busy:
-        if c.get("pair_mode") != "reverse" or any(o["direction"] == direction for o in busy):
-            if via in ("manual", "auto"):
-                same = c.get("pair_mode") == "reverse"
-                await _log(source, ref, app_sym, "pair_busy", f"по паре уже есть сделка: {_busy_text(busy[0])}" +
-                           (" в ту же сторону — разворот только на противоположный сигнал" if same else ""))
-            return None
-        after = await _reverse(busy, source, app_sym, direction)
-    if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}, "oid": {"$nin": after}}) >= c["max_open"]:
-        if not test:
-            await _log(source, ref, app_sym, "max_open", f"лимит открытых сделок {c['max_open']}")
+    if busy and (c.get("pair_mode") != "reverse" or any(o["direction"] == direction for o in busy)):
+        if via in ("manual", "auto"):
+            same = c.get("pair_mode") == "reverse"
+            await _log(source, ref, app_sym, "pair_busy", f"по паре уже есть сделка: {_busy_text(busy[0])}" +
+                       (" в ту же сторону — разворот только на противоположный сигнал" if same else ""))
         return None
+    if await db.ea_orders.count_documents({"status": {"$in": ACTIVE}, "oid": {"$nin": [o["oid"] for o in busy]}}) >= c["max_open"]:
+        if not test:
+            await _log(source, ref, app_sym, "max_open", f"лимит открытых сделок {c['max_open']}" + (" — разворот не выполнен" if busy else ""))
+        return None
+    after = await _reverse(busy, source, app_sym, direction) if busy else []
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),

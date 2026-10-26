@@ -107,11 +107,11 @@ def cost(ctx, sym, entry, sl, r_gross, market_in, stop_out, atr_v, fallback_spre
         n = nights(t_in, t_out, ctx.get("off") or 0, sp["swap3"]) if c["swap"] else 0
         sw = swap_money(sp, long, entry) * n
         out.update(lots=round(lots, 4), vol_min=sp["vol_min"], comm_lot=round(comm, 4), comm_src="mt5" if sp["comm_lot"] is not None else "manual",
-                   comm_r=round(comm / per_lot, 4), nights=n, swap_r=round(sw / per_lot, 4), r=round(out["r"] - comm / per_lot + sw / per_lot, 3))
+                   comm_r=round(comm / per_lot, 4), nights=n, swap_r=round(sw / per_lot, 4) + 0.0, r=round(out["r"] - comm / per_lot + sw / per_lot, 3))
         if lots < sp["vol_min"] - 1e-12:
             out["skip"] = True
         else:
-            out.update(pnl=round(out["r"] * lots * per_lot, 2), comm_money=round(comm * lots, 2), swap_money=round(sw * lots, 2))
+            out.update(pnl=round(out["r"] * lots * per_lot, 2), comm_money=round(comm * lots, 2), swap_money=round(sw * lots, 2) + 0.0)
     return out
 
 
