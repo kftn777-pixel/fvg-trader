@@ -319,3 +319,6 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Autotrade «Одна сделка на пару» pair_mode block|reverse: reverse = same-direction signal skipped; opposite closes/cancels the current order(s) via ea_commands and the new order waits (order.after; autotrade.waiting, also in bybit_exec._queue), auto-cancel after 15 min; max_open checked before reversing. skip_alerts: Telegram notice (reply to signal) for every skipped order + reversal notice. atsim replays reversals at H4 close (rules.pair_mode, reversed count).
 - UI: ExecCosts commission input + swap switch; backtest summary commission/swap; MT5 symbols table «Комиссия/лот», «Своп L/S»; EaHints (auto hints from feed_err / ea_error / series errors + compile/connection FAQ); Autotrade pair-mode buttons + skip-alerts toggle.
 - Tests: iteration_38 (testing agent, backend 12/12 fast tests; minor issues fixed after), tests/check_reverse.py, tests/test_iter38_comm_swap_reverse.py (run with -n0).
+
+## 2026-06 — Fix: checklist step 4 (test order removed in MT5)
+- Removing the test order by hand in MT5 never counted (step 4 verifies the app→EA command). Step now has «Снять из приложения» button (action=oid of live test order) and a hint when the order was removed manually in MT5/Bybit; texts clarified. Repro script: backend/tests/check_step4.py.

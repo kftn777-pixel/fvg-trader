@@ -149,7 +149,7 @@ const Help = () => (
       <li>Адрес прокси: <code className="text-sky-300">http://fvg:ВАШ_ПАРОЛЬ@IP-VPS:8888</code>. Если у VPS есть файрвол, откройте порт 8888.</li>
       <li>Bybit → переключитесь в Demo Trading → аватар → API → «Системный ключ»: права «Чтение и запись» для контрактов (ордера, позиции), без вывода средств. Можно ограничить ключ IP-адресом VPS.</li>
       <li>Для акций, золота и нефти один раз откройте сделку на демо в веб-версии и примите условия торговли (Bybit требует согласие).</li>
-      <li>Сохраните ключ, секрет и прокси, нажмите «Проверить подключение», затем «Тестовый ордер» и снимите его крестиком в таблице.</li>
+      <li>Сохраните ключ, секрет и прокси, нажмите «Проверить подключение», затем «Тестовый ордер» и снимите его кнопкой «Снять из приложения» в чек-листе или крестиком ✕ в таблице «Ордера» внизу страницы (не на сайте Bybit).</li>
     </ol>
   </details>
 );
@@ -178,7 +178,7 @@ export const ConfirmBanner = ({ orders, reload }) => {
   );
 };
 
-export const BybitPanel = ({ d, testSym, setTestSym, onTest, onEnable, reload }) => {
+export const BybitPanel = ({ d, testSym, setTestSym, onTest, onEnable, reload, onCancel }) => {
   const [r, setR] = useState(null);
   const [busy, setBusy] = useState(false);
   const check = async () => {
@@ -197,7 +197,7 @@ export const BybitPanel = ({ d, testSym, setTestSym, onTest, onEnable, reload })
           <BybitDiag />
         </div>
         <div className="space-y-4">
-          <Checklist steps={d.checklist} />
+          <Checklist steps={d.checklist} onCancel={onCancel} />
           <TestOrder d={d} testSym={testSym} setTestSym={setTestSym} onTest={onTest} onEnable={onEnable} />
           <p className="text-[11px] text-neutral-600">Индексы торгуются через ETF (US500 → SPY, NAS100 → QQQ, US30 → DIA, US2000 → IWM): вход, SL и TP пересчитываются пропорционально цене. Инструменты без аналога пропускаются с пометкой в журнале. Ордера ставит сервер раз в 15 с — компьютер может быть выключен.</p>
           <Help />

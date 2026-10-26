@@ -93,6 +93,7 @@ export default function Autotrade() {
   useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id); }, [load]);
   const save = async (patch, msg) => { try { await api.put("/autotrade/config", patch); if (msg) toast(msg); await load(); return true; } catch (e) { toast.error(errMsg(e)); return false; } };
   const act = async (fn, msg) => { try { await fn(); if (msg) toast(msg); await load(); } catch (e) { toast.error(errMsg(e)); } };
+  const cancel = (oid) => act(() => api.post(`/autotrade/cancel/${oid}`), d?.config.executor === "bybit" ? "Команда закрыть отправлена в Bybit" : "Команда снять отправлена в EA — пункт 4 загорится после ответа советника");
   if (!d) return null;
   const c = d.config;
   const bb = c.executor === "bybit";
@@ -132,14 +133,14 @@ export default function Autotrade() {
         <div className="border border-[#262626] p-4">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Советник для MT5</div>
           <a data-testid="at-download-ea" href={`${API}/api/autotrade/ea.mq5?url=${encodeURIComponent(API)}`} className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400"><Download className="w-4 h-4" />Скачать FVG_MT5_Bridge.mq5</a>
-          <div className="text-xs text-neutral-500 mt-2">Версия 3: любой брокер, список символов и свечи для приложения — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
+          <div className="text-xs text-neutral-500 mt-2">Версия 4: любой брокер, список символов, свечи, свопы и комиссия за лот для бэктеста — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
         </div>
         )}
       </div>
       {c.executor === "bybit"
-        ? <BybitPanel d={d} testSym={testSym} setTestSym={setTestSym} reload={load} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
+        ? <BybitPanel d={d} testSym={testSym} setTestSym={setTestSym} reload={load} onCancel={cancel} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
             onTest={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь — Bybit получит её в течение 15 с")} />
-        : <EaConnect d={d} testSym={testSym} setTestSym={setTestSym} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
+        : <EaConnect d={d} testSym={testSym} setTestSym={setTestSym} onCancel={cancel} onEnable={() => save({ enabled: true }, "Полуавтомат включён")}
             onTest={() => act(() => api.post("/autotrade/test", { symbol: testSym }), "Тестовая лимитка BUY на 3% ниже цены поставлена в очередь")} />}
       <Panel title="Режим и защита" testId="at-config">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -203,10 +204,10 @@ export default function Autotrade() {
           <li>Сервис → Настройки → Советники: включите «Разрешить алгоритмическую торговлю» и «Разрешить WebRequest», добавьте адрес <code className="text-sky-300">{API}</code>.</li>
           <li>Скачайте советник, положите в MQL5/Experts, откройте в MetaEditor и нажмите «Компилировать».</li>
           <li>Перетащите FVG_MT5_Bridge на любой график. Статус выше станет «на связи».</li>
-          <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её крестиком в таблице. Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
+          <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её кнопкой «Снять из приложения» в пункте 4 или крестиком ✕ в таблице «Ордера» ниже (не в самом MT5). Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
         </ol>
       </Panel>}
-      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={(oid) => act(() => api.post(`/autotrade/cancel/${oid}`), bb ? "Команда закрыть отправлена в Bybit" : "Команда закрыть отправлена в EA")} /></Panel>
+      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={cancel} /></Panel>
     </div>
   );
 }

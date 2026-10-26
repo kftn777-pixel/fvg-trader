@@ -60,13 +60,18 @@ const Problems = ({ ea, errors }) => (
   </div>
 );
 
-export const Checklist = ({ steps }) => (
+export const Checklist = ({ steps, onCancel }) => (
   <ol className="space-y-2" data-testid="at-checklist">
     {steps.map((s, i) => (
-      <li key={s.key} data-testid={`at-step-${s.key}`} data-ok={s.ok ? "true" : "false"} className={`flex items-center gap-3 text-sm ${s.ok ? "text-emerald-300" : "text-neutral-400"}`}>
-        <span className={`w-6 h-6 flex items-center justify-center border font-mono text-xs transition-colors duration-300 ${s.ok ? "border-emerald-500 bg-emerald-500/15" : "border-[#333]"}`}>
-          {s.ok ? <Check className="w-3.5 h-3.5" /> : i + 1}</span>
-        {s.label}
+      <li key={s.key} data-testid={`at-step-${s.key}`} data-ok={s.ok ? "true" : "false"} className={`text-sm ${s.ok ? "text-emerald-300" : "text-neutral-400"}`}>
+        <div className="flex items-center gap-3">
+          <span className={`w-6 h-6 shrink-0 flex items-center justify-center border font-mono text-xs transition-colors duration-300 ${s.ok ? "border-emerald-500 bg-emerald-500/15" : "border-[#333]"}`}>
+            {s.ok ? <Check className="w-3.5 h-3.5" /> : i + 1}</span>
+          <span className="flex-1">{s.label}</span>
+          {s.action && onCancel && <button data-testid={`at-step-${s.key}-action`} onClick={() => onCancel(s.action)}
+            className="h-7 px-2.5 text-xs border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400 transition-colors">Снять из приложения</button>}
+        </div>
+        {s.hint && <p data-testid={`at-step-${s.key}-hint`} className="ml-9 mt-1 text-xs text-amber-300/90">{s.hint}</p>}
       </li>
     ))}
   </ol>
@@ -82,14 +87,14 @@ export const TestOrder = ({ d, testSym, setTestSym, onTest, onEnable }) => (
   </div>
 );
 
-export const EaConnect = ({ d, testSym, setTestSym, onTest, onEnable }) => (
+export const EaConnect = ({ d, testSym, setTestSym, onTest, onEnable, onCancel }) => (
   <Panel title="Подключение EA" testId="at-connect">
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div><Status ea={d.ea} /><Problems ea={d.ea} errors={d.errors} /></div>
       <div className="space-y-4">
-        <Checklist steps={d.checklist} />
+        <Checklist steps={d.checklist} onCancel={onCancel} />
         <TestOrder d={d} testSym={testSym} setTestSym={setTestSym} onTest={onTest} onEnable={onEnable} />
-        <p className="text-[11px] text-neutral-600">Тестовый ордер уходит в терминал, даже если автоторговля выключена. Когда он появится в MT5, снимите его крестиком в таблице ордеров — так проверяется команда из приложения.</p>
+        <p className="text-[11px] text-neutral-600">Тестовый ордер уходит в терминал, даже если автоторговля выключена. Когда он появится в MT5, снимите его кнопкой «Снять из приложения» в пункте 4 или крестиком ✕ в таблице «Ордера» внизу этой страницы (не в MT5) — так проверяется команда из приложения.</p>
       </div>
     </div>
   </Panel>

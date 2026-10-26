@@ -373,26 +373,39 @@ def _was(o, *st):
     return any(e["status"] in st for e in o.get("events") or [])
 
 
+def _remove_step(tests, where):
+    """Step «снят по команде из приложения»: in-app remove action for a live test order; hint when it was removed by hand instead."""
+    ok = any(t.get("cmd_done") and _was(t, "placed", "filled") for t in tests)
+    step = {"key": "removed", "label": "Тестовый ордер снят по команде из приложения", "ok": ok}
+    if ok:
+        return step
+    live = next((t for t in tests if t["status"] in ("placed", "filled")), None)
+    if live:
+        step.update(action=live["oid"], hint="Снимите его кнопкой справа или крестиком ✕ в таблице «Ордера» внизу этой страницы — не в " + where + ".")
+    elif tests and tests[0]["status"] == "cancelled" and _was(tests[0], "placed", "filled"):
+        step["hint"] = (f"Ордер сняли вручную в {where} — так команда из приложения не проверяется. Нажмите «Тестовый ордер» ещё раз и, когда он появится, "
+                        "снимите его кнопкой «Снять из приложения» здесь или крестиком ✕ в таблице «Ордера» внизу страницы.")
+    return step
+
+
 def _checklist(c, ea, online, tests):
     placed = any(_was(t, "placed", "filled") for t in tests)
-    removed = any(t.get("cmd_done") and _was(t, "placed", "filled") for t in tests)
-    steps = [("online", "Советник вышел на связь", online), ("demo", "Счёт демо", ea.get("mode") == "demo"),
-             ("placed", "Тестовый ордер поставлен в терминале", placed), ("removed", "Тестовый ордер снят по команде из приложения", removed)]
-    ready = all(s[2] for s in steps)
-    steps.append(("semi", "Можно включать полуавтомат", ready and c["enabled"]))
-    return [{"key": k, "label": lb, "ok": ok} for k, lb, ok in steps], ready
+    rm = _remove_step(tests, "MT5")
+    steps = [{"key": k, "label": lb, "ok": ok} for k, lb, ok in (("online", "Советник вышел на связь", online), ("demo", "Счёт демо", ea.get("mode") == "demo"),
+                                                                  ("placed", "Тестовый ордер поставлен в терминале", placed))] + [rm]
+    ready = all(s["ok"] for s in steps)
+    return steps + [{"key": "semi", "label": "Можно включать полуавтомат", "ok": ready and c["enabled"]}], ready
 
 
 def _checklist_bybit(c, cfg, st, online, tests):
-    placed = any(_was(t, "placed", "filled") and t.get("bybit") for t in tests)
-    removed = any(t.get("cmd_done") and t.get("bybit") and _was(t, "placed", "filled") for t in tests)
+    bt = [t for t in tests if t.get("bybit")]
+    placed = any(_was(t, "placed", "filled") for t in bt)
     acc = ("demo", "Демо-счёт Bybit", True) if cfg["env"] == "demo" else ("demo", "Реальный счёт: первый ордер подтверждён", cfg["real_ok"])
-    steps = [("keys", "API-ключ, секрет и прокси указаны", bool(cfg["key"] and cfg["secret"] and cfg["proxy"])),
-             ("online", "Связь с Bybit есть, баланс читается", online), acc,
-             ("placed", "Тестовый ордер поставлен на Bybit", placed), ("removed", "Тестовый ордер снят по команде из приложения", removed)]
-    ready = all(s[2] for s in steps[1:])
-    steps.append(("semi", "Можно включать полуавтомат", ready and c["enabled"]))
-    return [{"key": k, "label": lb, "ok": ok} for k, lb, ok in steps], ready
+    steps = [{"key": k, "label": lb, "ok": ok} for k, lb, ok in (("keys", "API-ключ, секрет и прокси указаны", bool(cfg["key"] and cfg["secret"] and cfg["proxy"])),
+                                                                  ("online", "Связь с Bybit есть, баланс читается", online), acc,
+                                                                  ("placed", "Тестовый ордер поставлен на Bybit", placed))] + [_remove_step(bt, "Bybit")]
+    ready = all(s["ok"] for s in steps[1:])
+    return steps + [{"key": "semi", "label": "Можно включать полуавтомат", "ok": ready and c["enabled"]}], ready
 
 
 async def state():
