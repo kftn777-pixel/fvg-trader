@@ -3,14 +3,14 @@ import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 
-const Num = ({ label, value, step, suffix, onSave, testId }) => {
+const Num = ({ label, value, step, suffix, onSave, testId, min = 0.000001 }) => {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   return (
     <label className="flex flex-col gap-1 text-[11px] text-neutral-500">{label}
       <span className="flex items-center gap-1.5">
         <input data-testid={testId} type="number" step={step} value={v} onChange={(e) => setV(e.target.value)}
-          onBlur={() => Number(v) !== value && Number(v) > 0 && onSave(Number(v))}
+          onBlur={() => Number(v) !== value && Number(v) >= min && onSave(Number(v))}
           className="w-24 h-8 bg-[#0a0a0a] border border-[#262626] px-2 font-mono text-xs text-white outline-none focus:border-[#3b82f6]" />
         <span>{suffix}</span>
       </span>
@@ -41,7 +41,7 @@ export const ExecCosts = ({ testId = "exec-costs" }) => {
         <div className="flex flex-wrap gap-5">
           <Num testId={`${testId}-deposit`} label="Депозит" value={c.deposit} step="100" suffix="в валюте счёта" onSave={(v) => save({ deposit: v })} />
           <Num testId={`${testId}-risk`} label="Риск на сделку" value={c.risk_pct} step="0.1" suffix="%" onSave={(v) => save({ risk_pct: v })} />
-          <Num testId={`${testId}-delay`} label="Задержка исполнения" value={c.delay_s} step="1" suffix="с" onSave={(v) => save({ delay_s: v })} />
+          <Num testId={`${testId}-delay`} label="Задержка исполнения" value={c.delay_s} step="1" min={0} suffix="с" onSave={(v) => save({ delay_s: v })} />
         </div>
       )}
       <p className="text-[11px] text-neutral-600 leading-relaxed">Лот = риск в деньгах / (стоп ÷ размер тика × стоимость тика), вниз до шага лота брокера; меньше минимального лота — сделка пропускается. Из R вычитаются спред брокера (медиана) и проскальзывание 0.8 × ATR(14) H4 × √(задержка ÷ 4 ч) на входах по рынку и выходах по стопу; лимитки и тейки — без проскальзывания.</p>

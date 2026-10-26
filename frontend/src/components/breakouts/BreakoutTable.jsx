@@ -12,7 +12,7 @@ const ST = {
 const dt = (t) => new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const fp = (p) => p == null ? "—" : Number(p.toPrecision(6));
 
-const TR_ST = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели", no_stop: "нет стопа" };
+const TR_ST = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели", no_stop: "нет стопа", no_lot: "пропущена (мин. лот)" };
 const TradeCell = ({ tr, user }) => {
   if (!tr) return <span className="text-neutral-600">—</span>;
   if (!tr.rr) return <span className="text-neutral-600">{TR_ST[tr.status]}</span>;

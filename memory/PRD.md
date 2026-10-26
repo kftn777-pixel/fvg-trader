@@ -300,3 +300,15 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Admin: enter USDT TRC20 wallet; claim Stripe account
 - Parallelise per-user crons when user count grows
 - P2: one-per-pair phase 2/3
+
+## 2026-06 — MetaTrader 5 candle source + broker-realistic backtests
+- EA renamed FVG_MT5_Bridge.mq5 v3 (any broker, incl. Bybit MT5): besides orders it pushes the broker symbol list (/api/ea/symbols) and H4/D/W candles (/api/ea/candles, server-time offset &off=); poll replies include SYMS|1 and NEED|sym|tf|from|count lines (mt5feed.lines). Not compiled in container — user must compile in MetaEditor.
+- Per-user candle_source "mt5": candles.get_candles → mt5feed.get: MT5 store (per-tenant mt5_candles/mt5_series); symbol missing at broker → TradingView (source "tv"); terminal offline → MT5 bars + TradingView tail (source "mt5+tv"); TV bars flagged src=tv → blue shade on lightweight chart (MarketChart tvBar, badge) and Telegram mplfinance charts (charts._tvk). Live bar from MT5 forming bar, TV fallback.
+- mt5map: auto mapping app instrument → broker symbol (aliases EURUSD.m, US500.cash, GOLD, #AAPL, GER40Cash…), overrides = autotrade «Свои названия символов». Broker-only symbols added as "MT5:<name>" (settings.mt5_extra / breakout symbols) or plain FX pair; Settings → «MetaTrader 5» panel (status, mapping, symbol browser with Движок/Пробои toggles). instruments.EXTRA gives pip/group for MT5 ids.
+- execcost: «Исполнение как у брокера» (settings.exec_costs: enabled, deposit, risk_pct, delay_s, broker_only) for engine backtest and breakout history: lot from broker tick value/size & step, skip if < min lot (engine: not inserted, counted; breakouts: status no_lot, result_r None); net R = gross − (median broker spread + slippage 0.8·ATR14(H4)·√(delay/4h) on market entries and stop/timeout exits). Backtest prefetches deep MT5 history when EA online. broker_only filters symbols (409 if broker list unknown).
+- Autotrade: order symbol auto-resolved from broker list; option broker_only (skip reason not_at_broker; test order 409).
+- Simulator for tests: backend/tests/sim_mt5_ea.py. Tested: iteration_37 (backend 14/14, frontend ~95%, minor fixes applied).
+
+## Backlog
+- P1: user to compile EA v3 on a real broker and verify feed/offset; transition to live payments
+- P2: one-trade-per-pair phase 2/3

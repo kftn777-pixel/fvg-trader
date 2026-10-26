@@ -31,7 +31,7 @@ const Mapping = ({ rows }) => (
       </tr></thead>
       <tbody>{rows.map((r) => (
         <tr key={r.base} className="border-t border-[#1a1a1a]" data-testid={`mt5-map-${r.base}`}>
-          <td className="py-1.5 font-mono">{r.name}{r.name !== r.base && <span className="text-neutral-600 ml-1">{r.base}</span>}</td>
+          <td className="py-1.5 font-mono">{r.name}{r.name !== r.base && <span className="text-neutral-600"> · {r.base}</span>}</td>
           <td className="font-mono">{r.broker || <span className="text-neutral-600">нет</span>}</td>
           <td className="font-mono">{r.bars || "—"}</td>
           <td className="font-mono text-neutral-400">{bar(r.last)}</td>
@@ -47,7 +47,12 @@ const Mapping = ({ rows }) => (
 export const Mt5Feed = () => {
   const [f, setF] = useState(null);
   const load = useCallback(() => api.get("/mt5/feed").then((r) => setF(r.data)).catch(() => {}), []);
-  useEffect(() => { load(); const id = setInterval(load, 15000); return () => clearInterval(id); }, [load]);
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 15000);
+    window.addEventListener("fvg:refresh", load);
+    return () => { clearInterval(id); window.removeEventListener("fvg:refresh", load); };
+  }, [load]);
   if (!f) return null;
   const mapped = f.rows.filter((r) => r.broker).length;
   return (

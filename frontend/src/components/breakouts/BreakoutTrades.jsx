@@ -5,7 +5,7 @@ import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 
 const RES = [["all", "Все пробои"], ["trades", "Все сделки"], ["tp", "Тейк"], ["sl", "Стоп"], ["open", "Открыта"], ["timeout", "По времени"], ["rule_exit", "Закрыта по правилу"], ["rule", "Изменена правилом"], ["no_trade", "Без сделки"]];
 const KINDS = [["all", "Любой тип"], ["continuation", "Продолжение"], ["false_break", "Ложный пробой"]];
-const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "не исполнен", rule_exit: "по правилу", dfvg_wait: "ждёт выхода из D FVG", dfvg_cancel: "отменена (D FVG)", dfvg_low_rr: "отменена (R:R<2 после D FVG)", dfvg_expired: "отменена (нет выхода из D FVG)" };
+const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "не исполнен", rule_exit: "по правилу", dfvg_wait: "ждёт выхода из D FVG", dfvg_cancel: "отменена (D FVG)", dfvg_low_rr: "отменена (R:R<2 после D FVG)", dfvg_expired: "отменена (нет выхода из D FVG)", no_lot: "пропущена (мин. лот)" };
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 const sel = "h-8 bg-[#0a0a0a] border border-[#262626] px-2 text-xs text-neutral-200";

@@ -49,7 +49,7 @@ const tradeMarkers = (geo, candles) => geo.flatMap(({ tr, ie, ix }) => {
 });
 
 // bars TradingView supplied while the source is MetaTrader 5 (symbol missing at the broker / terminal offline)
-const tvBar = ({ tv, ...c }) => (tv ? { ...c, color: c.close >= c.open ? "#bfdbfe" : "#3b82f6", borderColor: "#1d4ed8", wickColor: "#1d4ed8" } : c);
+const tvBar = ({ tv, ...c }) => (tv ? { ...c, color: c.close >= c.open ? "#38bdf8" : "#1e40af", borderColor: "#1e3a8a", wickColor: "#1e3a8a" } : c);
 const SRC_BADGE = { mt5: ["MT5 · свечи брокера", "text-emerald-800 border-emerald-600/60"], "mt5+tv": ["MT5 + голубые свечи TradingView (терминал офлайн)", "text-blue-800 border-blue-500/60"],
   tv: ["TradingView вместо MT5 — символа нет у брокера / история ещё не пришла", "text-blue-800 border-blue-500/60"] };
 
@@ -335,7 +335,7 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
         ))}
       </div>
       {data && (
-        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 470 }}>
+        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 640 }}>
           <span className="font-mono text-xs bg-white/90 border border-[#D1D4DC] px-2 py-1 text-[#131722]">{data.symbol} · {TFS.find(([v]) => v === tf)[1]}</span>
           <span data-testid={`${testId}-phase`} className="font-mono text-xs bg-white/90 border px-2 py-1 text-[#131722]" style={{ borderColor: COLORS.frac }}>
             Фаза: {PHASE_RU[data.phase.phase]}{data.phase.bias === "up" ? " ↑" : data.phase.bias === "down" ? " ↓" : ""}

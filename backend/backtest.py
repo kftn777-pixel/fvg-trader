@@ -89,7 +89,7 @@ async def run(bars=3000, syms=None):
             await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": "", "prefetch": pf}})
         ctx = await execcost.context(pairs)
         await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"costs": ctx["cfg"]}})
-        await db.trades.delete_many({"origin": "engine_bt", **({"symbol": {"$in": syms}} if syms else {})})
+        await db.trades.delete_many({"origin": "engine_bt", **({"symbol": {"$in": pairs}} if syms or ctx["cfg"]["broker_only"] else {})})
         costs, skipped, no_spec, srcs = [], 0, [], {}
         for sym in pairs:
             k = sym.replace(".", "_")

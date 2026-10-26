@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the MT5 candle source (EA v3 protocol, symbol mapping, TradingView fallback with blue bars), broker min-lot checks and slippage costs (engine backtest and breakout history rebuild), autotrade broker mapping, and the UI on Settings, Terminal, Statistics, Breakouts, Autotrade and Dashboard as trader.test1. There was no real terminal; the MT5 side came from sim_mt5_ea.py. Backend: 14/14 tests pass in the new pytest file. I also checked by hand: a backtest with broker_only=true, a breakout rebuild at deposit 10000/risk 1%, and one at deposit 500/risk 0.5% (produced no_lot events). Frontend: every requested data-testid is present and the flows work: switches with toast, search, category filter, source buttons, source badge in both mt5 and mt5+tv states, cost blocks, cost summary, download link, broker-only switch and auto-symbol note. No critical bugs found. A few minor issues are listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/backtest/run (broker_only=true)", "issue": "backtest.run deletes ALL origin=engine_bt trades (delete_many without symbol filter when syms is None), but with broker_only only the broker pairs are re-tested. Here only EURUSD/GBPUSD trades remained, and the backtest history of the other 26 pairs was wiped. The breakout rebuild keeps non-broker symbols' backfill, so the two behave differently. Suggest deleting only the pairs that are re-run, i.e. {'symbol': {'$in': pairs}}."},
+      {"endpoint": "execcost.bo_event", "issue": "Events with status 'no_lot' still store trade.result_r = net R (e.g. -1.027). Stats exclude them because no_lot is not in CLOSED, but the UI shows an R value for a trade that was never executed. Consider result_r=None for no_lot."},
+      {"endpoint": "POST /api/autotrade/test", "issue": "The broker_only check is bypassed for test orders (by design, `not test`). A test order for a symbol the broker lacks (USDJPY) is queued with symbol 'USDJPY' and the EA will fail it. Consider a 409 or a warning when broker_only is on and resolve() returns None."},
+      {"endpoint": "sim_mt5_ea.py (test tool)", "issue": "The simulator's P| spec line sends forex specs (tick_size 0.00001, tick_value 1, vol_min 0.01) for every symbol and overwrites the GOLD/US500/GER40 specs. Because of this, XAUUSD trades are skipped by min lot even at deposit 10000 (17 skipped) and index spreads show 0.00012. This is a simulator artifact, not a backend bug, but it hides whether min-lot logic is right for metals and indices. Send per-symbol specs in the simulator."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BreakoutTable / BreakoutCard / BreakoutTrades", "issue": "There is no label for the new status 'no_lot' in the TR / TR_ST maps. The row shows '1:2 ·  -1.03R' with an empty status. Add e.g. no_lot: 'пропущена (мин. лот)' and hide R.", "selector": "components/breakouts/BreakoutTable.jsx TR_ST", "priority": "MEDIUM"},
+      {"component": "ExecCosts Num input", "issue": "A 0 s execution delay cannot be saved from the UI because onBlur requires Number(v) > 0, while the backend accepts delay_s >= 0.", "selector": "[data-testid=backtest-costs-delay]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Settings → candle source switch", "issue": "After switching to TradingView, the MT5 panel's 'not source' note (mt5-feed-not-source) appears only on the next 15 s poll. The panel does not reload after the source changes.", "affected_selectors": ["[data-testid=mt5-feed-not-source]", "[data-testid=candle-source-tradingview]"]}
+    ],
+    "design_issues": [
+      {"screen": "Terminal chart (mt5+tv)", "issues": ["The light-blue TV-filled candles (#bfdbfe on a light-grey background) are hard to tell apart, and the blue CB (ЦБ) line runs over the last bars and hides them. Consider stronger contrast or a background band for the TV-filled range."]},
+      {"screen": "Terminal chart toolbar (1920px)", "issues": ["The '+ Long' / '+ Short' / 'Сделки вкл' controls overlap the 'Банки' chip in the top chart toolbar (text is cut)."]},
+      {"screen": "Settings → MT5 mapping table", "issues": ["For group instruments the name and code run together ('S&P 500US500') with no separator in the text flow."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_mt5_feed_execcost.py", "/app/test_reports/pytest/pytest_mt5_feed.xml", "/app/backend/tests/sim_mt5_ea.py"],
+  "action_items": [
+    "backtest.run: with broker_only, delete only the engine_bt trades of the pairs being re-tested (do not wipe the other pairs' history)",
+    "Add a 'no_lot' status label to the breakout tables/cards and do not show R for no_lot trades (or store result_r=None)",
+    "Optional: warn or 409 on test orders for symbols the broker lacks when broker_only=true",
+    "Optional: allow delay_s=0 in ExecCosts UI; reload the Mt5Feed panel after a candle_source change; improve contrast of TV-filled candles"
+  ],
+  "critical_code_review_comments": [
+    "backtest.py: `db.trades.delete_many({'origin':'engine_bt', **({'symbol':{'$in':syms}} if syms else {})})` runs after filter_broker narrowed `pairs`, so history of pairs the broker lacks is lost.",
+    "execcost.bo_event sets result_r to net R even when skip=True (no_lot); downstream code relying on result_r != None (not on status) could count skipped trades.",
+    "mt5feed._fresh treats a series as fresh while now < last_t + 2×TF, even when the terminal is offline. That is reasonable, but the badge only turns 'mt5+tv' once TradingView has a newer bar (verified).",
+    "ExecCosts delay_s is a Pydantic float, so it is stored as 10.0 (cosmetic)."
+  ],
+  "updated_files": ["/app/backend/tests/test_mt5_feed_execcost.py"],
+  "success_rate": {"backend": "100% (14/14 pytest plus manual backtest and rebuild checks)", "frontend": "~95% (all flows work; minor UI label and design issues)"},
+  "test_credentials": "trader.test1@example.com / test12345 (from /app/memory/test_credentials.md). EA token fjLcixx3HOuU2bug5s23YGWa. Admin not touched.",
+  "seed_data_creation": "Ran the simulator (EA v3 polls plus candles for EURUSD.m, GBPUSD.m, GOLD, US500.cash, GER40Cash, BTCUSD). Created and then cancelled 2 test autotrade orders (6274a6d331, c5f93e0fa5). Re-ran the engine backtest (bars=1500, broker_only) and breakout rebuild (bars=1000) for the test user. Trimmed the last 4 EURUSD.m H4 MT5 bars and set ea_state.at old to reproduce mt5+tv (the simulator refills them). Restored exec_costs to enabled, deposit 10000, risk 1, delay 10, broker_only=false; autotrade broker_only=false; MT5:BTCUSD removed from pairs and breakout symbols.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the tests from /app/backend with PYTHONPATH=/app/backend and -n0 (conftest imports backend modules): `PYTHONPATH=/app/backend pytest tests/test_mt5_feed_execcost.py -n0`. The last test runs the simulator (brings the terminal online). Collections for the test user use the prefix ta4d9300a2f71_. XAUUSD is a main pair, not a group instrument; group 409 is tested with US500/AAPL. Backtest prefetch waits for the EA while online, so keep the simulator running in the background during backtest/rebuild."
+}

@@ -110,7 +110,7 @@ def bo_event(ev, h4, ctx):
              atr_at(h4, tr.get("entry_t") or tr.get("order_t") or ev["bar_t"]), 1.2 * pip_size(base))
     if not k:
         return
-    tr.update(gross=g, cost=k, result_r=k["r"], status="no_lot" if k.get("skip") else g["status"])
+    tr.update(gross=g, cost=k, result_r=None if k.get("skip") else k["r"], status="no_lot" if k.get("skip") else g["status"])
 
 
 def summary(items):

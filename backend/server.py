@@ -1820,6 +1820,8 @@ async def autotrade_test(body: TestOrder):
         px = h4[-1]["c"]
     except Exception:  # noqa: BLE001
         raise HTTPException(422, f"инструмент «{sym}» не найден в котировках приложения — укажите его как в приложении (EURUSD, XAUUSD, US500)")
+    if c.get("broker_only") and c["executor"] == "mt5" and await mt5map.known() and not await mt5map.resolve(sym):
+        raise HTTPException(409, f"символа {sym} нет у брокера MT5 (включено «Только символы брокера») — выберите другой")
     o = await autotrade._enqueue("test", new_id(), sym, f"ТЕСТ {sym}", "long", "limit", px * 0.97, px * 0.96, px * 0.99, 0, "test")
     if not o:
         raise HTTPException(422, f"не поставлено: уже {c['max_open']} активных ордеров (лимит «Макс. открытых»)")

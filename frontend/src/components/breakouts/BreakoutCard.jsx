@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен", rule_exit: "закрыта по правилу", dfvg_wait: "ждёт выхода из D FVG", dfvg_cancel: "отменена (D FVG)", dfvg_low_rr: "отменена (R:R<2 после D FVG)", dfvg_expired: "отменена (нет выхода из D FVG)" };
+const TR = { open: "в позиции", tp: "тейк", sl: "стоп", timeout: "по времени", no_target: "нет цели ≥2R", no_stop: "нет стопа", pending: "лимит ждёт", no_fill: "лимит не исполнен", rule_exit: "закрыта по правилу", dfvg_wait: "ждёт выхода из D FVG", dfvg_cancel: "отменена (D FVG)", dfvg_low_rr: "отменена (R:R<2 после D FVG)", dfvg_expired: "отменена (нет выхода из D FVG)", no_lot: "пропущена: лот меньше минимального у брокера" };
 
 export const Row = ({ k, v, testId }) => (
   <div className="flex justify-between gap-4 py-1 border-b border-[#1a1a1a] text-sm">
