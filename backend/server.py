@@ -26,7 +26,7 @@ from candles import get_candles
 import backtest as bt
 from tvfeed import live_bar
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
-from stats import compute, parse_strategy_csv, metrics
+from stats import compute, parse_strategy_csv, metrics, heat_matrix
 import telegram_client as tg
 import selfanalysis as sa
 import selfimprove as si
@@ -351,16 +351,28 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
     if symbol:
         q["symbol"] = symbol
     trades = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
+    every = trades
     if as_auto and source in ("all", "backtest"):
         excl = await atsim.excluded_ids()
         trades = [t for t in trades if t["id"] not in excl]
+    dep, risk_pct = await atsim.deposit(), (await autotrade.config())["risk_pct"]
+    risk_usd = dep * risk_pct / 100
     by_group = {}
     for t in trades:
         if t.get("status") == "closed" and t.get("result_r") is not None and t.get("source") != "manual":
             by_group.setdefault(instruments.group(t["symbol"]), []).append(t["result_r"])
     if group:
         trades = [t for t in trades if instruments.group(t["symbol"]) == group]
-    res = compute(trades)
+        every = [t for t in every if instruments.group(t["symbol"]) == group]
+    usd_of = lambda t: t["result_r"] * risk_usd  # noqa: E731
+    res = compute(trades, usd_of)
+    blocked = (await get_settings()).get("engine", {}).get("blocked") or []
+    off = heat_matrix([t for t in every if t.get("status") == "closed" and t.get("result_r") is not None and t.get("source") != "manual"
+                       and f"{t['symbol']}|{t['strategy']}" in blocked and t["strategy"] not in res["matrix"].get(t["symbol"], {})], usd_of)
+    for sym, row in off.items():
+        res["matrix"].setdefault(sym, {}).update(row)
+    res["blocked"] = blocked
+    res["usd_basis"] = {"deposit": dep, "risk_pct": risk_pct, "risk_usd": round(risk_usd, 2)}
     res["by_group"] = {g: metrics(v) for g, v in by_group.items()}
     res["pairs"] = list(instruments.GROUPS[group]["items"]) if group in instruments.GROUPS else [p for p in (await get_settings())["pairs"] if not group or instruments.group(p) == group]
     res["strategies"] = STRATEGIES
@@ -1174,6 +1186,16 @@ async def prune_apply(kind: Literal["pairs", "strategies"], source: Literal["all
 @api.post("/prune/enable")
 async def prune_enable(body: PruneEnable):
     return await prune.enable(body.kind, body.item)
+
+
+class HeatToggle(BaseModel):
+    keys: List[str] = Field(max_length=2000)
+    off: bool
+
+
+@api.post("/heatmap/toggle")
+async def heatmap_toggle(body: HeatToggle):
+    return await prune.heat_set(body.keys, body.off)
 
 
 @api.get("/stats/trades")

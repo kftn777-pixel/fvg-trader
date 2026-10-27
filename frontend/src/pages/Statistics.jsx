@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
-import { api, STRATEGY_NAMES, PHASE_RU } from "@/lib/api";
+import { toast } from "sonner";
+import { api, errMsg, STRATEGY_NAMES, PHASE_RU } from "@/lib/api";
 import { Panel, Metric, LowSample } from "@/components/Primitives";
 import { Heatmap } from "@/components/Heatmap";
 import { BacktestPanel } from "@/components/BacktestPanel";
@@ -96,6 +97,13 @@ export default function Statistics() {
   const [view, setViewS] = useState(() => localStorage.getItem("stats_view") || "main");
   const setView = (v) => { setViewS(v); localStorage.setItem("stats_view", v); window.scrollTo({ top: 0, behavior: "smooth" }); };
   useEffect(() => { api.get("/stats", { params: { source, group: group || undefined, as_auto: asAuto } }).then((r) => setS(r.data)); }, [source, tick, group, asAuto]);
+  const toggleCells = async (keys, off) => {
+    try {
+      const n = (await api.post("/heatmap/toggle", { keys, off })).data.changed.length;
+      toast(n ? `${off ? "Отключено" : "Включено"} связок: ${n}` : "Без изменений");
+      setTick((x) => x + 1);
+    } catch (e) { toast.error(errMsg(e)); }
+  };
   const tot = s?.total;
   return (
     <div className="space-y-6">
@@ -141,6 +149,7 @@ export default function Statistics() {
         <>
           <Panel title="Тепловая карта · пара × стратегия" testId="heatmap-panel">
             <Heatmap matrix={s.matrix} pairs={s.pairs} onSelect={(p) => setPair(p === pair ? "" : p)} selected={pair}
+              blocked={s.blocked} basis={s.usd_basis} onToggle={toggleCells}
               onCell={(p, st) => { setPair(p); setStrat(st); document.querySelector("[data-testid=trade-explorer]")?.scrollIntoView({ behavior: "smooth" }); }} />
           </Panel>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -163,7 +172,7 @@ export default function Statistics() {
           <StopOptPanel />
           <VisionPanel kind="main" />
           <EtfComparePanel />
-          <PrunePanel source={source} onChanged={() => setTick((x) => x + 1)} />
+          <PrunePanel source={source} tick={tick} onChanged={() => setTick((x) => x + 1)} />
           <TradeExplorer source={source} asAuto={asAuto} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
         </>
       )}

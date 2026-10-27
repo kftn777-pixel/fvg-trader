@@ -81,6 +81,21 @@ async def apply(kind, source):
     return {"disabled": off, "blocked": blk}
 
 
+async def heat_set(keys, off):
+    """Heatmap: switch pair|strategy cells off (engine `blocked`) or back on."""
+    s = await get_settings()
+    cur = engine_params(s).get("blocked") or []
+    keys = [k for k in dict.fromkeys(keys) if k.count("|") == 1 and k.split("|")[1] in STRATEGY_NAMES]
+    items = [k for k in keys if (k not in cur) == off]
+    new = sorted(set(cur) | set(items)) if off else [x for x in cur if x not in items]
+    await _save_engine(s, blocked=new)
+    if not off:
+        await save_settings({"pruned_blocked": [x for x in (s.get("pruned_blocked") or []) if x not in items]})
+    if items:
+        await _log("disable" if off else "enable", "heatmap", items)
+    return {"blocked": new, "changed": items}
+
+
 async def enable(kind, item=None):
     """kind: pair | strategy | combo; item None = all of that kind."""
     s = await get_settings()

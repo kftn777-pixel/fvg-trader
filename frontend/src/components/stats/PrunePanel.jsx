@@ -10,7 +10,7 @@ import {
 const SRC = { all: "все сделки", live: "форвард", backtest: "бэктест" };
 const sg = (v) => `${v > 0 ? "+" : ""}${v}R`;
 const tone = (v) => (v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-neutral-400");
-const KIND = { pair: "пара", strategy: "стратегия", combo: "пара+стратегия", pairs: "пары", strategies: "стратегии" };
+const KIND = { pair: "пара", strategy: "стратегия", combo: "пара+стратегия", pairs: "пары", strategies: "стратегии", heatmap: "тепловая карта" };
 
 const Item = ({ k, v, label }) => (
   <li className="flex justify-between gap-4 text-xs font-mono py-0.5"><span className="text-neutral-200">{label || k.replace("|", " · ")}</span>
@@ -35,14 +35,14 @@ const Chips = ({ title, items, kind, onEnable, testId, noAll }) => (
   </div>
 );
 
-export const PrunePanel = ({ source, onChanged }) => {
+export const PrunePanel = ({ source, tick, onChanged }) => {
   const [st, setSt] = useState(null);
   const [pv, setPv] = useState(null);
   const [ask, setAsk] = useState("");
   const src = source === "demo" ? "all" : source;
   const load = useCallback(() => Promise.all([api.get("/prune/state"), api.get("/prune/preview", { params: { source: src } })])
     .then(([a, b]) => { setSt(a.data); setPv(b.data); }), [src]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, tick]);
   const apply = async () => {
     try {
       const r = await api.post("/prune/apply", null, { params: { kind: ask, source: src } });

@@ -43,17 +43,22 @@ def _equity(trades):
     return out
 
 
-def compute(trades):
+def heat_matrix(closed, usd_of=None):
+    cells = defaultdict(list)
+    for t in closed:
+        cells[(t["symbol"], t["strategy"])].append(t)
+    matrix = defaultdict(dict)
+    for (sym, st), ts in cells.items():
+        matrix[sym][st] = metrics([t["result_r"] for t in ts]) | ({"usd": round(sum(usd_of(t) for t in ts), 2)} if usd_of else {})
+    return matrix
+
+
+def compute(trades, usd_of=None):
     all_closed = sorted([t for t in trades if t.get("status") == "closed" and t.get("result_r") is not None],
                         key=lambda t: t.get("closed_time") or t["setup_time"])
     manual = [t for t in all_closed if t.get("source") == "manual"]
     closed = [t for t in all_closed if t.get("source") != "manual"]
-    matrix = defaultdict(dict)
-    cells = defaultdict(list)
-    for t in closed:
-        cells[(t["symbol"], t["strategy"])].append(t["result_r"])
-    for (sym, st), rs in cells.items():
-        matrix[sym][st] = metrics(rs)
+    matrix = heat_matrix(closed, usd_of)
     per_pair = defaultdict(list)
     for t in closed:
         per_pair[t["symbol"]].append(t)
