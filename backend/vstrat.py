@@ -76,7 +76,7 @@ def _net(ctx, x, g, w, h4):
     return None if not k or k.get("skip") else k["r"]
 
 
-def _build(sigs, bars, ctx, tp_mult, risk_money):
+def _build(sigs, bars, ctx, tp_mult, grid):
     """-> per symbol: list of (signal, {buf: (r_net, t1, stop_atr)})."""
     out = {}
     for x in sigs:
@@ -85,7 +85,7 @@ def _build(sigs, bars, ctx, tp_mult, risk_money):
         if not g:
             continue
         var = {}
-        for buf in GRID:
+        for buf in grid:
             w = _walk(h4, g, buf, tp_mult)
             r = w and _net(ctx, x, g, w, h4)
             if r is not None:
@@ -131,18 +131,20 @@ async def run():
         _task["stage"] = "зеркальные сделки"
         ctx = await execcost.context(syms)
         risk_money = dep * c["risk_pct"] / 100
-        rows = await asyncio.to_thread(_build, base, bars, ctx, vc["tp_mult"], risk_money)
+        grid = sorted(set(GRID) | {vc["buf_pct"]})
+        rows = await asyncio.to_thread(_build, base, bars, ctx, vc["tp_mult"], grid)
         best, per = {}, []
         for sym, items in rows.items():
-            money = {b: sum(v[b][0] for x, v in items if b in v and not x.get("pre")) * risk_money for b in GRID}
-            b = max(GRID, key=lambda k: (round(money[k], 6), -abs(k - vc["buf_pct"])))
+            money = {b: sum(v[b][0] for x, v in items if b in v and not x.get("pre")) * risk_money for b in grid}
+            live = [k for k in grid if any(k in v for x, v in items if not x.get("pre"))]
+            b = max(live, key=lambda k: (round(money[k], 6), -abs(k - vc["buf_pct"]))) if live else None
             best[sym] = b
             fixed = [v[vc["buf_pct"]] for x, v in items if vc["buf_pct"] in v and not x.get("pre")]
             top = [v[b] for x, v in items if b in v and not x.get("pre")]
             per.append({"symbol": sym, "trades": sum(1 for x, _ in items if not x.get("pre")), "best_buf": b, "best_money": round(money[b], 2), "fixed_money": round(money.get(vc["buf_pct"], 0), 2),
                         "avg_stop_atr": round(sum(x[2] for x in top) / len(top), 2) if top else None,
                         "fixed_r": round(sum(x[0] for x in fixed), 2), "best_r": round(sum(x[0] for x in top), 2), "grid": {str(k): round(v, 2) for k, v in money.items()}})
-        per.sort(key=lambda p: -p["best_money"])
+        per.sort(key=lambda p: (p["best_buf"] is None, -p["best_money"]))
         lbl = f"тейк {vc['tp_mult']:g}× стоп"
         res = {"at": now_iso(), "cfg": vc, "deposit": dep, "risk_pct": c["risk_pct"], "costs": ctx["cfg"]["enabled"],
                "strategies": [_summary("Основная", base, c, dep),

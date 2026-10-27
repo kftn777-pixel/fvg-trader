@@ -322,3 +322,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 
 ## 2026-06 — Fix: checklist step 4 (test order removed in MT5)
 - Removing the test order by hand in MT5 never counted (step 4 verifies the app→EA command). Step now has «Снять из приложения» button (action=oid of live test order) and a hint when the order was removed manually in MT5/Bybit; texts clarified. Repro script: backend/tests/check_step4.py.
+
+## 2026-06 — Virtual test strategies (Statistics → «Тестовые стратегии»)
+- backend/vstrat.py: calculation only. Mirror of closed engine + breakout history signals (atsim.signals): same entry/time, opposite direction, stop beyond nearest opposite H4 fractal (fractals p=2, last 80 bars) + buf% ATR14, take = tp_mult × stop, walk H4 up to 300 bars (SL first in same bar, timeout = close). Exec costs via execcost.cost. Best buffer per instrument from grid 0..100 (+ user buf) by money at autotrade risk % (fixed risk, pre-filtered signals excluded). Portfolio via atsim.replay (same risk/limits). Settings key vstrat {buf_pct, tp_mult}; result in per-tenant collection vstrat {_id: last}. API: GET /api/vstrat, PUT /api/vstrat/config, POST /api/vstrat/run.
+- UI: Statistics tabs (stats-view-main / stats-view-virtual), VirtualStrategies.jsx (controls, 3 cards, equity chart, per-symbol table, base stop +N% ATR -> engine sl_buf_atr), MirrorCard.jsx on main tab, VsEquity.jsx. Tested iteration_39 (backend 90%, frontend 95%; off-grid buffer bug, empty-curve axis, stale-config hint fixed after).

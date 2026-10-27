@@ -4,7 +4,7 @@ export const VS_COLORS = ["#a3a3a3", "#f59e0b", "#22c55e"];
 const day = (ms) => new Date(ms).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit" });
 
 export const VsEquity = ({ strategies, deposit, height = 280, testId = "vs-equity" }) => {
-  const lines = strategies.map((s) => ({ name: s.name, data: [{ x: s.curve[0] ? Date.parse(s.curve[0].t) - 1 : 0, bal: deposit }, ...s.curve.map((p) => ({ x: Date.parse(p.t), bal: p.bal }))] }));
+  const lines = strategies.filter((s) => s.curve.length).map((s) => ({ name: s.name, data: [{ x: s.curve[0] ? Date.parse(s.curve[0].t) - 1 : 0, bal: deposit }, ...s.curve.map((p) => ({ x: Date.parse(p.t), bal: p.bal }))] }));
   return (
     <div data-testid={testId} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">

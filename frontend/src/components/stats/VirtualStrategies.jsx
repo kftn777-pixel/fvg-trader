@@ -29,7 +29,7 @@ const Controls = ({ d, onRun, reload }) => {
   const [tp, setTp] = useState(d.cfg.tp_mult);
   const [base, setBase] = useState(d.base_buf_pct);
   const run = async () => {
-    try { await api.put("/vstrat/config", { buf_pct: Number(buf), tp_mult: Number(tp) }); await onRun(); } catch (e) { toast.error(errMsg(e)); }
+    try { await api.put("/vstrat/config", { buf_pct: Number(buf), tp_mult: Number(tp) }); await onRun(); } catch (e) { toast.error(errMsg(e)); reload(); }
   };
   const saveBase = async () => {
     try { await api.put("/settings", { engine: { sl_buf_atr: Number(base) / 100 } }); toast.success(`Стоп основной стратегии: +${base}% ATR — для новых сигналов и следующего бэктеста`); reload(); } catch (e) { toast.error(errMsg(e)); }
@@ -66,7 +66,7 @@ const PerSymbol = ({ rows, fixed }) => (
         <tr key={p.symbol} className="border-t border-[#1a1a1a]" data-testid={`vs-row-${p.symbol}`}>
           <td className="py-1.5 font-mono">{p.symbol.split(":").pop()}</td>
           <td className="font-mono">{p.trades}</td>
-          <td className="font-mono text-amber-300">+{p.best_buf}% ATR</td>
+          <td className="font-mono text-amber-300">{p.best_buf == null ? "—" : `+${p.best_buf}% ATR`}</td>
           <td className="font-mono">{p.avg_stop_atr != null ? `${p.avg_stop_atr} ATR` : "—"}</td>
           <td className={`font-mono ${p.best_money >= 0 ? "text-emerald-400" : "text-red-400"}`}>{sg(p.best_money)}</td>
           <td className={`font-mono ${p.fixed_money >= 0 ? "text-emerald-400" : "text-red-400"}`}>{sg(p.fixed_money)}</td>
@@ -89,6 +89,7 @@ export const VirtualStrategies = () => {
     <div className="space-y-4" data-testid="virtual-strategies">
       <Panel title="Тестовые стратегии · только расчёт, ордера не отправляются" testId="vs-panel">
         <Controls key={`${d.cfg.buf_pct}-${d.cfg.tp_mult}-${d.base_buf_pct}`} d={d} onRun={run} reload={load} />
+        {r?.cfg && (r.cfg.buf_pct !== d.cfg.buf_pct || r.cfg.tp_mult !== d.cfg.tp_mult) && <div data-testid="vs-stale" className="text-xs text-amber-300 mt-3">Настройки изменены — нажмите «Пересчитать», результаты ниже для +{r.cfg.buf_pct}% ATR · тейк {r.cfg.tp_mult}×.</div>}
         {r?.at && <div className="font-mono text-[11px] text-neutral-500 mt-3" data-testid="vs-meta">расчёт {fmtDate(r.at)} · депозит {r.deposit} · риск {r.risk_pct}% · издержки брокера {r.costs ? "учтены" : "выкл"}{r.error ? ` · ошибка: ${r.error}` : ""}</div>}
       </Panel>
       {r?.strategies && (
@@ -96,7 +97,7 @@ export const VirtualStrategies = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">{r.strategies.map((s, i) => <Card key={s.name} s={s} i={i} />)}</div>
           <Panel title="Кривая капитала · основная и зеркальные" testId="vs-equity-panel"><VsEquity strategies={r.strategies} deposit={r.deposit} height={340} /></Panel>
           <Panel title="Лучший стоп по инструментам · зеркальная" testId="vs-per-symbol-panel">
-            <p className="text-[11px] text-neutral-500 mb-2" data-testid="vs-per-symbol-note">Итог по инструменту — все его зеркальные сделки при фиксированном риске, без лимитов портфеля. Карточки и кривая капитала считаются по правилам автоторговли: часть сделок пропускается (пара занята, лимит открытых, дневной стоп), поэтому итоги могут отличаться.</p>
+            <p className="text-[11px] text-neutral-500 mb-2" data-testid="vs-per-symbol-note">Итог по инструменту — все его зеркальные сделки при фиксированном риске, без лимитов портфеля. Карточки и кривая капитала считаются по правилам автоторговли: часть сделок пропускается (пара занята, лимит открытых, дневной стоп), поэтому итоги могут отличаться. Лучший стоп подобран на этой же истории — это оценка сверху, на новых данных результат обычно хуже.</p>
             <PerSymbol rows={r.per_symbol} fixed={r.cfg.buf_pct} />
           </Panel>
         </>

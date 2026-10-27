@@ -1,0 +1,43 @@
+{
+  "summary": "Tested virtual mirror strategies (vstrat) backend and UI for trader.test1. Backend: 9/10 tests passed. Status shape, config validation (422), runs at buf 20/40, strategy names, best_buf in grid, best_money >= fixed_money, grid matching fixed_money, unchanged ea_orders counts across all tenants, and engine sl_buf_atr -> base_buf_pct all work. One real bug: a buf_pct outside GRID (for example 25, 15 or 5, which the UI step=5 makes easy to enter) gives the fixed mirror strategy 0 signals and every per_symbol fixed_money = 0. Frontend: tabs work and persist (localStorage stats_view), mirror-card renders and its link switches to the virtual tab, there are 3 cards and an equity chart with 3 lines and 3 legend items, the per-symbol table has 11 rows and a note, buf=40 rerun updates the card name and the table header, and vs-base-save shows a toast and saves base_buf_pct=20. No page errors. State restored (buf 20, tp 2, sl_buf_atr 0.1, re-run done).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/vstrat/run (vstrat._build / run)", "issue": "Only GRID=[0,10,20,30,40,50,60,80,100] buffers are computed. When cfg.buf_pct is not in GRID (e.g. 25), _variant(rows, lambda s: buf_pct) finds no var[buf] and returns 0 signals, so the fixed mirror strategy shows 0% / 0 trades and per_symbol.fixed_money = 0 for all symbols (money.get(buf,0)). Reproduced: buf_pct=25 -> strategies[1].signals=0. Fix: in _build iterate over sorted(set(GRID) | {buf_pct}) (pass vc['buf_pct'] in), and compute money for that key too. Alternatively restrict the PUT validation and UI to grid values.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/vstrat/run", "issue": "The run finishes in under 1 s when candles are cached, so the 409 'already running' path could not be observed (the second POST returns 200). This is not a bug, but the UI 'stage' text on vs-run is practically never visible."},
+      {"endpoint": "per_symbol", "issue": "Symbols where every buffer variant is None (e.g. US2000USD: trades=1, avg_stop_atr=null) still list best_buf=+40% (tie-break toward buf_pct) with 0 money. This is misleading. Show '—' or drop the row when no variant resolved."},
+      {"endpoint": "vstrat.run best-stop selection", "issue": "The per-symbol best buffer is chosen in-sample on the same trades it is then evaluated on, so the 'лучший стоп' strategy is overfit by construction. Consider a note in the UI or walk-forward selection. Also, best is chosen excluding x.pre signals, but _variant includes all signals."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VsEquity", "issue": "When a strategy has an empty curve (the off-grid buf bug above), the line gets the point x=0, so the X axis spans 01.01.70 to 2026 and the real curves squeeze to the right edge. Seen in mirror-card-equity and vs-equity-panel. Skip the strategies with empty curve or use the first non-empty curve time.", "selector": "[data-testid='mirror-card-equity'], [data-testid='vs-equity-panel']", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Config vs stored result", "issue": "Changing buf/tp without a rerun (or a stale result) shows input value 20 while the cards and the mirror-card title still say +25%. It is not obvious that the result is stale. Show the result's cfg or a 'настройки изменены — пересчитайте' hint.", "affected_selectors": ["vs-buf", "vs-card-1", "mirror-card"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_vstrat_iter39.py", "/app/test_reports/pytest/pytest_vstrat_iter39.xml"],
+  "action_items": [
+    "Compute mirror variants for cfg.buf_pct even when it is not in GRID (vstrat._build + money dict), or restrict buf_pct to GRID values",
+    "VsEquity: don't inject an x=0 point for empty curves (the axis starts at 1970)",
+    "per_symbol: show '—' for best_buf when no variant resolved",
+    "Optional: indicate a stale result when cfg differs from result.cfg"
+  ],
+  "critical_code_review_comments": [
+    "vstrat._build only evaluates GRID buffers, so the user-editable buf_pct silently breaks for off-grid values",
+    "VsEquity first point uses Date.parse(curve[0].t)-1 or 0, and 0 for empty curves distorts the axis",
+    "MirrorCard fetches /vstrat once on mount, with no refresh after a rerun on the other tab (acceptable because the tab switch remounts it)",
+    "In-sample best-stop optimisation, overfit by design"
+  ],
+  "updated_files": ["/app/backend/tests/test_vstrat_iter39.py"],
+  "success_rate": {"backend": "90%", "frontend": "95%"},
+  "test_credentials": "trader.test1@example.com / test12345 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "None. The vstrat result for the test user was re-run with buf 20 / tp 2 at the end.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n0 (pytest.ini sets xdist). A vstrat run takes under 1 s with cached candles. test_run_offgrid_buf25 is expected to fail until the GRID bug is fixed. The fixture teardown restores buf 20 / tp 2 / sl_buf_atr 0.1, but does not re-run, so trigger POST /api/vstrat/run afterwards to refresh the stored result.",
+  "rca of the issue": "Off-grid buffer: _build loops `for buf in GRID`, so var dicts only have grid keys. _variant with pick=buf_pct=25 skips every signal (buf not in var), so _summary gets an empty list and returns 0 trades. per_symbol uses money.get(25, 0) and returns 0. Repro: PUT /api/vstrat/config {buf_pct:25} then POST /api/vstrat/run, and strategies[1].signals == 0. Mitigation: include buf_pct in the evaluated buffer set."
+}
