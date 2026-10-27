@@ -79,10 +79,12 @@ async def run(bars=3000, syms=None):
     try:
         s = await get_settings()
         P = engine_params(s)
+        import presets
+        snap = await presets.snapshot()
         pairs = await execcost.filter_broker(syms or s["pairs"])
         cfg = await execcost.config()
         await db.backtest_runs.insert_one({"run_id": rid, "status": "running", "started": now_iso(), "total": len(pairs),
-                                           "done": 0, "bars": bars, "per_pair": {}, "errors": {}, "stage": ""})
+                                           "done": 0, "bars": bars, "per_pair": {}, "errors": {}, "stage": "", "snap": snap})
         if s.get("candle_source") == "mt5":
             async def prog(a, b):
                 await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": f"загрузка истории из MT5 {a}/{b}"}})

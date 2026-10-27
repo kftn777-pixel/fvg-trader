@@ -86,23 +86,52 @@ def _max_dd(rs):
     return round(dd, 2)
 
 
-async def results():
+RERUN = ("engine", "exec_costs", "pairs", "groups", "limit_cancel_bars")
+
+
+def stale(run_snap, snap):
+    """Settings of this release that the last backtest run did not use (its trades can't show them) — None if the run kept no snapshot."""
+    if not run_snap:
+        return None
+    out = []
+    for r in diff({k: run_snap.get(k) for k in RERUN}, {k: snap.get(k) for k in RERUN}):
+        k = r["key"]
+        if k == "engine.blocked":
+            hit = bool(r["removed"])
+        elif k == "pairs":
+            hit = bool(r["added"])
+        elif k.startswith(("engine.enabled.", "groups.")):
+            hit = bool(r["to"]) and not r["from"]
+        else:
+            hit = True
+        if hit:
+            out.append(r["label"])
+    return out
+
+
+async def results(snap):
     """Backtest result now: engine trades with the current on/off rules + the «как в автоторговле» deposit replay."""
     s = await get_settings()
     P = engine_params(s)
-    off, blocked = set(s.get("disabled_pairs") or []), set(P.get("blocked") or [])
+    off, blocked, pairs = set(s.get("disabled_pairs") or []), set(P.get("blocked") or []), set(s["pairs"])
     ts = await db.trades.find({"origin": "engine_bt", "status": "closed", "result_r": {"$ne": None}},
                               {"_id": 0, "symbol": 1, "strategy": 1, "result_r": 1, "closed_time": 1, "setup_time": 1}).to_list(200000)
-    ts = sorted((t for t in ts if t["symbol"] not in off and P["enabled"].get(t["strategy"], True) and f"{t['symbol']}|{t['strategy']}" not in blocked),
-                key=lambda t: t.get("closed_time") or t["setup_time"])
+    ts = sorted((t for t in ts if t["symbol"] in pairs and t["symbol"] not in off and P["enabled"].get(t["strategy"], True)
+                 and f"{t['symbol']}|{t['strategy']}" not in blocked), key=lambda t: t.get("closed_time") or t["setup_time"])
     rs = [t["result_r"] for t in ts]
     m = metrics(rs)
-    run = await db.backtest_runs.find_one({"status": "done"}, {"_id": 0, "finished": 1, "started": 1, "bars": 1}, sort=[("started", -1)]) or {}
+    run = await db.backtest_runs.find_one({"status": "done"}, {"_id": 0, "finished": 1, "started": 1, "bars": 1, "snap": 1}, sort=[("started", -1)]) or {}
     sim = await atsim.run()
-    return {"bt_at": run.get("finished") or run.get("started"), "bt_bars": run.get("bars"),
+    return {"bt_at": run.get("finished") or run.get("started"), "bt_bars": run.get("bars"), "stale": stale(run.get("snap"), snap),
             "engine": {k: m[k] for k in ("n", "winrate", "total_r", "pf", "avg_r", "wins", "losses", "be")} | {"max_dd_r": _max_dd(rs)},
             "auto": {"deposit": sim["deposit"], "final": sim["final"], "return_pct": sim["return_pct"], "max_dd_pct": sim["max_dd_pct"],
                      "taken": sim["taken"], "winrate": sim["metrics"]["winrate"], "total_r": sim["metrics"]["total_r"]} if sim["signals"] else None}
+
+
+async def _busy():
+    import backtest as bt
+    if bt.running():
+        raise ValueError("идёт бэктест — дождитесь окончания, чтобы итог релиза был полным")
 
 
 def _name(name):
@@ -126,8 +155,10 @@ async def listing():
 async def create(name):
     if await db.presets.count_documents({}) >= MAX:
         raise ValueError(f"не больше {MAX} релизов — удалите старые")
+    await _busy()
+    snap = await snapshot()
     doc = {"id": new_id(), "name": _name(name), "created_at": now_iso(), "updated_at": None, "applied_at": None,
-           "settings": await snapshot(), "metrics": await results()}
+           "settings": snap, "metrics": await results(snap)}
     await db.presets.insert_one(dict(doc))
     return {k: v for k, v in doc.items() if k != "settings"}
 
@@ -147,7 +178,9 @@ async def rename(pid, name):
 
 async def overwrite(pid):
     await _get(pid)
-    upd = {"settings": await snapshot(), "metrics": await results(), "updated_at": now_iso()}
+    await _busy()
+    snap = await snapshot()
+    upd = {"settings": snap, "metrics": await results(snap), "updated_at": now_iso()}
     await db.presets.update_one({"id": pid}, {"$set": upd})
     return {"id": pid, "updated_at": upd["updated_at"]}
 
@@ -170,7 +203,8 @@ async def apply(pid):
 
 async def _side(x):
     if x == "current":
-        return {"id": "current", "name": "Текущие настройки", "settings": await snapshot(), "metrics": await results()}
+        snap = await snapshot()
+        return {"id": "current", "name": "Текущие настройки", "settings": snap, "metrics": await results(snap)}
     return await _get(x)
 
 

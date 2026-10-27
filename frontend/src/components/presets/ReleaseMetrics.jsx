@@ -28,6 +28,11 @@ export const ReleaseMetrics = ({ m, testId }) => {
         бэктест от {fmtDate(m.bt_at)}{m.bt_bars ? ` · ${m.bt_bars} свечей H4` : ""}
         {a && <> · депозит {a.deposit} → {a.final} · просадка {a.max_dd_pct}% · взято {a.taken}</>}
       </div>
+      {m.stale?.length > 0 && (
+        <div data-testid={`${testId}-stale`} className="text-[11px] text-amber-300 border-l-2 border-amber-500/60 pl-2">
+          Бэктест считался с другими параметрами: {m.stale.slice(0, 4).join(", ")}{m.stale.length > 4 ? ` и ещё ${m.stale.length - 4}` : ""}. Цифры движка их не учитывают — пересчитайте бэктест и перезапишите релиз.
+        </div>
+      )}
     </div>
   );
 };

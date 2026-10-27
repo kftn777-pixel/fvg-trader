@@ -1235,7 +1235,7 @@ async def presets_rename(pid: str, body: PresetName):
 async def presets_action(pid: str, action: Literal["apply", "overwrite"]):
     try:
         return await (presets.apply if action == "apply" else presets.overwrite)(pid)
-    except LookupError as e:
+    except (LookupError, ValueError) as e:
         raise _preset_err(e)
 
 

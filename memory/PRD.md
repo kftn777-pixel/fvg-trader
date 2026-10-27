@@ -339,3 +339,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - /api/backtest/status: run left "running" after a server restart is marked failed («прерван…»)
 - Verified: bad TV series fails in 1.7 s; MT5 prefetch instant on repeat runs, ~65 s when deep history needed (was 300 s); 68-pair TV backtest 3 min
 - Pending from user: heatmap «Предпросмотр эффекта» options (where to show, how to count, extras) — question asked, not answered yet
+
+## Iteration 42 (2026-06) — «Наборы» (named settings releases)
+- Top menu «Наборы» (/presets): «Сохранить релиз» (name, auto «Релиз от …» in browser time) snapshots main-strategy settings: engine params/enabled/blocked, disabled_pairs, pruned_blocked, groups, pairs, limit_cancel_bars, risk limits, autotrade rules (risk, max_open, daily stop, one per pair, pair mode, sources, broker_only), exec_costs, bt_deposit — never EA token/executor/enabled/Bybit keys
+- One-click set buttons apply instantly (active set highlighted, Δ vs current); cards by date: rename inline, «было → стало» vs previous release, backtest result at save (engine trades filtered by the set's on/off rules + «как в автоторговле» return/DD), overwrite with current, delete (confirm); compare any two releases or with current (metrics + diff)
+- backtest_runs store a settings snapshot; release shows a warning when its params (other than switching cells/pairs off) differ from the last backtest run; save/overwrite blocked while a backtest runs (409)
+- API: GET/POST /api/presets, PATCH/DELETE /api/presets/{id}, POST /api/presets/{id}/apply|overwrite, GET /api/presets/compare?a=&b= (id|current); collection presets (per tenant)
+- Tested: iteration_41 100% (backend 16/16, frontend all flows); follow-ups self-tested

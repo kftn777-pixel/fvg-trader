@@ -1,0 +1,28 @@
+{
+  "summary": "Tested the Presets/releases feature ('Наборы настроек') end-to-end on the test user trader.test1 only. Backend: 16/16 pytest passed. Covered: guests get 401 on every write; list structure; unknown id gives 404 'релиз не найден' on PATCH, apply, overwrite, DELETE and compare; create with trim, auto-name and 60-char limit; diff_prev (sl_buf_atr 0.1→0.2, max_open 5→7, with labels); rename; compare against current; apply restores settings with changed=2 and leaves the autotrade enabled flag alone; overwrite sets updated_at and makes the release active; per-user isolation (a newly registered user sees no presets and gets 404 on another user's id); delete. Frontend (desktop 1920 and mobile 390): the 'Наборы' nav item opens /presets with H1 'Наборы настроек'. Checked in the UI: save toast, input clears, set button and card with metrics, 'действует сейчас' and Δ2/'отличий от текущих: 2', diff rows, instant apply from the set button and from the card button with the correct toast, rename (Escape cancels, Enter saves), card 'Сравнить' sets A to the release and B to current, compare defaults/options/diff and the 'Выберите два разных релиза' state, overwrite ('перезаписан'), delete dialog cancel and confirm, empty-name auto name, 'Пересчитать бэктест' toast (run once). No page errors and no horizontal overflow on mobile. At the end the test user's settings are back to baseline (sl_buf_atr 0.1, be_at_r 1.0, max_open 5), 'База' is active and it is the only release.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Presets", "issues": ["The auto-name 'Релиз от …' uses Moscow time on the server, while the card dates use the browser's timezone. In the UTC test browser the release was named 19:29 but its card said 'создан 16:29'. A user outside Moscow will see this mismatch."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_presets_iter41.py", "/app/test_reports/pytest/pytest_presets_iter41.xml"],
+  "action_items": [
+    "Optional: build the auto-name on the client, or show card dates in Moscow time, so the name and the 'создан' time match.",
+    "Optional: while a backtest is running (backtest_runs status not done), block saving or overwriting a release, or warn the user. Otherwise results() can store metrics from a half-written engine_bt trade set."
+  ],
+  "critical_code_review_comments": [
+    "presets.results() reads engine_bt trades without checking whether a backtest is in progress. A release saved during a run can store partial metrics.",
+    "PresetName in server.py allows max_length=200 and _name() silently cuts it to 60. This is acceptable, but 422 above 60 would be stricter.",
+    "The engine metrics (Сделок, Итог R, PF) of a release do not change when engine params are changed. They only change after a backtest re-run; only 'как в автоторг.' changes. The 'Пересчитать бэктест' toast explains this, but users may still be confused when two releases show the same engine numbers.",
+    "Code is clean and modular: presets.py has 180 lines and the components are small. data-testids are present on everything that was tested."
+  ],
+  "updated_files": ["/app/backend/tests/test_presets_iter41.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Registered one throwaway user test_iso_<hex>@example.com for the isolation check. All test releases were deleted; only 'База' remains for trader.test1.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use only trader.test1 for preset apply tests. The regression file test_presets_iter41.py restores 'База' and deletes extra releases in teardown. One backtest run (bars=3000) was started for trader.test1 during this iteration."
+}

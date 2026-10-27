@@ -3,7 +3,10 @@ import { Save } from "lucide-react";
 
 export const SaveBar = ({ onSave, busy }) => {
   const [name, setName] = useState("");
-  const save = async () => { if (await onSave(name)) setName(""); };
+  const save = async () => {
+    const auto = `Релиз от ${new Date().toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", "")}`;
+    if (await onSave(name.trim() || auto)) setName("");
+  };
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="preset-save-bar">
       <input data-testid="preset-name-input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()}
