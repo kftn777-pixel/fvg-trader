@@ -8,6 +8,7 @@ import { AuthCallback } from "@/components/auth/AuthCallback";
 import Dashboard from "@/pages/Dashboard";
 import Journal from "@/pages/Journal";
 import Statistics from "@/pages/Statistics";
+import Presets from "@/pages/Presets";
 import ImportCsv from "@/pages/ImportCsv";
 import Settings from "@/pages/Settings";
 import PineScript from "@/pages/PineScript";
@@ -43,6 +44,7 @@ function AppRouter() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/journal" element={<Journal />} />
         <Route path="/stats" element={<Statistics />} />
+        <Route path="/presets" element={<Presets />} />
         <Route path="/breakouts" element={<Breakouts />} />
         <Route path="/autotrade" element={<Autotrade />} />
         <Route path="/self" element={<SelfAnalysis />} />

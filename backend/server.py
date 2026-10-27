@@ -35,6 +35,7 @@ import bo_analysis as boa
 import bo_entry as boe
 import bo_rules as bor
 import prune
+import presets
 import stopopt
 import tpcap
 import atsim
@@ -1191,6 +1192,59 @@ async def prune_enable(body: PruneEnable):
 class HeatToggle(BaseModel):
     keys: List[str] = Field(max_length=2000)
     off: bool
+
+
+class PresetName(BaseModel):
+    name: str = Field("", max_length=200)
+
+
+def _preset_err(e):
+    return HTTPException(404 if isinstance(e, LookupError) else 409, str(e))
+
+
+@api.get("/presets")
+async def presets_list():
+    return await presets.listing()
+
+
+@api.post("/presets")
+async def presets_create(body: PresetName):
+    try:
+        return await presets.create(body.name)
+    except ValueError as e:
+        raise _preset_err(e)
+
+
+@api.get("/presets/compare")
+async def presets_compare(a: str, b: str):
+    try:
+        return await presets.compare(a, b)
+    except LookupError as e:
+        raise _preset_err(e)
+
+
+@api.patch("/presets/{pid}")
+async def presets_rename(pid: str, body: PresetName):
+    try:
+        return await presets.rename(pid, body.name)
+    except LookupError as e:
+        raise _preset_err(e)
+
+
+@api.post("/presets/{pid}/{action}")
+async def presets_action(pid: str, action: Literal["apply", "overwrite"]):
+    try:
+        return await (presets.apply if action == "apply" else presets.overwrite)(pid)
+    except LookupError as e:
+        raise _preset_err(e)
+
+
+@api.delete("/presets/{pid}")
+async def presets_delete(pid: str):
+    try:
+        return await presets.remove(pid)
+    except LookupError as e:
+        raise _preset_err(e)
 
 
 @api.post("/heatmap/toggle")
