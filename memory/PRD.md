@@ -332,3 +332,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Toolbar on top: «Отключить красные» (no confirm) → pair|strategy combos into engine.blocked (no signals → no autotrade/Telegram; atsim engine_off → excluded from backtest «как в автоторговле»); «Включить всё» for visible rows; power icon per cell toggles one combo
 - Disabled cells stay visible (striped, full history values); POST /api/heatmap/toggle {keys, off} (validated symbols/strategies, logged in prune log kind=heatmap)
 - Tested: iteration_40 100% (backend+frontend)
+
+## Iteration 41 (2026-06) — Backtest hang fixes
+- tvfeed.fetch_tv: TradingView critical_error/series_error/protocol_error raised at once (before: endless loop on heartbeats → backtest stuck forever); 40 s hard deadline per request
+- mt5feed.prefetch: series done when bars ≥ want, EA error, or both tries used and last deep ask answered/older than 90 s (before: incremental asks kept it "pending" → fixed 5-min wait every run); stall exit after 75 s without progress; deep asks spaced by deep_at (open charts no longer block deep history)
+- /api/backtest/status: run left "running" after a server restart is marked failed («прерван…»)
+- Verified: bad TV series fails in 1.7 s; MT5 prefetch instant on repeat runs, ~65 s when deep history needed (was 300 s); 68-pair TV backtest 3 min
+- Pending from user: heatmap «Предпросмотр эффекта» options (where to show, how to count, extras) — question asked, not answered yet

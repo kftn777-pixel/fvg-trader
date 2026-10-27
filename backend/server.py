@@ -1363,6 +1363,9 @@ async def backtest_run(bg: BackgroundTasks, bars: int = Query(3000, ge=500, le=5
 @api.get("/backtest/status")
 async def backtest_status():
     last = await db.backtest_runs.find_one({}, {"_id": 0}, sort=[("started", -1)])
+    if last and last["status"] == "running" and not bt.running():
+        last |= {"status": "failed", "error": "прерван — сервер перезапускался, запустите бэктест заново"}
+        await db.backtest_runs.update_one({"run_id": last["run_id"]}, {"$set": {"status": "failed", "error": last["error"]}})
     return {"running": bt.running(), "last": last, "trades": await db.trades.count_documents({"origin": "engine_bt"})}
 
 

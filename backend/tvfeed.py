@@ -9,6 +9,7 @@ import websockets
 
 WS = "wss://data.tradingview.com/socket.io/websocket"
 TF = {"H1": ("60", 3600), "H4": ("240", 14400), "D": ("1D", 86400), "W": ("1W", 604800)}
+DEADLINE = 40
 
 
 def _msg(f, p):
@@ -26,14 +27,20 @@ async def fetch_tv(symbol, gran, count, exchange="OANDA", forming=False):
                   _msg("resolve_symbol", [cs, "sds_sym_1", '={"symbol":"%s","adjustment":"splits"}' % ticker]),
                   _msg("create_series", [cs, "sds_1", "s1", "sds_sym_1", tf, count + 1, ""])):
             await ws.send(m)
-        buf = ""
+        buf, deadline = "", time.time() + DEADLINE
         while True:
-            r = await asyncio.wait_for(ws.recv(), 15)
+            left = deadline - time.time()
+            if left <= 0:
+                raise TimeoutError(f"TradingView: нет ответа по {ticker} за {DEADLINE} с")
+            r = await asyncio.wait_for(ws.recv(), min(15, left))
             for h in re.findall(r"~h~\d+", r):
                 await ws.send(f"~m~{len(h)}~m~{h}")
             buf += r
             if "symbol_error" in r:
                 raise ValueError(f"TradingView: символ {ticker} не найден")
+            err = re.search(r'"m":"(critical_error|series_error|protocol_error)","p":\[(.*?)\]', r)
+            if err:
+                raise ValueError(f"TradingView {err.group(1)} по {ticker}: {err.group(2)[:120]}")
             if "series_completed" in r:
                 break
     m = re.search(r'"s":\[(.*?)\],"ns"', buf)

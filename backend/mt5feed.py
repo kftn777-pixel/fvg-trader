@@ -17,6 +17,7 @@ KEEP = 6000
 WANT_DAYS = 3
 ONLINE_S = 90
 MAX_DEEP, MAX_LINES, TRIES = 6, 30, 2
+STALL_S = 75
 EA_FEED_VER = 3
 EA_LATEST = 4
 
@@ -77,12 +78,10 @@ async def lines(off):
         if len(out) >= MAX_LINES:
             break
         asked, last, n = s.get("asked_at") or 0, s.get("last_t") or 0, s.get("n") or 0
-        inc = {}
-        if n < (s.get("want") or 0) and (s.get("tries") or 0) < TRIES:
-            if deep >= MAX_DEEP or now - asked < 60:
-                continue
+        upd = {"$set": {"asked_at": now}}
+        if n < (s.get("want") or 0) and (s.get("tries") or 0) < TRIES and deep < MAX_DEEP and now - (s.get("deep_at") or 0) >= 60:
             deep += 1
-            line, inc = f"NEED|{s['sym']}|{s['tf']}|0|{s['want'] + 2}", {"$inc": {"tries": 1}}
+            line, upd = f"NEED|{s['sym']}|{s['tf']}|0|{s['want'] + 2}", {"$set": {"asked_at": now, "deep_at": now}, "$inc": {"tries": 1}}
         elif (s.get("live_at") or 0) > now - 120 and now - asked >= 4 and last:
             line = f"NEED|{s['sym']}|{s['tf']}|{int(last + off)}|0"
         elif last and now >= last + 2 * SEC[s["tf"]] and now - asked >= 60:
@@ -90,7 +89,7 @@ async def lines(off):
         else:
             continue
         out.append(line)
-        await db.mt5_series.update_one({"_id": s["_id"]}, {"$set": {"asked_at": now}, **inc})
+        await db.mt5_series.update_one({"_id": s["_id"]}, upd)
     return out
 
 
@@ -228,16 +227,33 @@ async def prefetch(syms, need, timeout=300, progress=None):
         for tf, n in (need.items() if b else ()):
             await want(b, tf, n)
             keys.append(f"{b}|{tf}")
-    start = time.time()
+    start = moved = time.time()
+    seen = None
     while keys and time.time() - start < timeout:
-        docs = await db.mt5_series.find({"_id": {"$in": keys}}, {"n": 1, "want": 1, "tries": 1, "synced_at": 1, "asked_at": 1}).to_list(None)
-        pending = [d for d in docs if (d.get("n") or 0) < d.get("want", 0) and ((d.get("tries") or 0) < TRIES or (d.get("synced_at") or 0) < (d.get("asked_at") or 0))]
+        now = time.time()
+        docs = await db.mt5_series.find({"_id": {"$in": keys}}, {"n": 1, "want": 1, "tries": 1, "synced_at": 1, "deep_at": 1, "err": 1}).to_list(None)
+        pending = [d for d in docs if _pending(d, now)]
         if progress:
             await progress(len(keys) - len(pending), len(keys))
         if not pending:
             return {"ok": True, "series": len(keys)}
+        mark = (len(pending), max((d.get("synced_at") or 0) for d in docs))
+        if mark != seen:
+            seen, moved = mark, now
+        elif now - moved > STALL_S:
+            return {"ok": False, "series": len(keys), "stalled": len(pending)}
         await asyncio.sleep(5)
     return {"ok": not keys, "series": len(keys), "timeout": bool(keys)}
+
+
+def _pending(d, now):
+    """Deep history still expected: fewer bars than wanted, no EA error, and a try left or the last deep ask (<90 s) unanswered."""
+    if (d.get("n") or 0) >= d.get("want", 0) or d.get("err"):
+        return False
+    if (d.get("tries") or 0) < TRIES:
+        return True
+    deep_at = d.get("deep_at") or 0
+    return (d.get("synced_at") or 0) < deep_at and now - deep_at < 90
 
 
 def _spread(d):

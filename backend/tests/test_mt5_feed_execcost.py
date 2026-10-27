@@ -147,7 +147,7 @@ def test_ea_download(s, tok):
     r = s.get(f"{BASE_URL}/api/autotrade/ea.mq5", params={"url": BASE_URL})
     assert r.status_code == 200
     assert "FVG_MT5_Bridge.mq5" in r.headers.get("content-disposition", "")
-    assert '#property version "3.00"' in r.text and tok in r.text and BASE_URL in r.text
+    assert '#property version "4.00"' in r.text and tok in r.text and BASE_URL in r.text
 
 
 # --- simulator brings terminal online; chart becomes pure mt5
