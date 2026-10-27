@@ -44,6 +44,7 @@ import mt5report
 import mt5feed
 import mt5map
 import execcost
+import vstrat
 import vision
 import instruments
 import autotrade
@@ -1718,6 +1719,30 @@ class ExecCosts(BaseModel):
     risk_pct: Optional[float] = Field(None, gt=0, le=10)
     delay_s: Optional[float] = Field(None, ge=0, le=3600)
     broker_only: Optional[bool] = None
+
+
+class VStratCfg(BaseModel):
+    buf_pct: Optional[float] = Field(None, ge=0, le=300)
+    tp_mult: Optional[float] = Field(None, gt=0, le=10)
+
+
+@api.get("/vstrat")
+async def vstrat_status():
+    return await vstrat.status()
+
+
+@api.put("/vstrat/config")
+async def vstrat_config(body: VStratCfg):
+    return await vstrat.save(body.model_dump(exclude_none=True))
+
+
+@api.post("/vstrat/run")
+async def vstrat_run(bg: BackgroundTasks):
+    if vstrat._task["running"]:
+        raise HTTPException(409, "расчёт уже идёт")
+    vstrat._task.update(running=True, stage="запуск")
+    bg.add_task(vstrat.run)
+    return {"status": "started"}
 
 
 @api.get("/exec-costs")

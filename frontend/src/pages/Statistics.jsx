@@ -12,6 +12,10 @@ import { EtfComparePanel } from "@/components/stats/EtfComparePanel";
 import { AtSimPanel } from "@/components/stats/AtSimPanel";
 import { Switch } from "@/components/ui/switch";
 import { GroupToggles } from "@/components/GroupToggles";
+import { VirtualStrategies } from "@/components/stats/VirtualStrategies";
+import { MirrorCard } from "@/components/stats/MirrorCard";
+
+const VIEWS = [["main", "Основная стратегия"], ["virtual", "Тестовые стратегии"]];
 
 const SOURCES = [["all", "Все"], ["live", "Форвард"], ["backtest", "Бэктест"], ["demo", "Демо"]];
 
@@ -89,6 +93,8 @@ export default function Statistics() {
   const [group, setGroup] = useState("");
   const [asAuto, setAsAuto] = useState(() => localStorage.getItem("stats_as_auto") !== "0");
   const toggleAuto = (v) => { setAsAuto(v); localStorage.setItem("stats_as_auto", v ? "1" : "0"); };
+  const [view, setViewS] = useState(() => localStorage.getItem("stats_view") || "main");
+  const setView = (v) => { setViewS(v); localStorage.setItem("stats_view", v); window.scrollTo({ top: 0, behavior: "smooth" }); };
   useEffect(() => { api.get("/stats", { params: { source, group: group || undefined, as_auto: asAuto } }).then((r) => setS(r.data)); }, [source, tick, group, asAuto]);
   const tot = s?.total;
   return (
@@ -109,10 +115,18 @@ export default function Statistics() {
         </div>
       </div>
       </div>
+      <div className="flex border border-[#262626] w-fit" data-testid="stats-view-tabs">
+        {VIEWS.map(([k, l]) => (
+          <button key={k} data-testid={`stats-view-${k}`} onClick={() => setView(k)}
+            className={`px-4 h-9 text-sm transition-colors duration-150 ${view === k ? "bg-white text-black" : "text-neutral-400 hover:text-white"}`}>{l}</button>
+        ))}
+      </div>
+      {view === "virtual" ? <VirtualStrategies /> : (<>
       <GroupToggles scope="main" onChanged={() => setTick((x) => x + 1)} />
       {asAuto && source !== "live" && source !== "demo" && <AtSimPanel tick={tick} />}
       {s && <GroupTabs group={group} onGroup={setGroup} byGroup={s.by_group} />}
       <BacktestPanel onDone={() => setTick((x) => x + 1)} onShow={() => { setSource("backtest"); setTick((x) => x + 1); }} />
+      <MirrorCard onOpen={() => setView("virtual")} />
       {tot && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
           <Metric testId="stat-n" label="Сделок" value={tot.n} sub={tot.low_sample ? "мало данных" : "выборка ок"} />
@@ -153,6 +167,7 @@ export default function Statistics() {
           <TradeExplorer source={source} asAuto={asAuto} pairs={s.pairs} pair={pair} onPair={setPair} strategy={strat} onStrategy={setStrat} tick={tick} />
         </>
       )}
+      </>)}
     </div>
   );
 }
