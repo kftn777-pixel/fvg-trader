@@ -326,3 +326,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## 2026-06 — Virtual test strategies (Statistics → «Тестовые стратегии»)
 - backend/vstrat.py: calculation only. Mirror of closed engine + breakout history signals (atsim.signals): same entry/time, opposite direction, stop beyond nearest opposite H4 fractal (fractals p=2, last 80 bars) + buf% ATR14, take = tp_mult × stop, walk H4 up to 300 bars (SL first in same bar, timeout = close). Exec costs via execcost.cost. Best buffer per instrument from grid 0..100 (+ user buf) by money at autotrade risk % (fixed risk, pre-filtered signals excluded). Portfolio via atsim.replay (same risk/limits). Settings key vstrat {buf_pct, tp_mult}; result in per-tenant collection vstrat {_id: last}. API: GET /api/vstrat, PUT /api/vstrat/config, POST /api/vstrat/run.
 - UI: Statistics tabs (stats-view-main / stats-view-virtual), VirtualStrategies.jsx (controls, 3 cards, equity chart, per-symbol table, base stop +N% ATR -> engine sl_buf_atr), MirrorCard.jsx on main tab, VsEquity.jsx. Tested iteration_39 (backend 90%, frontend 95%; off-grid buffer bug, empty-curve axis, stale-config hint fixed after).
+
+## Iteration 40 (2026-06) — Heatmap: «Прибыль $» + disable red cells
+- Heatmap tab «Прибыль $» (default): per cell $ = Σ R × fixed risk (AtSim deposit × autotrade risk %); red = negative
+- Toolbar on top: «Отключить красные» (no confirm) → pair|strategy combos into engine.blocked (no signals → no autotrade/Telegram; atsim engine_off → excluded from backtest «как в автоторговле»); «Включить всё» for visible rows; power icon per cell toggles one combo
+- Disabled cells stay visible (striped, full history values); POST /api/heatmap/toggle {keys, off} (validated symbols/strategies, logged in prune log kind=heatmap)
+- Tested: iteration_40 100% (backend+frontend)

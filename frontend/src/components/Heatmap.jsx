@@ -35,7 +35,7 @@ const Toggle = ({ id, off, onClick }) => (
 const Cell = ({ p, s, c, off, metric, maxUsd, onCell, onToggle }) => {
   const id = `${p}-${s}`;
   if (!c && !off) return <div className="bg-[#0d0d0d] border border-[#1a1a1a]" />;
-  const tip = c ? `${p} · ${s}${off ? " · ОТКЛЮЧЕНО" : ""}\nсделок ${c.n} · WR ${c.winrate}% · БУ ${c.be ?? 0} · avgR ${c.avg_r} · PF ${c.pf} · $ ${usdFmt(c.usd)}` : `${p} · ${s} · ОТКЛЮЧЕНО · нет сделок`;
+  const tip = c ? `${p} · ${s}${off ? " · ОТКЛЮЧЕНО (вся история связки, без фильтров автоторговли)" : ""}\nсделок ${c.n} · WR ${c.winrate}% · БУ ${c.be ?? 0} · avgR ${c.avg_r} · PF ${c.pf} · $ ${usdFmt(c.usd)}` : `${p} · ${s} · ОТКЛЮЧЕНО · нет сделок`;
   return (
     <div data-testid={`heatmap-cell-${id}`} data-off={off ? "1" : "0"} title={tip} onClick={() => c && onCell?.(p, s)}
       className={`group relative font-mono text-xs text-center py-2 ${onCell && c ? "cursor-pointer" : "cursor-default"} hover:brightness-125 transition-[filter] ${c?.low_sample && !off ? "border border-dashed border-amber-400/60 opacity-60" : ""} ${off ? "border border-[#2a2a2a] text-neutral-500" : ""}`}
@@ -62,7 +62,7 @@ const Toolbar = ({ red, offKeys, basis, busy, run }) => {
         <RotateCcw className="w-3.5 h-3.5" />Включить всё · <span className="font-mono" data-testid="heatmap-off-count">{offKeys.length}</span>
       </button>
       {basis && <span className="text-[11px] text-neutral-500" data-testid="heatmap-usd-basis">
-        $ — фиксированный риск {basis.risk_usd.toLocaleString("ru-RU")} $ на сделку (депозит {basis.deposit.toLocaleString("ru-RU")} × {basis.risk_pct}%). Отключённые связки не торгуются: автоторговля, Telegram, бэктест.
+        $ — фиксированный риск {basis.risk_usd.toLocaleString("ru-RU")} $ на сделку (депозит {basis.deposit.toLocaleString("ru-RU")} из «Как в автоторговле» × {basis.risk_pct}%). Отключённые связки не торгуются: автоторговля, Telegram, бэктест.
       </span>}
     </div>
   );

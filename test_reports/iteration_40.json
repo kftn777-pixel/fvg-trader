@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 40: Heatmap 'Прибыль $' tab + disable-red / enable-all / per-cell toggle. Backend: 9/9 pytest pass (auth 401, /api/stats usd/blocked/usd_basis, group filter, as_auto keeps blocked combos, invalid keys ignored, toggle off/on idempotent, prune log kind=heatmap, 422 on bad body). Frontend (as_auto ON, indices group): toolbar + basis text present, 'Прибыль $' default active, signed values, red/green/neutral colours; disable-red (N=1, HK50|S3) disabled immediately without dialog, toast 'Отключено связок: 1', red 1->0, off 16->17, cell data-off=1 striped/struck-through; per-cell power toggle re-enabled (toast 'Включено связок: 1'), toggle visible on hover (opacity 1) and does not open explorer; cell body click filters trade explorer (28 trades = cell n); other metric tabs render; 'Включить всё' sends only the 16 visible group keys (verified via intercepted/mocked request so real settings untouched) and shows toast 'Включено связок: 16'; PrunePanel history shows 'включено (тепловая карта): ...'. Admin blocked (97) and pruned_blocked (71) verified equal to backup after testing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/heatmap/toggle", "issue": "Symbol part of key is not validated (e.g. 'TESTFAKE|S2' is accepted and stored in engine.blocked). Only strategy is validated. Consider validating symbol against instruments/settings pairs."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Disable cell with 'Как в автоторговле' ON", "issue": "After disabling, a combo's cell switches from as-auto values to ALL-trades values (US500|R-C: +84 / 19 trades enabled -> +74 / 41 trades disabled), because /api/stats builds 'off' cells from the unfiltered 'every' list. Numbers jump on toggle, which can confuse the user; consider using the same as-auto numbers (or flag it in the tooltip).", "affected_selectors": ["[data-testid^=heatmap-cell-]"]}
+    ],
+    "design_issues": [
+      {"screen": "Statistics heatmap toolbar", "issues": ["Basis text shows 'фиксированный риск 1 $ на сделку (депозит 100 × 1%)' — uses settings.bt_deposit (AtSim deposit = 100) while the Backtest panel above shows Депозит 10000; dollar values are therefore tiny (equal to R). Possibly bt_deposit was set to 100 by an earlier test — verify which deposit should be the basis and/or label it clearly."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_heatmap_toggle_iter40.py", "/app/backend/tests/_verify_restore.py", "/app/test_reports/pytest/pytest_iter40.xml"],
+  "action_items": [
+    "Optional: validate symbol in heatmap toggle keys",
+    "Optional: in as_auto mode show disabled combos with consistent numbers (or tooltip note that values are pre-filter history)",
+    "Check bt_deposit=100 for admin (usd basis) vs backtest deposit 10000"
+  ],
+  "critical_code_review_comments": [
+    "stats(): get_settings() called 2-3 times per request; minor inefficiency",
+    "Blocked combos for pairs not in settings.pairs are never shown in heatmap (rows come from res['pairs']), so 'Включить всё' can't reach them",
+    "Disabling a cell invalidates atsim cache, so other cells/totals may change after each toggle in as_auto mode (expected, but red count may not always end at 0 when others turn red)"
+  ],
+  "updated_files": ["/app/backend/tests/test_heatmap_toggle_iter40.py", "/app/backend/tests/_verify_restore.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None persisted. Temporary keys TESTFAKE|S2, HK50|S3, US500|R-C and one indices red cell were toggled off then back on; final blocked list == backup (97), pruned_blocked == backup (71). 'Включить всё' was tested with a mocked network response only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin engine.blocked is real user data; backup at /app/memory/blocked_backup_heatmap.json. Use /app/backend/tests/_verify_restore.py to confirm state. Never click 'Включить всё' for real (removes keys from pruned_blocked) — intercept /api/heatmap/toggle via page.route instead."
+}

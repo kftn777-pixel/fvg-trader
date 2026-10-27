@@ -2,6 +2,7 @@
 from collections import defaultdict
 from core import db, get_settings, save_settings, now_iso, new_id, STRATEGY_NAMES
 from engine import engine_params
+import instruments
 
 MIN_N = 10
 
@@ -85,7 +86,8 @@ async def heat_set(keys, off):
     """Heatmap: switch pair|strategy cells off (engine `blocked`) or back on."""
     s = await get_settings()
     cur = engine_params(s).get("blocked") or []
-    keys = [k for k in dict.fromkeys(keys) if k.count("|") == 1 and k.split("|")[1] in STRATEGY_NAMES]
+    known = set(s.get("pairs") or []) | {p for g in instruments.GROUPS.values() for p in g["items"]}
+    keys = [k for k in dict.fromkeys(keys) if k.count("|") == 1 and k.split("|")[0] in known and k.split("|")[1] in STRATEGY_NAMES]
     items = [k for k in keys if (k not in cur) == off]
     new = sorted(set(cur) | set(items)) if off else [x for x in cur if x not in items]
     await _save_engine(s, blocked=new)
