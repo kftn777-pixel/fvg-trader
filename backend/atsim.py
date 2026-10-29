@@ -255,8 +255,7 @@ def replay(sigs, c, dep, price=None, mg=None):
                     left -= o.get("margin", 0)
                 if plan and ok(eq, left):
                     cut(plan, rs, x["t0"], "replace", dist(eq, u))
-                    risk = st["bal"] * c["risk_pct"] / 100
-                    need, why = _margin(x, risk, mg), None
+                    why = None
         if why:
             x["reason"] = why
             skipped.append(x)
