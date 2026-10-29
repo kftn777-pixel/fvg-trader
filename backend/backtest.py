@@ -117,7 +117,11 @@ async def run(bars=3000, syms=None):
                 log.warning("backtest %s: %s", sym, e)
                 upd = {f"errors.{k}": str(e)}
             await db.backtest_runs.update_one({"run_id": rid}, {"$set": upd, "$inc": {"done": 1}})
-        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "done", "finished": now_iso(), "sources": srcs,
+        if (await get_settings()).get("bt_vision"):
+            import vision
+            await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"stage": "фото-анализ ИИ по сделкам"}})
+            await vision.tag_backtest()
+        await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "done", "finished": now_iso(), "sources": srcs, "stage": "",
                                                                      "cost_summary": {**execcost.summary(costs), "skipped_lot": skipped, "no_spec": no_spec}}})
     except Exception as e:  # noqa: BLE001
         await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "failed", "error": str(e)}}, upsert=True)

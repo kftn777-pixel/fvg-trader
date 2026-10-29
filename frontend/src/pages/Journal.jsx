@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate } from "@/lib/api";
 import { Panel, StatusBadge, RValue } from "@/components/Primitives";
 import { TradeDrawer } from "@/components/TradeDrawer";
+import { MoneyCells, MONEY_HEADERS } from "@/components/journal/MoneyCells";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const ALL = "__all";
@@ -22,7 +23,7 @@ export default function Journal() {
   const [openId, setOpenId] = useState(null);
   const load = () => {
     const params = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
-    api.get("/trades", { params: { ...params, limit: 500 } }).then((r) => setRows(r.data));
+    api.get("/trades", { params: { ...params, limit: 500, money: true } }).then((r) => setRows(r.data));
   };
   useEffect(() => { api.get("/settings").then((r) => setPairs(r.data.pairs)); }, []);
   useEffect(load, [f]);
@@ -46,7 +47,7 @@ export default function Journal() {
           <table className="w-full text-sm" data-testid="journal-table">
             <thead className="sticky top-0 bg-[#111111]">
               <tr className="text-left text-[11px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">
-                {["Время", "Пара", "Стратегия", "Напр.", "Фаза", "Вход", "Стоп", "Тейк", "R:R", "Цель", "Статус", "Итог", "Я"].map((h) => <th key={h} className="px-3 py-3 font-medium">{h}</th>)}
+                {["Время", "Пара", "Стратегия", "Напр.", "Фаза", "Вход", "Стоп", "Тейк", "R:R", "Цель", "Статус", "Итог", ...MONEY_HEADERS, "Я"].map((h) => <th key={h} className="px-3 py-3 font-medium whitespace-nowrap">{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -64,6 +65,7 @@ export default function Journal() {
                   <td className="px-3 py-2 text-xs">{t.target_type === "fractal" ? "фрактал" : "фикс."}{t.tight ? " ·близко" : ""}</td>
                   <td className="px-3 py-2"><StatusBadge status={t.status} label={STATUS_RU[t.status]} /></td>
                   <td className="px-3 py-2"><RValue r={t.result_r} /></td>
+                  <MoneyCells m={t.money} i={i} />
                   <td className="px-3 py-2 font-mono text-xs text-neutral-400">{t.user_decision === "took" ? "взял" : t.user_decision === "skipped" ? "пропуск" : "—"}</td>
                 </tr>
               ))}

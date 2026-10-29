@@ -36,6 +36,8 @@ import bo_entry as boe
 import bo_rules as bor
 import prune
 import presets
+import money as money_mod
+import sysstats
 import stopopt
 import tpcap
 import atsim
@@ -194,7 +196,7 @@ async def overview():
 
 @api.get("/trades")
 async def list_trades(symbol: Optional[str] = None, strategy: Optional[str] = None, status: Optional[str] = None,
-                      source: Optional[str] = None, limit: int = Query(300, le=5000)):
+                      source: Optional[str] = None, limit: int = Query(300, le=5000), money: bool = False):
     q = {}
     if symbol:
         q["symbol"] = symbol
@@ -204,7 +206,31 @@ async def list_trades(symbol: Optional[str] = None, strategy: Optional[str] = No
         q["status"] = status
     if source:
         q["source"] = source
-    return await db.trades.find(q, {"_id": 0}).sort("setup_time", -1).to_list(limit)
+    rows = await db.trades.find(q, {"_id": 0}).sort("setup_time", -1).to_list(limit)
+    return await money_mod.enrich(rows) if money else rows
+
+
+@api.get("/server/stats")
+async def server_stats():
+    return await sysstats.stats()
+
+
+class BtVision(BaseModel):
+    on: bool
+
+
+@api.get("/vision/bt")
+async def vision_bt():
+    return await vision.bt_status()
+
+
+@api.put("/vision/bt")
+async def vision_bt_set(body: BtVision, bg: BackgroundTasks):
+    st = await vision.set_bt(body.on)
+    if body.on and st["has_model"] and st["tagged"] < st["total"] and not st["running"]:
+        bg.add_task(vision.tag_backtest)
+        st["running"], st["stage"] = True, "запуск фото-анализа"
+    return st
 
 
 @api.get("/trades/{tid}")
@@ -353,8 +379,8 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
         q["symbol"] = symbol
     trades = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
     every = trades
-    if as_auto and source in ("all", "backtest"):
-        excl = await atsim.excluded_ids()
+    if source in ("all", "backtest"):
+        excl = await atsim.excluded_ids() if as_auto else await vision.bt_cut_ids()
         trades = [t for t in trades if t["id"] not in excl]
     dep, risk_pct = await atsim.deposit(), (await autotrade.config())["risk_pct"]
     risk_usd = dep * risk_pct / 100
@@ -1256,8 +1282,8 @@ async def heatmap_toggle(body: HeatToggle):
 async def stats_trades(source: Literal["all", "live", "backtest", "demo"] = "all", symbol: Optional[str] = None, strategy: Optional[str] = None,
                        result: Literal["all", "win", "loss", "be"] = "all", page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200),
                        as_auto: bool = False):
-    excl = await atsim.excluded_ids() if as_auto and source in ("all", "backtest") else None
-    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl)
+    excl = await atsim.excluded_ids() if as_auto and source in ("all", "backtest") else (await vision.bt_cut_ids() if source in ("all", "backtest") else None)
+    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl or None)
 
 
 @api.get("/atsim")
@@ -1808,6 +1834,14 @@ class VStratCfg(BaseModel):
 @api.get("/vstrat")
 async def vstrat_status():
     return await vstrat.status()
+
+
+@api.get("/vstrat/report/{i}")
+async def vstrat_report(i: int):
+    rep = await vstrat.report(i) if i in (1, 2) else None
+    if not rep:
+        raise HTTPException(404, "отчёта ещё нет — нажмите «Пересчитать»")
+    return rep
 
 
 @api.put("/vstrat/config")

@@ -7,6 +7,7 @@ import { useAuth } from "@/context/AuthContext";
 import { AssistantWidget } from "@/components/assistant/AssistantWidget";
 import { UserMenu, SubBanner } from "@/components/auth/UserMenu";
 import { GuestBar, GuestLoginButton, AuthDialog } from "@/components/auth/Guest";
+import { ServerStats } from "@/components/ServerStats";
 
 const NAV = [
   { to: "/", label: "Терминал", icon: Activity, id: "nav-dashboard" },
@@ -67,7 +68,7 @@ export const Layout = () => {
             </NavLink>
           ))}
         </nav>
-        <div className="shrink-0 flex items-center gap-2 sm:gap-3"><PauseButton /><UserMenu /><GuestLoginButton /></div>
+        <div className="shrink-0 flex items-center gap-2 sm:gap-3"><ServerStats /><PauseButton /><UserMenu /><GuestLoginButton /></div>
       </div>
       <SubBanner />
       <GuestBar />

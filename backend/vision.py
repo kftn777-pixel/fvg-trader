@@ -27,6 +27,7 @@ H4_BARS = 5000
 ARCHS = {"cnn": "Лёгкая CNN (numpy)", "resnet": "ResNet-18"}
 _state = PerUser({"running": False, "kind": None, "stage": ""})
 _models = PerUser({})
+_bt = PerUser({"running": False, "stage": ""})
 
 
 def _k(h4, t):
@@ -230,6 +231,9 @@ async def train(kind=None, trigger="manual"):
             cfg = await config(k)
             if cfg["on"] and trigger == "cron":
                 await set_config(k, pairs=doc["pairs"])
+        if (await get_settings()).get("bt_vision") and await arch() == "cnn":
+            _state["stage"] = "фото-анализ сделок бэктеста"
+            await tag_backtest()
         return True
     except Exception:  # noqa: BLE001
         log.exception("vision train failed")
@@ -528,6 +532,9 @@ async def train_resnet(trigger="manual", retrain=True):
         if await arch() == "resnet":
             _state["stage"] = "разметка пробоев"
             await _retag_all()
+            if (await get_settings()).get("bt_vision"):
+                _state["stage"] = "фото-анализ сделок бэктеста"
+                await tag_backtest()
         return True
     except Exception:  # noqa: BLE001
         log.exception("resnet train failed")
@@ -590,3 +597,111 @@ async def example_png(kind, i, a=None):
     if doc.get("arch") == "resnet":
         return bytes(ex[i]["png"])
     return png(np.frombuffer(ex[i]["img"], np.int8).reshape(cnn.C, cnn.H, cnn.W))
+
+
+def _job_tag(rows, data, a, params):
+    """Separate process: P(TP before SL) for backtest trades with the current model, same picture as in training; streamed in batches."""
+    if a == "resnet":
+        import vision_render as R
+        import vision_resnet as vr
+        _, net = vr.load()
+        make, pred, bs = R.render, (lambda imgs: vr.predict_imgs(net, imgs)), 64
+    else:
+        make, pred, bs = cnn.snapshot, (lambda imgs: cnn.predict(params, np.stack(imgs))), 256
+    out, batch = {}, []
+
+    def flush():
+        if batch:
+            for (i, _), q in zip(batch, pred([b for _, b in batch])):
+                out[i] = float(q)
+            batch.clear()
+    for r in rows:
+        h4, w = data.get(r["symbol"], (None, None))
+        if not h4:
+            continue
+        k = _k(h4, r["t"])
+        if k < 0 or r["t"] - h4[k]["t"] > 14400:
+            continue
+        img = make(h4, w, k, (r["tp"], r["sl"]), r["dir"])
+        if img is not None:
+            batch.append((r["id"], img))
+            if len(batch) >= bs:
+                flush()
+    flush()
+    return out
+
+
+async def _doc(kind):
+    q = {"kind": kind, "arch": "resnet"} if await arch() == "resnet" else {"kind": kind, "arch": {"$ne": "resnet"}}
+    return await db.vision_models.find_one(q, {"_id": 0, "id": 1, "split_t": 1, "at": 1}, sort=[("at", -1)])
+
+
+async def tag_backtest():
+    """Scores every engine backtest trade not yet scored by the current main model (stored as trade.vision)."""
+    if _bt["running"]:
+        return
+    _bt.update(running=True, stage="сбор сделок")
+    try:
+        doc = await _doc("main")
+        mid, prm = await model("main")
+        if not doc or not mid:
+            return
+        a = await arch()
+        ts = await db.trades.find({"origin": "engine_bt", "vision.model": {"$ne": mid}},
+                                  {"_id": 0, "id": 1, "symbol": 1, "setup_time": 1, "direction": 1, "tp": 1, "sl": 1}).to_list(200000)
+        rows = [{"id": t["id"], "symbol": t["symbol"], "t": int(datetime.fromisoformat(t["setup_time"]).timestamp()),
+                 "dir": 1 if t["direction"] == "long" else -1, "tp": t.get("tp"), "sl": t.get("sl")} for t in ts if t.get("setup_time")]
+        if not rows:
+            return
+        syms = sorted({r["symbol"] for r in rows})
+        _bt["stage"] = f"свечи для фото-анализа ({len(syms)} инструментов)"
+        data = await _candles(syms)
+        _bt["stage"] = f"фото-анализ ИИ: {len(rows)} сделок ({ARCHS[a]}, ≈{max(1, len(rows) // (1500 if a == 'resnet' else 20000))} мин)"
+        with ProcessPoolExecutor(max_workers=1) as pool:
+            ps = await asyncio.get_running_loop().run_in_executor(pool, _job_tag, rows, data, a, None if a == "resnet" else prm)
+        lv, split = await levels("main"), doc.get("split_t") or 0
+        from pymongo import UpdateOne
+        ops = [UpdateOne({"id": r["id"]}, {"$set": {"vision": _tag(ps[r["id"]], mid, r["t"], r["t"] >= split, lv)}}) for r in rows if r["id"] in ps]
+        for i in range(0, len(ops), 1000):
+            await db.trades.bulk_write(ops[i:i + 1000], ordered=False)
+    except Exception:  # noqa: BLE001
+        log.exception("backtest vision tagging failed")
+    finally:
+        _bt.update(running=False, stage="")
+
+
+async def bt_filter():
+    """Photo filter in backtest results: None when off, else {thr, pairs} — a trade is cut when its P(TP) < thr (pairs empty = all pairs)."""
+    if not (await get_settings()).get("bt_vision"):
+        return None
+    return {"thr": (await levels("main"))["thr"], "pairs": (await config("main"))["pairs"]}
+
+
+def _cut_q(f):
+    return {"origin": "engine_bt", "vision.p": {"$lt": f["thr"]}, **({"symbol": {"$in": f["pairs"]}} if f["pairs"] else {})}
+
+
+async def bt_cut_ids():
+    f = await bt_filter()
+    if not f:
+        return set()
+    return {t["id"] async for t in db.trades.find(_cut_q(f), {"_id": 0, "id": 1})}
+
+
+async def bt_status():
+    s, a, doc = await get_settings(), await arch(), await _doc("main")
+    lv, cfg = await levels("main"), await config("main")
+    f = {"thr": lv["thr"], "pairs": cfg["pairs"]}
+    base = {"origin": "engine_bt", "status": "closed"}
+    split = (doc or {}).get("split_t") or 0
+    return {"on": bool(s.get("bt_vision")), "arch": a, "arch_ru": ARCHS[a], "has_model": bool(doc), "model_at": (doc or {}).get("at"),
+            "thr": lv["thr"], "median": lv["median"], "pairs": cfg["pairs"], "split_t": split,
+            "total": await db.trades.count_documents(base), "tagged": await db.trades.count_documents({**base, "vision.p": {"$exists": True}}),
+            "cut": await db.trades.count_documents({**base, **_cut_q(f)}),
+            "in_sample": await db.trades.count_documents({**base, "vision.p": {"$exists": True}, "vision.oos": False}),
+            "running": _bt["running"], "stage": _bt["stage"]}
+
+
+async def set_bt(on):
+    await save_settings({"bt_vision": bool(on)})
+    return await bt_status()

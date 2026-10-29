@@ -14,7 +14,7 @@ from stats import metrics
 from tenant import PerUser
 
 H4 = 4 * 3600
-REASONS = {"engine_off": "пара или стратегия отключена в движке", "bo_filtered": "пробой не проходит фильтры или инструмент без уведомлений",
+REASONS = {"engine_off": "пара или стратегия отключена в движке", "vision": "фото-фильтр ИИ: прогноз тейка ниже порога", "bo_filtered": "пробой не проходит фильтры или инструмент без уведомлений",
            "source_off": "источник сигналов выключен", "pair_busy": "по паре уже есть сделка", "max_open": "лимит открытых сделок",
            "daily_stop": "дневной стоп"}
 SRC_RU = {"main": "движок", "bo": "пробой W"}
@@ -39,19 +39,21 @@ async def set_deposit(v):
     _cache["key"] = None
 
 
-async def signals():
+async def signals(cut=None):
+    import vision
+    cut = await vision.bt_cut_ids() if cut is None else cut
     s = await get_settings()
     P = engine_params(s)
     off_pairs, blocked = set(s.get("disabled_pairs") or []), set(P.get("blocked") or [])
     out = []
     q = {"source": "backtest", "origin": "engine_bt", "status": "closed", "result_r": {"$ne": None}}
     async for t in db.trades.find(q, {"_id": 0, "id": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1,
-                                      "entry": 1, "sl": 1, "fill_t": 1}):
+                                      "entry": 1, "sl": 1, "fill_t": 1, "phase": 1}):
         t0 = _ts(t["setup_time"]) + H4
         off = t["symbol"] in off_pairs or not P["enabled"].get(t["strategy"], True) or f"{t['symbol']}|{t['strategy']}" in blocked
         out.append({"src": "main", "id": t["id"], "symbol": t["symbol"], "kind": t["strategy"], "dir": t["direction"], "t0": t0,
-                    "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else None,
-                    "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t")})
+                    "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else ("vision" if t["id"] in cut else None),
+                    "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t"), "phase": t.get("phase")})
     cfg = await bo.config()
     f, muted = boa.filters(cfg), cfg.get("muted") or []
     evs = await db.breakouts.find({"backfill": True, "trade.status": {"$in": list(bo.CLOSED)}, "trade.result_r": {"$ne": None}},
@@ -144,13 +146,14 @@ def _row(x):
 
 
 async def run():
-    c, dep = await at.config(), await deposit()
+    import vision
+    c, dep, cut = await at.config(), await deposit(), await vision.bt_cut_ids()
     key = (dep, *(str(c.get(k)) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")),
            await db.trades.count_documents({"source": "backtest"}), await db.breakouts.count_documents({"backfill": True}),
-           str((await get_settings()).get("engine", {}).get("blocked")), str((await get_settings()).get("disabled_pairs")))
+           str((await get_settings()).get("engine", {}).get("blocked")), str((await get_settings()).get("disabled_pairs")), hash(frozenset(cut)))
     if _cache["key"] == key and time.time() - _cache["at"] < 120:
         return _cache["res"]
-    sigs = await signals()
+    sigs = await signals(cut)
     r = replay(sigs, c, dep, await _prices(sigs) if c.get("one_per_pair", True) and c.get("pair_mode") == "reverse" else None)
     tk, sk = r["taken"], r["skipped"]
     by_reason = {k: {"label": v, "n": sum(1 for x in sk if x["reason"] == k), "r": round(sum(x["r"] for x in sk if x["reason"] == k), 2)} for k, v in REASONS.items()}

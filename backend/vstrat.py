@@ -5,6 +5,7 @@ limits and broker execution costs are the same as for the base strategy («ка�
 import asyncio
 import logging
 from bisect import bisect_right
+from datetime import datetime, timezone
 from analysis import atr, fractals
 from candles import get_candles
 from core import db, get_settings, now_iso, pip_size, save_settings
@@ -12,7 +13,7 @@ import atsim
 import autotrade as at
 import execcost
 import instruments
-from stats import metrics
+from stats import compute, metrics
 from tenant import PerUser
 
 log = logging.getLogger("vstrat")
@@ -107,12 +108,22 @@ def _variant(rows, pick):
     return sigs
 
 
-def _summary(name, sigs, c, dep):
+def _iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
+
+def _summary(name, sigs, c, dep, risk_money, pairs):
+    """Card numbers + full statistics report (same shape as /api/stats) over the trades the autotrade rules would take."""
     if not sigs:
-        return {"name": name, "metrics": metrics([]), "final": dep, "return_pct": 0, "max_dd_pct": 0, "curve": [], "taken": 0, "signals": 0}
+        return {"name": name, "metrics": metrics([]), "final": dep, "return_pct": 0, "max_dd_pct": 0, "curve": [], "taken": 0, "signals": 0}, None
     r = atsim.replay(sigs, c, dep)
+    trades = [{"id": x["id"], "symbol": x["symbol"], "strategy": x["kind"] if x["src"] == "main" else "BO", "direction": x["dir"], "phase": x.get("phase"),
+               "setup_time": _iso(x["t0"]), "closed_time": _iso(x["t1"]), "result_r": x["r"], "status": "closed", "source": "backtest"} for x in r["taken"]]
+    rep = compute(trades, lambda t: t["result_r"] * risk_money)
+    syms = {t["symbol"] for t in trades}
+    rep |= {"pairs": [p for p in pairs if p in syms] + sorted(syms - set(pairs)), "usd_basis": {"risk_usd": round(risk_money, 2)}}
     return {"name": name, "metrics": metrics([x["r"] for x in r["taken"]]), "final": round(r["final"], 2), "return_pct": round((r["final"] / dep - 1) * 100, 2),
-            "max_dd_pct": round(r["max_dd"] * 100, 2), "curve": r["curve"], "taken": len(r["taken"]), "signals": len(sigs)}
+            "max_dd_pct": round(r["max_dd"] * 100, 2), "curve": r["curve"], "taken": len(r["taken"]), "signals": len(sigs)}, rep
 
 
 async def run():
@@ -141,16 +152,20 @@ async def run():
             best[sym] = b
             fixed = [v[vc["buf_pct"]] for x, v in items if vc["buf_pct"] in v and not x.get("pre")]
             top = [v[b] for x, v in items if b in v and not x.get("pre")]
-            per.append({"symbol": sym, "trades": sum(1 for x, _ in items if not x.get("pre")), "best_buf": b, "best_money": round(money[b], 2), "fixed_money": round(money.get(vc["buf_pct"], 0), 2),
+            per.append({"symbol": sym, "trades": sum(1 for x, _ in items if not x.get("pre")), "best_buf": b, "best_money": round(money[b], 2) if b is not None else 0, "fixed_money": round(money.get(vc["buf_pct"], 0), 2),
                         "avg_stop_atr": round(sum(x[2] for x in top) / len(top), 2) if top else None,
                         "fixed_r": round(sum(x[0] for x in fixed), 2), "best_r": round(sum(x[0] for x in top), 2), "grid": {str(k): round(v, 2) for k, v in money.items()}})
         per.sort(key=lambda p: (p["best_buf"] is None, -p["best_money"]))
         lbl = f"тейк {vc['tp_mult']:g}× стоп"
+        pairs = (await get_settings())["pairs"]
+        variants = [("Основная", base), (f"Зеркальная · стоп за фракталом +{vc['buf_pct']:g}% ATR · {lbl}", _variant(rows, lambda s: vc["buf_pct"])),
+                    (f"Зеркальная · лучший стоп по инструментам · {lbl}", _variant(rows, lambda s: best.get(s)))]
+        _task["stage"] = "отчёты по тестовым стратегиям"
+        done = [_summary(n, sg, c, dep, risk_money, pairs) for n, sg in variants]
         res = {"at": now_iso(), "cfg": vc, "deposit": dep, "risk_pct": c["risk_pct"], "costs": ctx["cfg"]["enabled"],
-               "strategies": [_summary("Основная", base, c, dep),
-                              _summary(f"Зеркальная · стоп за фракталом +{vc['buf_pct']:g}% ATR · {lbl}", _variant(rows, lambda s: vc["buf_pct"]), c, dep),
-                              _summary(f"Зеркальная · лучший стоп по инструментам · {lbl}", _variant(rows, lambda s: best.get(s)), c, dep)],
-               "per_symbol": per}
+               "strategies": [x for x, _ in done], "per_symbol": per}
+        for i, (x, rep) in enumerate(done[1:], 1):
+            await db.vstrat.replace_one({"_id": f"report:{i}"}, {"_id": f"report:{i}", "name": x["name"], "at": res["at"], **(rep or {})}, upsert=True)
         await db.vstrat.replace_one({"_id": "last"}, {"_id": "last", **res}, upsert=True)
     except Exception as e:  # noqa: BLE001
         log.exception("vstrat")
@@ -160,6 +175,8 @@ async def run():
 
 
 async def status():
-    from engine import engine_params
-    return {**dict(_task), "cfg": await config(), "base_buf_pct": round(engine_params(await get_settings())["sl_buf_atr"] * 100, 1),
-            "result": await db.vstrat.find_one({"_id": "last"}, {"_id": 0})}
+    return {**dict(_task), "cfg": await config(), "result": await db.vstrat.find_one({"_id": "last"}, {"_id": 0})}
+
+
+async def report(i):
+    return await db.vstrat.find_one({"_id": f"report:{i}"}, {"_id": 0})

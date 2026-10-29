@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { ExecCosts } from "@/components/ExecCosts";
+import { BtVision } from "@/components/BtVision";
 
 const CostSummary = ({ last }) => {
   const cs = last?.cost_summary;
@@ -72,6 +73,7 @@ export const BacktestPanel = ({ onDone, onShow }) => {
       </div>
       <CostSummary last={last} />
       <div className="mt-3"><ExecCosts testId="backtest-costs" /></div>
+      <BtVision onChanged={onDone} />
       {st?.running && <div className="h-1.5 bg-[#1a1a1a] mt-3"><div data-testid="backtest-progress" className="h-1.5 bg-[#3b82f6] transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>}
       {last && Object.keys(last.errors || {}).length > 0 && <div className="text-xs text-red-400 mt-2">Ошибки: {Object.keys(last.errors).join(", ")}</div>}
       <p className="text-[11px] text-neutral-600 mt-3">Пошагово по закрытым свечам H4 с теми же правилами, что и живой движок (без заглядывания вперёд). Лимит риска на валюту и Telegram в бэктесте не применяются. Результаты попадают в источник «Бэктест»; предыдущий прогон движка заменяется, импорт CSV не трогается.</p>

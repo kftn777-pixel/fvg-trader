@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel, Metric } from "@/components/Primitives";
 import { VsEquity, VS_COLORS } from "@/components/stats/VsEquity";
+import { VsReport } from "@/components/stats/VsReport";
 
 const sg = (v) => `${v > 0 ? "+" : ""}${v}`;
 const inputCls = "w-20 h-8 bg-[#0a0a0a] border border-[#262626] px-2 font-mono text-xs text-white outline-none focus:border-[#3b82f6]";
@@ -27,31 +28,17 @@ const Num = ({ testId, value, onChange, step }) => <input data-testid={testId} t
 const Controls = ({ d, onRun, reload }) => {
   const [buf, setBuf] = useState(d.cfg.buf_pct);
   const [tp, setTp] = useState(d.cfg.tp_mult);
-  const [base, setBase] = useState(d.base_buf_pct);
   const run = async () => {
     try { await api.put("/vstrat/config", { buf_pct: Number(buf), tp_mult: Number(tp) }); await onRun(); } catch (e) { toast.error(errMsg(e)); reload(); }
   };
-  const saveBase = async () => {
-    try { await api.put("/settings", { engine: { sl_buf_atr: Number(base) / 100 } }); toast.success(`Стоп основной стратегии: +${base}% ATR — для новых сигналов и следующего бэктеста`); reload(); } catch (e) { toast.error(errMsg(e)); }
-  };
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div className="space-y-2" data-testid="vs-mirror-controls">
-        <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">Зеркальная стратегия</div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
-          Стоп за ближайшим зеркальным фракталом H4 + <Num testId="vs-buf" value={buf} onChange={setBuf} step="5" />% ATR · тейк <Num testId="vs-tp" value={tp} onChange={setTp} step="0.5" />× стоп
-          <button data-testid="vs-run" disabled={d.running} onClick={run} className="flex items-center gap-1.5 h-8 px-3 text-xs bg-[#3b82f6] hover:bg-blue-500 disabled:opacity-50 text-white"><Play className="w-3.5 h-3.5" />{d.running ? (d.stage || "считаю…") : "Пересчитать"}</button>
-        </div>
-        <p className="text-[11px] text-neutral-600">Вход там же и тогда же, что у основной, но в обратную сторону. Лучший стоп подбирается для каждого инструмента (запас 0–100% ATR) по итогу в деньгах при вашем риске. Риск %, лимиты сделок и «Исполнение как у брокера» — как у основной.</p>
+    <div className="space-y-2" data-testid="vs-mirror-controls">
+      <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">Зеркальная стратегия</div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+        Стоп за ближайшим зеркальным фракталом H4 + <Num testId="vs-buf" value={buf} onChange={setBuf} step="5" />% ATR · тейк <Num testId="vs-tp" value={tp} onChange={setTp} step="0.5" />× стоп
+        <button data-testid="vs-run" disabled={d.running} onClick={run} className="flex items-center gap-1.5 h-8 px-3 text-xs bg-[#3b82f6] hover:bg-blue-500 disabled:opacity-50 text-white"><Play className="w-3.5 h-3.5" />{d.running ? (d.stage || "считаю…") : "Пересчитать"}</button>
       </div>
-      <div className="space-y-2" data-testid="vs-base-controls">
-        <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">Стоп основной стратегии</div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
-          Увеличить стоп-лосс на + <Num testId="vs-base-buf" value={base} onChange={setBase} step="5" />% ATR H4
-          <button data-testid="vs-base-save" onClick={saveBase} className="h-8 px-3 text-xs border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400">Применить к основной</button>
-        </div>
-        <p className="text-[11px] text-neutral-600">Это «Буфер стопа» движка: реальные сигналы и автоторговля начнут ставить стоп дальше. Чтобы увидеть эффект в статистике, перезапустите бэктест движка.</p>
-      </div>
+      <p className="text-[11px] text-neutral-600">Вход там же и тогда же, что у основной, но в обратную сторону. Лучший стоп подбирается для каждого инструмента (запас 0–100% ATR) по итогу в деньгах при вашем риске. Риск %, лимиты сделок и «Исполнение как у брокера» — как у основной. Тестовые стратегии только считаются: настройки и итоги основной они не меняют.</p>
     </div>
   );
 };
@@ -88,7 +75,7 @@ export const VirtualStrategies = () => {
   return (
     <div className="space-y-4" data-testid="virtual-strategies">
       <Panel title="Тестовые стратегии · только расчёт, ордера не отправляются" testId="vs-panel">
-        <Controls key={`${d.cfg.buf_pct}-${d.cfg.tp_mult}-${d.base_buf_pct}`} d={d} onRun={run} reload={load} />
+        <Controls key={`${d.cfg.buf_pct}-${d.cfg.tp_mult}`} d={d} onRun={run} reload={load} />
         {r?.cfg && (r.cfg.buf_pct !== d.cfg.buf_pct || r.cfg.tp_mult !== d.cfg.tp_mult) && <div data-testid="vs-stale" className="text-xs text-amber-300 mt-3">Настройки изменены — нажмите «Пересчитать», результаты ниже для +{r.cfg.buf_pct}% ATR · тейк {r.cfg.tp_mult}×.</div>}
         {r?.at && <div className="font-mono text-[11px] text-neutral-500 mt-3" data-testid="vs-meta">расчёт {fmtDate(r.at)} · депозит {r.deposit} · риск {r.risk_pct}% · издержки брокера {r.costs ? "учтены" : "выкл"}{r.error ? ` · ошибка: ${r.error}` : ""}</div>}
       </Panel>
@@ -96,6 +83,7 @@ export const VirtualStrategies = () => {
         <>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">{r.strategies.map((s, i) => <Card key={s.name} s={s} i={i} />)}</div>
           <Panel title="Кривая капитала · основная и зеркальные" testId="vs-equity-panel"><VsEquity strategies={r.strategies} deposit={r.deposit} height={340} /></Panel>
+          <VsReport strategies={r.strategies} at={r.at} />
           <Panel title="Лучший стоп по инструментам · зеркальная" testId="vs-per-symbol-panel">
             <p className="text-[11px] text-neutral-500 mb-2" data-testid="vs-per-symbol-note">Итог по инструменту — все его зеркальные сделки при фиксированном риске, без лимитов портфеля. Карточки и кривая капитала считаются по правилам автоторговли: часть сделок пропускается (пара занята, лимит открытых, дневной стоп), поэтому итоги могут отличаться. Лучший стоп подобран на этой же истории — это оценка сверху, на новых данных результат обычно хуже.</p>
             <PerSymbol rows={r.per_symbol} fixed={r.cfg.buf_pct} />

@@ -7,10 +7,10 @@ from core import db, get_settings, new_id, now_iso, save_settings, STRATEGY_NAME
 from engine import engine_params
 from stats import metrics
 
-KEYS = ["engine", "disabled_pairs", "pruned_blocked", "groups", "pairs", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct", "exec_costs", "bt_deposit"]
+KEYS = ["engine", "disabled_pairs", "pruned_blocked", "groups", "pairs", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct", "exec_costs", "bt_deposit", "bt_vision"]
 AT_KEYS = ["risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "pair_mode", "sources", "broker_only"]
 ORDER = ["engine", "autotrade", "pairs", "groups", "disabled_pairs", "pruned_blocked", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct",
-         "bt_deposit", "exec_costs"]
+         "bt_deposit", "bt_vision", "exec_costs"]
 MAX = 100
 LABELS = {
     "engine.lookback_w": "Глубина поиска W фракталов, недель", "engine.frac_period": "Фрактал Williams, period", "engine.min_fvg_atr": "Мин. размер FVG, ×ATR",
@@ -18,7 +18,7 @@ LABELS = {
     "engine.arm_bars": "Окно ожидания H4 FVG, свечей", "engine.range_len": "Длина боковика H4, свечей", "engine.be_at_r": "Безубыток при движении, R",
     "engine.blocked": "Отключённые связки пара × стратегия", "pairs": "Пары", "disabled_pairs": "Отключённые пары",
     "pruned_blocked": "Связки, отключённые по убыточности", "limit_cancel_bars": "Отмена лимитки через, свечей H4", "risk_limit_pct": "Лимит риска на валюту, %",
-    "default_risk_pct": "Риск сигнала по умолчанию, %", "bt_deposit": "Депозит бэктеста «как в автоторговле»",
+    "default_risk_pct": "Риск сигнала по умолчанию, %", "bt_deposit": "Депозит бэктеста «как в автоторговле»", "bt_vision": "Фото-фильтр ИИ в бэктесте",
     "autotrade.risk_pct": "Автоторговля: риск на сделку, %", "autotrade.max_open": "Автоторговля: макс. открытых",
     "autotrade.daily_loss_pct": "Автоторговля: дневной стоп, %", "autotrade.one_per_pair": "Автоторговля: одна сделка на пару",
     "autotrade.pair_mode": "Автоторговля: режим занятой пары", "autotrade.broker_only": "Автоторговля: только символы брокера",
@@ -50,7 +50,7 @@ async def snapshot():
     return {"engine": engine_params(s), "disabled_pairs": sorted(s.get("disabled_pairs") or []), "pruned_blocked": sorted(s.get("pruned_blocked") or []),
             "groups": s["groups"], "pairs": raw.get("pairs") or s["base_pairs"], "limit_cancel_bars": s.get("limit_cancel_bars"),
             "risk_limit_pct": s.get("risk_limit_pct"), "default_risk_pct": s.get("default_risk_pct"), "exec_costs": await execcost.config(),
-            "bt_deposit": await atsim.deposit(), "autotrade": {k: a.get(k) for k in AT_KEYS}}
+            "bt_deposit": await atsim.deposit(), "bt_vision": bool(s.get("bt_vision")), "autotrade": {k: a.get(k) for k in AT_KEYS}}
 
 
 def _flat(d, pre=""):
@@ -114,10 +114,12 @@ async def results(snap):
     s = await get_settings()
     P = engine_params(s)
     off, blocked, pairs = set(s.get("disabled_pairs") or []), set(P.get("blocked") or []), set(s["pairs"])
+    import vision
+    cut = await vision.bt_cut_ids()
     ts = await db.trades.find({"origin": "engine_bt", "status": "closed", "result_r": {"$ne": None}},
-                              {"_id": 0, "symbol": 1, "strategy": 1, "result_r": 1, "closed_time": 1, "setup_time": 1}).to_list(200000)
+                              {"_id": 0, "id": 1, "symbol": 1, "strategy": 1, "result_r": 1, "closed_time": 1, "setup_time": 1}).to_list(200000)
     ts = sorted((t for t in ts if t["symbol"] in pairs and t["symbol"] not in off and P["enabled"].get(t["strategy"], True)
-                 and f"{t['symbol']}|{t['strategy']}" not in blocked), key=lambda t: t.get("closed_time") or t["setup_time"])
+                 and f"{t['symbol']}|{t['strategy']}" not in blocked and t["id"] not in cut), key=lambda t: t.get("closed_time") or t["setup_time"])
     rs = [t["result_r"] for t in ts]
     m = metrics(rs)
     run = await db.backtest_runs.find_one({"status": "done"}, {"_id": 0, "finished": 1, "started": 1, "bars": 1, "snap": 1}, sort=[("started", -1)]) or {}
