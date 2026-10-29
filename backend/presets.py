@@ -19,6 +19,8 @@ LABELS = {
     "engine.blocked": "Отключённые связки пара × стратегия", "pairs": "Пары", "disabled_pairs": "Отключённые пары",
     "pruned_blocked": "Связки, отключённые по убыточности", "limit_cancel_bars": "Отмена лимитки через, свечей H4", "risk_limit_pct": "Лимит риска на валюту, %",
     "default_risk_pct": "Риск сигнала по умолчанию, %", "bt_deposit": "Депозит бэктеста «как в автоторговле»", "bt_vision": "Фото-фильтр ИИ в бэктесте", "bt_margin.on": "Бэктест: учитывать маржу", "bt_margin.lev": "Бэктест: плечо (вручную)", "bt_margin.mc": "Бэктест: Margin Call, % (вручную)",
+    "bt_margin.manual": "Бэктест: плечо и Margin Call вручную, а не со счёта MT5", "bt_margin.guard": "Бэктест: защита от Margin Call",
+    "bt_margin.guard_pct": "Бэктест: защита — запас до Margin Call не ниже, %", "bt_margin.guard_mode": "Бэктест: защита — режим",
     "autotrade.risk_pct": "Автоторговля: риск на сделку, %", "autotrade.max_open": "Автоторговля: макс. открытых",
     "autotrade.daily_loss_pct": "Автоторговля: дневной стоп, %", "autotrade.one_per_pair": "Автоторговля: одна сделка на пару",
     "autotrade.pair_mode": "Автоторговля: режим занятой пары", "autotrade.broker_only": "Автоторговля: только символы брокера",

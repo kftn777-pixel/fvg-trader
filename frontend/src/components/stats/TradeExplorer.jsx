@@ -54,7 +54,9 @@ export const TradeExplorer = ({ source, asAuto, pairs, pair, onPair, strategy, o
               <td className="font-mono text-xs text-right">{fp(t.entry)}</td>
               <td className="font-mono text-xs text-right">{t.rr ? `1:${Math.round(t.rr * 100) / 100}` : "—"}</td>
               <td className="text-xs text-[#c084fc] pl-4">{t.tag_label || "—"}</td>
-              <td className="text-right"><RValue r={t.result_r} /></td>
+              <td className="text-right" title={t.guard_r0 != null ? `Закрыта защитой маржи · если держать до конца ${t.guard_r0}R` : undefined}>
+                {t.guard_r0 != null && <span data-testid={`trade-guard-${t.id}`} className="mr-1 text-[10px] text-amber-300">защита</span>}<RValue r={t.result_r} />
+              </td>
             </tr>
           ))}</tbody>
         </table>

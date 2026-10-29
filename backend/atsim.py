@@ -1,25 +1,29 @@
 """Backtest «как в автоторговле»: historical signals (engine backtest + W-breakout history) replayed in time order through the
 current autotrade rules — sources on/off, «Одна сделка на пару», «Макс. открытых», daily stop, risk % of a compounding deposit.
 A signal occupies its slot from the close of the signal bar until the close of its exit bar (pending limits count as open orders)."""
+import asyncio
+import hashlib
 import time
 from bisect import bisect_right
 from datetime import datetime, timezone
 import autotrade as at
 import breakout as bo
 import bo_analysis as boa
-from core import db, get_settings, save_settings
+from core import db, get_settings, save_settings, now_iso
 from candles import get_candles
 from engine import engine_params
 from stats import metrics
 from tenant import PerUser
 
 H4 = 4 * 3600
-REASONS = {"margin": "не хватает маржи (уровень маржи упал бы до Margin Call)", "engine_off": "пара или стратегия отключена в движке", "vision": "фото-фильтр ИИ: прогноз тейка ниже порога", "bo_filtered": "пробой не проходит фильтры или инструмент без уведомлений",
+REASONS = {"margin": "не хватает маржи (уровень маржи упал бы до Margin Call)", "margin_guard": "защита маржи: запас до Margin Call упал бы ниже порога",
+           "engine_off": "пара или стратегия отключена в движке", "vision": "фото-фильтр ИИ: прогноз тейка ниже порога", "bo_filtered": "пробой не проходит фильтры или инструмент без уведомлений",
            "source_off": "источник сигналов выключен", "pair_busy": "по паре уже есть сделка", "max_open": "лимит открытых сделок",
            "daily_stop": "дневной стоп"}
 SRC_RU = {"main": "движок", "bo": "пробой W"}
 DEFAULT_DEPOSIT = 10000.0
 _cache = PerUser({"key": None, "at": 0, "res": None})
+_fill = PerUser({"task": None, "total": 0, "left": 0, "failed": 0})
 
 
 def _ts(iso):
@@ -74,15 +78,25 @@ def _midnight(t):
     return datetime(d.year, d.month, d.day, tzinfo=at.MSK).timestamp()
 
 
-def _r_at(o, px):
-    """R of an open trade closed by a reversal at price px (0 if the limit was not filled yet)."""
-    if o.get("fill") and o["fill"] + H4 > o["rev_t"]:
+def _fr(o, t, px):
+    """R of an open trade valued at price px at time t (0 while its limit is not filled yet)."""
+    if o.get("fill") and o["fill"] + H4 > t:
         return 0.0
     risk = abs((o.get("entry") or 0) - (o.get("sl") or 0))
     return round((px - o["entry"]) / risk * (1 if o["dir"] == "long" else -1), 3) if risk else None
 
 
-MARGIN_DEFAULT = {"on": True, "lev": 100.0, "mc": 100.0}
+def _r_at(o, px):
+    """R of an open trade closed by a reversal at price px."""
+    return _fr(o, o["rev_t"], px)
+
+
+def _key(x):
+    return f"{x['src']}|{x['symbol']}|{x['kind']}"
+
+
+MARGIN_DEFAULT = {"on": True, "lev": 100.0, "mc": 100.0, "manual": False, "guard": False, "guard_pct": 30.0, "guard_mode": "close"}
+GUARD_MODES = {"skip": "не брать новые сделки", "close": "не брать новые и закрывать худшие", "replace": "заменять худшие лучшими"}
 _px = {"at": 0.0, "key": None, "fn": None}
 
 
@@ -90,12 +104,13 @@ async def margin_cfg():
     """Cross-margin model: leverage and Margin Call level (% margin level) from the MT5 account when the EA reported them, else manual."""
     m = {**MARGIN_DEFAULT, **((await get_settings()).get("bt_margin") or {})}
     ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0, "leverage": 1, "mc_level": 1, "so_level": 1, "so_mode": 1}) or {}
-    src = {"lev_src": "manual", "mc_src": "manual"}
-    if ea.get("leverage"):
-        m["lev"], src["lev_src"] = float(ea["leverage"]), "mt5"
-    if ea.get("mc_level") and ea.get("so_mode", 0) == 0:
-        m["mc"], src["mc_src"] = float(ea["mc_level"]), "mt5"
-    return {**m, **src, "so": ea.get("so_level") if ea.get("so_mode", 0) == 0 else None}
+    pct = ea.get("so_mode", 0) == 0
+    src = {"lev_src": "manual", "mc_src": "manual", "mt5_lev": ea.get("leverage"), "mt5_mc": ea.get("mc_level") if pct else None}
+    if not m["manual"] and src["mt5_lev"]:
+        m["lev"], src["lev_src"] = float(src["mt5_lev"]), "mt5"
+    if not m["manual"] and src["mt5_mc"]:
+        m["mc"], src["mc_src"] = float(src["mt5_mc"]), "mt5"
+    return {**m, **src, "so": ea.get("so_level") if pct else None}
 
 
 def _margin(x, risk, mg):
@@ -105,31 +120,46 @@ def _margin(x, risk, mg):
 
 def replay(sigs, c, dep, price=None, mg=None):
     """Pure function: chronological portfolio replay. Returns taken/skipped signals, balance curve, drawdown.
-    pair_mode=reverse: an opposite signal closes the open trade of the pair at the H4 close (price(symbol, t)) and is taken."""
+    pair_mode=reverse: an opposite signal closes the open trade of the pair at the H4 close (price(symbol, t)) and is taken.
+    Margin guard (mg.guard): keeps «до Margin Call» ≥ guard_pct — skip new trades / close the worst (lowest total R of pair+strategy) / replace them."""
     sigs = sorted([dict(x) for x in sigs], key=lambda x: (x["t0"], x["src"], x["id"]))
-    st = {"bal": dep, "peak": dep, "dd": 0.0}
-    open_, curve, taken, skipped = [], [], [], []
+    st = {"bal": dep, "peak": dep, "dd": 0.0, "g": (sigs[0]["t0"] // H4) * H4 if sigs else 0}
+    open_, curve, taken, skipped, cuts = [], [], [], [], []
     mm = {"min": None, "t": None, "level": None, "series": []}
+    on = bool(mg and mg.get("on"))
+    gd = bool(on and price and mg.get("guard"))
+    gmode, gpct = (mg.get("guard_mode") or "close", float(mg.get("guard_pct") or 0)) if gd else (None, 0.0)
+    score = {}
+    for x in sigs if gd else []:
+        score[_key(x)] = score.get(_key(x), 0) + (x["r"] or 0)
+
+    def fr(o, t):
+        px = price(o["symbol"], t) if price else None
+        return None if px is None else _fr(o, t, px)
 
     def floating(t):
         if not price:
             return 0.0
-        out = 0.0
-        for o in open_:
-            px, d = price(o["symbol"], t), abs((o.get("entry") or 0) - (o.get("sl") or 0))
-            if px is not None and d:
-                out += o["risk"] * (px - o["entry"]) * (1 if o["dir"] == "long" else -1) / d
-        return out
+        return sum(o["risk"] * r for o in open_ if (r := fr(o, t)) is not None)
 
-    def point(t):
-        used = sum(o.get("margin", 0) for o in open_)
-        if not mg or used <= 0:
+    def used():
+        return sum(o.get("margin", 0) for o in open_)
+
+    def dist(eq, u):
+        return (eq - u * mg["mc"] / 100) / eq * 100 if eq > 0 else -100.0
+
+    def ok(eq, u):
+        return u <= 0 or (eq >= u * max(mg["mc"], 100) / 100 and (not gd or dist(eq, u) >= gpct))
+
+    def point(t, eq=None):
+        u = used()
+        if not on or u <= 0:
             return
-        eq = st["bal"] + floating(t)
-        dist = (eq - used * mg["mc"] / 100) / eq * 100 if eq > 0 else -100.0
-        mm["series"].append({"t": _iso(t), "dist": round(dist, 1), "level": round(eq / used * 100)})
-        if mm["min"] is None or dist < mm["min"]:
-            mm.update(min=round(dist, 1), t=_iso(t), level=round(eq / used * 100))
+        eq = st["bal"] + floating(t) if eq is None else eq
+        d = dist(eq, u)
+        mm["series"].append({"t": _iso(t), "dist": round(d, 1), "level": round(eq / u * 100)})
+        if mm["min"] is None or d < mm["min"]:
+            mm.update(min=round(d, 1), t=_iso(t), level=round(eq / u * 100))
 
     def close_until(t):
         for x in sorted([o for o in open_ if o["t1"] <= t], key=lambda o: o["t1"]):
@@ -141,12 +171,52 @@ def replay(sigs, c, dep, price=None, mg=None):
             curve.append({"t": _iso(x["t1"]), "bal": round(st["bal"], 2)})
             point(x["t1"])
 
+    def worst(t, below=None):
+        """Open positions with a price at t, worst first: lowest total R of pair+strategy, then lowest current R."""
+        xs = [(o, r) for o in open_ if (r := fr(o, t)) is not None and (below is None or score.get(_key(o), 0) < below)]
+        return [o for o, r in sorted(xs, key=lambda p: (score.get(_key(p[0]), 0), p[1], p[0]["id"]))], {o["id"]: r for o, r in xs}
+
+    def cut(plan, rs, t, why, d):
+        for o in plan:
+            o.update(r0=o["r"], r=rs[o["id"]], t1=t, guard=why, guard_dist=round(d, 1))
+            cuts.append(o)
+        close_until(t)
+
+    def sweep(t):
+        """Every H4 close up to t: natural exits, margin series and (close/replace) forced closing of the worst positions."""
+        if not on or not price:
+            return
+        while True:
+            if not open_:
+                st["g"] = max(st["g"], (t // H4) * H4)
+                return
+            g = st["g"] + H4
+            if g > t:
+                return
+            st["g"] = g
+            close_until(g)
+            if not open_:
+                continue
+            eq, u = st["bal"] + floating(g), used()
+            point(g, eq)
+            if gmode in ("close", "replace") and u > 0 and dist(eq, u) < gpct:
+                xs, rs = worst(g)
+                plan, left = [], u
+                for o in xs:
+                    if dist(eq, left) >= gpct:
+                        break
+                    plan.append(o)
+                    left -= o.get("margin", 0)
+                cut(plan, rs, g, "close", dist(eq, u))
+
     day, day_start = None, dep
     for x in sigs:
         m = _midnight(x["t0"])
         if m != day:
+            sweep(m)
             close_until(m)
             day, day_start = m, st["bal"]
+        sweep(x["t0"])
         close_until(x["t0"])
         why = x["pre"] or (None if c["sources"].get(x["src"], True) else "source_off")
         same = [o for o in open_ if o["base"] == x["base"]]
@@ -168,9 +238,25 @@ def replay(sigs, c, dep, price=None, mg=None):
         if not why and st["bal"] - day_start <= -c["daily_loss_pct"] / 100 * day_start:
             why = "daily_stop"
         risk = st["bal"] * c["risk_pct"] / 100
-        need = _margin(x, risk, mg) if mg and mg.get("on") else 0.0
-        if not why and need and st["bal"] + floating(x["t0"]) < (sum(o.get("margin", 0) for o in open_) + need) * max(mg["mc"], 100) / 100:
-            why = "margin"
+        need = _margin(x, risk, mg) if on else 0.0
+        if not why and need:
+            eq, u = st["bal"] + floating(x["t0"]), used() + need
+            if eq < u * max(mg["mc"], 100) / 100:
+                why = "margin"
+            elif gd and dist(eq, u) < gpct:
+                why = "margin_guard"
+            if why and gmode == "replace":
+                xs, rs = worst(x["t0"], score.get(_key(x), 0))
+                plan, left = [], u
+                for o in xs:
+                    if ok(eq, left):
+                        break
+                    plan.append(o)
+                    left -= o.get("margin", 0)
+                if plan and ok(eq, left):
+                    cut(plan, rs, x["t0"], "replace", dist(eq, u))
+                    risk = st["bal"] * c["risk_pct"] / 100
+                    need, why = _margin(x, risk, mg), None
         if why:
             x["reason"] = why
             skipped.append(x)
@@ -181,7 +267,8 @@ def replay(sigs, c, dep, price=None, mg=None):
         point(x["t0"])
     close_until(float("inf"))
     return {"taken": taken, "skipped": skipped, "final": st["bal"], "max_dd": st["dd"], "curve": curve, "reversed": sum(1 for x in taken if x.get("reversed")),
-            "margin": {k: mm[k] for k in ("min", "t", "level")} | {"series": _thin_keep(mm["series"])} if mg and mg.get("on") else None}
+            "cuts": cuts, "score": score,
+            "margin": {k: mm[k] for k in ("min", "t", "level")} | {"series": _thin_keep(mm["series"])} if on else None}
 
 
 def _thin_keep(series, n=300):
@@ -204,6 +291,19 @@ def _row(x):
             "r": x["r"], "reason": x.get("reason"), "reason_ru": REASONS.get(x.get("reason"), ""), "pnl": round(x["pnl"], 2) if "pnl" in x else None}
 
 
+def _guard(r, mg, sk):
+    cuts = r["cuts"]
+    g = [x for x in sk if x["reason"] == "margin_guard"]
+    rows = [{"t": _iso(x["t1"]), "src_ru": SRC_RU[x["src"]], "symbol": x["symbol"], "kind": x["kind"], "dir": x["dir"], "by": x["guard"],
+             "score": round(r["score"].get(_key(x), 0), 2), "r": x["r"], "r0": x["r0"], "pnl": round(x["pnl"], 2), "dist": x["guard_dist"]}
+            for x in sorted(cuts, key=lambda x: -x["t1"])[:300]]
+    return {"on": bool(mg.get("on") and mg.get("guard")), "mode": mg.get("guard_mode"), "mode_ru": GUARD_MODES.get(mg.get("guard_mode"), ""),
+            "pct": mg.get("guard_pct"), "skipped": len(g), "skipped_r": round(sum(x["r"] for x in g), 2),
+            "closed": sum(1 for x in cuts if x["guard"] == "close"), "replaced": sum(1 for x in cuts if x["guard"] == "replace"),
+            "r_closed": round(sum(x["r"] for x in cuts), 2), "r_held": round(sum(x["r0"] for x in cuts), 2),
+            "pnl_closed": round(sum(x["pnl"] for x in cuts), 2), "rows": rows}
+
+
 async def run():
     import vision
     c, dep, cut = await at.config(), await deposit(), await vision.bt_cut_ids()
@@ -211,12 +311,13 @@ async def run():
            await db.trades.count_documents({"source": "backtest"}), await db.breakouts.count_documents({"backfill": True}),
            str((await get_settings()).get("engine", {}).get("blocked")), str((await get_settings()).get("disabled_pairs")), hash(frozenset(cut)))
     mg = await margin_cfg()
-    key = (*key, str(mg))
+    key = (*key, str(mg), await _price_ver())
     if _cache["key"] == key and time.time() - _cache["at"] < 120:
         return _cache["res"]
     sigs = await signals(cut)
     rev = c.get("one_per_pair", True) and c.get("pair_mode") == "reverse"
-    r = replay(sigs, c, dep, await _prices(sigs) if rev or mg["on"] else None, mg)
+    price = await _prices(sigs) if rev or mg["on"] else None
+    r = replay(sigs, c, dep, price, mg)
     tk, sk = r["taken"], r["skipped"]
     by_reason = {k: {"label": v, "n": sum(1 for x in sk if x["reason"] == k), "r": round(sum(x["r"] for x in sk if x["reason"] == k), 2)} for k, v in REASONS.items()}
     days = {}
@@ -231,34 +332,108 @@ async def run():
            "by_src": {s: {"taken": metrics([x["r"] for x in tk if x["src"] == s]), "all": metrics([x["r"] for x in sigs if x["src"] == s])} for s in SRC_RU},
            "rules": {k: c.get(k) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")}, "reversed": r["reversed"],
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
-           "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "margin": {**(r["margin"] or {"min": None}), "cfg": mg}}
+           "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
+           "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
     _cache.update(key=key, at=time.time(), res=res)
     return res
 
 
+async def summary():
+    """Short result for comparing installs (data transfer fingerprint)."""
+    r = await run()
+    m, g = r["margin"], r["margin"]["guard"]
+    return {"final": r["final"], "max_dd_pct": r["max_dd_pct"], "taken": r["taken"], "signals": r["signals"], "margin_min": m.get("min"),
+            "lev": m["cfg"]["lev"], "mc": m["cfg"]["mc"], "guard": f"{g['pct']}% · {g['mode_ru']}" if g["on"] else None}
+
+
+async def _price_ver():
+    docs = await db.bt_prices.find({}, {"_id": 1, "at": 1}).sort("_id", 1).to_list(None)
+    return hashlib.sha1(str([(d["_id"], d.get("at")) for d in docs]).encode()).hexdigest()[:12]
+
+
+def _spans(sigs):
+    out = {}
+    for x in sigs:
+        a, b = out.get(x["symbol"], (x["t0"], x["t1"]))
+        out[x["symbol"]] = (min(a, x["t0"]), max(b, x["t1"]))
+    return out
+
+
+def _gap(doc, a, b, now):
+    """Stored H4 closes do not cover the signals of the symbol (weekend slack) and were not refetched in the last 12 h."""
+    if doc and doc.get("tried", 0) + 43200 > now:
+        return False
+    return not doc or not doc.get("t0") or doc["t0"] > a - H4 + 3 * 86400 or doc["t1"] + H4 < min(b, now - H4) - 4 * 86400
+
+
+async def _merge(sym, bars, tried=False):
+    """Adds bars to the persistent store; stored closes never change, so every install with the same store replays the same."""
+    doc = await db.bt_prices.find_one({"_id": sym}) or {"t": [], "c": []}
+    now = time.time()
+    m = {int(b["t"]): b["c"] for b in bars if b.get("c") is not None and b["t"] + H4 <= now}
+    m.update(zip(doc["t"], doc["c"]))
+    ts = sorted(m)
+    new = {"_id": sym, "t": ts, "c": [m[t] for t in ts], "t0": ts[0] if ts else None, "t1": ts[-1] if ts else None,
+           "at": now_iso() if len(ts) != len(doc["t"]) else doc.get("at"), "tried": now if tried else doc.get("tried", 0)}
+    await db.bt_prices.replace_one({"_id": sym}, new, upsert=True)
+
+
+async def _fill_run(todo):
+    sem = asyncio.Semaphore(3)
+
+    async def one(sym, n):
+        async with sem:
+            try:
+                bars = (await asyncio.wait_for(get_candles(sym, "H4", n), 90))[0]
+            except Exception:  # noqa: BLE001
+                bars, _fill["failed"] = [], _fill["failed"] + 1
+            await _merge(sym, bars, tried=True)
+            _fill["left"] -= 1
+    try:
+        await asyncio.gather(*(one(s, n) for s, n in todo))
+    finally:
+        _px["key"], _cache["key"] = None, None
+
+
 async def _prices(sigs):
-    """H4 closes per symbol for reversal exits and floating P&L (closed bar at or before t); cached 30 min."""
-    key = frozenset(x["symbol"] for x in sigs)
+    """H4 closes per symbol for reversal exits and floating P&L (closed bar at or before t) from the persistent store bt_prices.
+    Missing history is seeded from the candle cache and fetched in the background."""
+    spans, now = _spans(sigs), time.time()
+    meta = {d["_id"]: d for d in await db.bt_prices.find({"_id": {"$in": list(spans)}}, {"t": 0, "c": 0}).to_list(None)}
+    gaps = [s for s, (a, b) in spans.items() if _gap(meta.get(s), a, b, now)]
+    for s in gaps:
+        if s not in meta:
+            doc = await db.candle_cache.find_one({"_id": f"tradingview:{s}:H4"}, {"candles": 1})
+            await _merge(s, (doc or {}).get("candles") or [])
+    if gaps and not (_fill["task"] and not _fill["task"].done()):
+        todo = [(s, int(min(5000, max(500, (now - spans[s][0]) / H4 * 0.75 + 100)))) for s in gaps]
+        _fill.update(total=len(todo), left=len(todo), failed=0)
+        _fill["task"] = asyncio.create_task(_fill_run(todo))
+    key = (frozenset(spans), await _price_ver())
     if _px["key"] == key and time.time() - _px["at"] < 1800:
         return _px["fn"]
-    bars = {}
-    for sym in {x["symbol"] for x in sigs}:
-        doc = await db.candle_cache.find_one({"_id": f"tradingview:{sym}:H4"}, {"candles": 1})
-        if doc and doc.get("candles"):
-            bars[sym] = doc["candles"]
-            continue
-        try:
-            bars[sym] = (await get_candles(sym, "H4", 3000))[0]
-        except Exception:  # noqa: BLE001
-            bars[sym] = []
+    bars = {d["_id"]: (d["t"], d["c"]) for d in await db.bt_prices.find({"_id": {"$in": list(spans)}}, {"t": 1, "c": 1}).to_list(None)}
 
     def price(sym, t):
-        b = bars.get(sym) or []
-        i = bisect_right(b, t - H4, key=lambda c: c["t"])
-        return b[i - 1]["c"] if i else None
+        ts, cs = bars.get(sym) or ((), ())
+        i = bisect_right(ts, t - H4)
+        return cs[i - 1] if i else None
     _px.update(at=time.time(), key=key, fn=price)
     return price
 
 
+async def prices_status(sigs):
+    spans = _spans(sigs)
+    meta = {d["_id"]: d for d in await db.bt_prices.find({"_id": {"$in": list(spans)}}, {"t": 0, "c": 0}).to_list(None)}
+    ok = sum(1 for s, (a, b) in spans.items() if meta.get(s, {}).get("t0") and not _gap({**meta[s], "tried": 0}, a, b, time.time()))
+    busy = bool(_fill["task"] and not _fill["task"].done())
+    return {"symbols": len(spans), "covered": ok, "loading": busy, "left": _fill["left"] if busy else 0, "failed": _fill["failed"]}
+
+
 async def excluded_ids():
     return set((await run())["excluded_main"])
+
+
+async def guard_overrides():
+    """R of engine trades closed early by the margin guard ({trade id: R at close})."""
+    return (await run())["guard_r"]

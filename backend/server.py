@@ -407,6 +407,9 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
     if source in ("all", "backtest"):
         excl = await atsim.excluded_ids() if as_auto else await vision.bt_cut_ids()
         trades = [t for t in trades if t["id"] not in excl]
+        if as_auto:
+            gr = await atsim.guard_overrides()
+            trades = [{**t, "result_r": gr[t["id"]]} if t["id"] in gr else t for t in trades]
     dep, risk_pct = await atsim.deposit(), (await autotrade.config())["risk_pct"]
     risk_usd = dep * risk_pct / 100
     by_group = {}
@@ -1307,8 +1310,9 @@ async def heatmap_toggle(body: HeatToggle):
 async def stats_trades(source: Literal["all", "live", "backtest", "demo"] = "all", symbol: Optional[str] = None, strategy: Optional[str] = None,
                        result: Literal["all", "win", "loss", "be"] = "all", page: int = Query(1, ge=1), size: int = Query(50, ge=10, le=200),
                        as_auto: bool = False):
-    excl = await atsim.excluded_ids() if as_auto and source in ("all", "backtest") else (await vision.bt_cut_ids() if source in ("all", "backtest") else None)
-    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl or None)
+    auto = as_auto and source in ("all", "backtest")
+    excl = await atsim.excluded_ids() if auto else (await vision.bt_cut_ids() if source in ("all", "backtest") else None)
+    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl or None, await atsim.guard_overrides() if auto else None)
 
 
 @api.get("/atsim")
@@ -1324,6 +1328,10 @@ class AtSimMargin(BaseModel):
     on: bool = True
     lev: float = Field(100, ge=1, le=5000)
     mc: float = Field(100, ge=10, le=500)
+    manual: bool = False
+    guard: bool = False
+    guard_pct: float = Field(30, ge=1, le=95)
+    guard_mode: Literal["skip", "close", "replace"] = "close"
 
 
 @api.put("/atsim/margin")

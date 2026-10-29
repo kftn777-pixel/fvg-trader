@@ -90,7 +90,7 @@ export const AtSimPanel = ({ tick, onDeposit }) => {
           <Metric testId="atsim-wr" label="Винрейт · PF взятых" value={`${m.winrate}% · ${m.pf}`} sub={`движок ${sg(d.by_src.main.taken.total_r)} · пробои ${sg(d.by_src.bo.taken.total_r)}`} />
         </div>
         <Curve data={d.curve} />
-        <MarginBlock m={d.margin} onChanged={(nd) => { setD(nd); onDeposit?.(); }} />
+        <MarginBlock m={d.margin} onChanged={(nd) => { setD(nd); onDeposit?.(); }} onRefresh={setD} />
         <Reasons d={d} />
         <Skipped rows={d.skipped} />
         <p className="text-[11px] text-neutral-600">Сигналы бэктеста движка и истории пробоев W идут по времени через ваши текущие правила автоторговли: каждая сделка рискует указанным % от текущего депозита,

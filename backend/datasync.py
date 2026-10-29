@@ -13,7 +13,7 @@ from pymongo.errors import BulkWriteError
 from core import db, get_settings, save_settings, now_iso, new_id, STRATEGIES
 
 SETTINGS_KEYS = ["risk_limit_pct", "default_risk_pct", "limit_cancel_bars", "candle_source", "tv_exchange", "signal_source", "engine",
-                 "pairs", "breakout", "disabled_pairs", "pruned_blocked", "groups"]
+                 "pairs", "breakout", "disabled_pairs", "pruned_blocked", "groups", "bt_deposit", "bt_vision", "bt_margin", "exec_costs"]
 VISION_KEYS = ["vision_main", "vision_arch", "vision_thr"]
 RULE_COLS = ["improvements", "bo_packages", "stop_packages", "bo_config_history", "bo_rollbacks", "prune_log", "bo_rules_runs",
              "stop_runs", "bo_entry_runs", "bo_thresholds", "backtest_runs", "self_analysis"]
@@ -28,9 +28,10 @@ SECTIONS = {
     "rules": ("Правила, фильтры и пакеты", [(c, {}) for c in RULE_COLS]),
     "vision": ("Vision-модели", [("@vision", None), ("vision_models", {})]),
     "autotrade": ("Автоторговля: настройки и журнал ордеров", [("@autotrade", None), ("ea_orders", {"foreign": {"$ne": True}})]),
+    "prices": ("Цены H4 для бэктеста маржи", [("bt_prices", {})]),
 }
 LOCAL_Q = {"ea_orders": {"foreign": True}}
-PAGE = {"vision_models": 4}
+PAGE = {"vision_models": 4, "bt_prices": 20}
 CHUNK = 12 * 1024 * 1024
 VERSION = 2
 
@@ -55,7 +56,13 @@ async def fingerprint():
     s = await get_settings()
     trades = await db.trades.find({**TRADES_Q, "status": "closed", "result_r": {"$ne": None}}, {"_id": 0, "result_r": 1, "strategy": 1}).to_list(None)
     bos = await db.breakouts.find(BO_Q, {"_id": 0, "trade.status": 1, "trade.result_r": 1}).to_list(None)
-    return fingerprint_of(trades, bos, s)
+    out = fingerprint_of(trades, bos, s)
+    try:
+        import atsim
+        out["bt"] = await atsim.summary()
+    except Exception:  # noqa: BLE001
+        out["bt"] = None
+    return out
 
 
 def _sel(sections):
