@@ -36,7 +36,7 @@ async def _combo(tr):
     m = metrics([t["result_r"] for t in ts])
     if m["n"] >= 10 and m["total_r"] < 0:
         return {"kind": "block", "key": f"{tr['symbol']}|{tr['strategy']}", "gain_r": round(-m["total_r"], 2),
-                "text": f"Отключить связку {tr['symbol']} × {tr['strategy']}: на бэктесте {m['n']} сделок дали {m['total_r']:+.2f}R"}
+                "text": f"Отключить связку {tr['symbol']} × {tr['strategy']}: на бэктесте её сделки ({m['n']}) дали {m['total_r']:+.2f}R"}
 
 
 async def _stop(tr, P):

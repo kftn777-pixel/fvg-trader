@@ -10,7 +10,7 @@ export const CloseReview = ({ t }) => {
   if (t.status !== "closed") return null;
   const build = async () => {
     setBusy(true);
-    try { setRev((await api.post(`/trades/${t.id}/review`)).data.review); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    try { setRev((await api.post(`/trades/${t.id}/close-review`)).data.review); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
   const apply = async () => {
     setBusy(true);

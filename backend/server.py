@@ -216,7 +216,7 @@ async def server_stats():
     return await sysstats.stats()
 
 
-@api.get("/trades/{tid}/review")
+@api.get("/trades/{tid}/close-review")
 async def trade_review_get(tid: str):
     t = await db.trades.find_one({"id": tid}, {"_id": 0, "status": 1, "close_review": 1})
     if not t:
@@ -224,7 +224,7 @@ async def trade_review_get(tid: str):
     return {"status": t["status"], "review": t.get("close_review")}
 
 
-@api.post("/trades/{tid}/review")
+@api.post("/trades/{tid}/close-review")
 async def trade_review_build(tid: str):
     t = await db.trades.find_one({"id": tid, "status": "closed"}, {"_id": 0, "events": 0, "checklist": 0})
     if not t:

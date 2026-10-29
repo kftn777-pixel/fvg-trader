@@ -181,7 +181,17 @@ def replay(sigs, c, dep, price=None, mg=None):
         point(x["t0"])
     close_until(float("inf"))
     return {"taken": taken, "skipped": skipped, "final": st["bal"], "max_dd": st["dd"], "curve": curve, "reversed": sum(1 for x in taken if x.get("reversed")),
-            "margin": {k: mm[k] for k in ("min", "t", "level")} | {"series": _thin(mm["series"], 300)} if mg and mg.get("on") else None}
+            "margin": {k: mm[k] for k in ("min", "t", "level")} | {"series": _thin_keep(mm["series"])} if mg and mg.get("on") else None}
+
+
+def _thin_keep(series, n=300):
+    """Thinned margin series that always keeps the lowest point."""
+    out = _thin(series, n)
+    if series:
+        low = min(series, key=lambda p: p["dist"])
+        if low not in out:
+            out = sorted(out + [low], key=lambda p: p["t"])
+    return out
 
 
 def _thin(curve, n=400):

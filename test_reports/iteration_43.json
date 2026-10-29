@@ -1,0 +1,37 @@
+{
+  "summary": "Tested AtSim cross-margin model (API + UI), closed-trade review/advice API, journal deep link ?trade=<id> with CloseReview (AI build, advice, apply, persistence), and regression. All new features work. One CRITICAL regression: the new GET /api/trades/{tid}/review route (server.py:219) shadows the existing trade_review route (server.py:1341). The Statistics trade explorer TradeCard gets {status, review} instead of the full trade payload, and clicking any row in the trade explorer crashes the whole app (runtime error 'Cannot read properties of undefined (reading direction)').",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/trades/{tid}/review", "issue": "Duplicate route. The new trade_review_get (server.py:219) is registered before the existing trade_review (server.py:1341, trv.review, which returns chartable/strategy_name/entry_note/tag_label/cf_labels...). FastAPI uses the first match, so the old endpoint can no longer be reached. TradeCard.jsx:32 still calls GET /trades/{id}/review and crashes. tests/test_trade_review_entry.py (iteration 20) also depends on the old payload.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "close_review._combo text", "issue": "Russian grammar: 'на бэктесте 44 сделок дали' should be '44 сделки' (needs plural forms)."},
+      {"endpoint": "atsim replay margin series", "issue": "_thin(series, 300) can drop the true minimum point. With lev 30 the min is -21.9%, but the chart lowest visible point was around 0%. Always keep the min point in the thinned series."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Statistics > TradeExplorer > TradeCard", "issue": "Clicking tx-row-0 crashes the whole app (Runtime error: reading 'direction' of undefined). Cause is the backend route collision; TradeCard also has no guard against a payload without trade fields.", "selector": "[data-testid=tx-row-0] -> [data-testid=tr-card]", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter43_margin_closereview.py", "/app/test_reports/pytest/pytest_iter43.xml"],
+  "action_items": [
+    "Resolve the GET /api/trades/{tid}/review collision. Either move the close-review GET to a new path (e.g. /api/trades/{tid}/close-review; the frontend does not use it, CloseReview reads t.close_review) or delete the duplicate and add close_review to the trv.review payload. Then confirm TradeCard opens and run tests/test_trade_review_entry.py.",
+    "Optional: keep the min point in the thinned margin series so the chart shows the true minimum.",
+    "Optional: Russian plural forms in the advice text ('сделка/сделки/сделок')."
+  ],
+  "critical_code_review_comments": [
+    "server.py has two @api.get('/trades/{tid}/review') handlers (lines 219 and 1341), so the second one is dead code.",
+    "Margin skip check uses max(mc,100): a new trade needs margin level ≥100% even if MC is lower (it mimics free margin ≥ 0). This is reasonable but worth documenting.",
+    "Advice logic verified: an already-blocked combo returns None; block advice was based on n≥10 and total_r<0 (AUDUSD|R-A 44 trades -13.08R; AUDUSD|R-C 35 trades -16.21R)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter43_margin_closereview.py"],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "90% (margin block, deep link, review build/apply/persist, URL cleanup, non-closed trade, Journal $ columns OK; TradeCard crash)"},
+  "seed_data_creation": "Test user: close_review built for trades 4aa15941-fb28-4bba-80ff-9533565f9657 (applied=true) and 760aa18c-ca8d-4c60-b420-679a41c2899f (applied=true). Engine blocked list was restored to [] each time via PUT /api/settings {engine: before}. Admin margin was restored to {on:true, lev:100, mc:100} (verified min 1.3%).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with: cd /app/backend && PYTHONPATH=/app/backend REACT_APP_BACKEND_URL=... pytest tests/test_iter43_margin_closereview.py -n 0. The pytest.ini adds xdist, and conftest imports backend modules. Admin margin numbers: lev100 → min 1.3%, 0 margin skips, 2955/8913 taken; lev30 → min -21.9%, 496 margin skips, 2579 taken. After the route fix, recheck: Stats tx-row click opens tr-card, and test_review_get_still_serves_trade_card passes (or update it to the new path).",
+  "rca of the issue": "Iteration 43 added @api.get('/trades/{tid}/review') near the top of server.py. An endpoint with the same path already existed further down (trade_review via trade_review.review). Starlette matches routes in registration order, so the new handler now answers every request. TradeCard expects t.direction etc., gets {status:'open', review:null}, and the render throws. Repro: log in, go to /stats, click any trade-explorer row. Fix: rename one of the paths or merge the two handlers."
+}
