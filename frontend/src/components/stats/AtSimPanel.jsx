@@ -4,6 +4,7 @@ import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianG
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel, Metric } from "@/components/Primitives";
+import { MarginBlock } from "@/components/stats/MarginBlock";
 
 const money = (x) => `${Number(x).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
@@ -89,6 +90,7 @@ export const AtSimPanel = ({ tick, onDeposit }) => {
           <Metric testId="atsim-wr" label="Винрейт · PF взятых" value={`${m.winrate}% · ${m.pf}`} sub={`движок ${sg(d.by_src.main.taken.total_r)} · пробои ${sg(d.by_src.bo.taken.total_r)}`} />
         </div>
         <Curve data={d.curve} />
+        <MarginBlock m={d.margin} onChanged={(nd) => { setD(nd); onDeposit?.(); }} />
         <Reasons d={d} />
         <Skipped rows={d.skipped} />
         <p className="text-[11px] text-neutral-600">Сигналы бэктеста движка и истории пробоев W идут по времени через ваши текущие правила автоторговли: каждая сделка рискует указанным % от текущего депозита,

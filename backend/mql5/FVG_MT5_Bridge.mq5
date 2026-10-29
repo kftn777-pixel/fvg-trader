@@ -432,6 +432,8 @@ void OnTimer()
                 "&dd=" + (dd ? "1" : "0") + "&ver=4&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
+                "&mc=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 1) + "&so=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 1) +
+                "&somode=" + IntegerToString(AccountInfoInteger(ACCOUNT_MARGIN_SO_MODE)) + "&margin=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 2) +
                 "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders();
    string resp = Http("GET", url, "");
    if(resp == "") { ShowStatus(); return; }

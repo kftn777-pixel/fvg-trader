@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate } from "@/lib/api";
 import { Panel, StatusBadge, RValue } from "@/components/Primitives";
 import { TradeDrawer } from "@/components/TradeDrawer";
@@ -20,7 +21,8 @@ export default function Journal() {
   const [rows, setRows] = useState([]);
   const [pairs, setPairs] = useState([]);
   const [f, setF] = useState({ symbol: "", strategy: "", status: "", source: "" });
-  const [openId, setOpenId] = useState(null);
+  const [sp, setSp] = useSearchParams();
+  const [openId, setOpenId] = useState(sp.get("trade"));
   const load = () => {
     const params = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
     api.get("/trades", { params: { ...params, limit: 500, money: true } }).then((r) => setRows(r.data));
@@ -74,7 +76,7 @@ export default function Journal() {
           {!rows.length && <div className="p-8 text-center text-sm text-neutral-500" data-testid="journal-empty">Записей нет</div>}
         </div>
       </Panel>
-      <TradeDrawer tradeId={openId} onClose={() => setOpenId(null)} onChange={load} />
+      <TradeDrawer tradeId={openId} onClose={() => { setOpenId(null); if (sp.get("trade")) setSp({}, { replace: true }); }} onChange={load} />
     </div>
   );
 }

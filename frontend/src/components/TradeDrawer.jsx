@@ -6,6 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, errMsg, BACKEND_URL, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate } from "@/lib/api";
 import { StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
+import { CloseReview } from "@/components/journal/CloseReview";
 
 const Row = ({ k, v, testId }) => (
   <div className="flex justify-between py-1.5 border-b border-[#1a1a1a] text-sm">
@@ -133,6 +134,7 @@ export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
               </div>
               <div className="space-y-4">
                 <div className="bg-[#111111] border border-[#262626] p-4"><Details t={t} /></div>
+                <CloseReview t={t} />
                 {Object.keys(t.checklist || {}).length > 0 && (
                   <div className="bg-[#111111] border border-[#262626] p-4" data-testid="trade-checklist">
                     <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-3">Чек-лист условий</div>

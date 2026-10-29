@@ -216,8 +216,23 @@ async def process_event(p: dict):
             extra += "\n\n" + await totals_text(tr)
             if ev == "sl" and abs(upd["result_r"]) < 0.05:
                 ev = "be_close"
-        await notify(f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}", tr.get("tg_message_id"))
+        msg = f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}"
+        if upd.get("status") == "closed":
+            asyncio.create_task(_close_notify(msg, {**tr, **upd}))
+        else:
+            await notify(msg, tr.get("tg_message_id"))
     return {"status": "ok", "trade_id": tr["id"], "event": ev}
+
+
+async def _close_notify(msg, tr):
+    """Close message with the AI review, backtest-verified advice and a button to the trade chart in the app."""
+    import close_review
+    try:
+        part, kb = await close_review.telegram_part(tr)
+    except Exception as e:  # noqa: BLE001
+        log.warning("close review failed: %s", e)
+        part, kb = "", None
+    await notify(msg + part, tr.get("tg_message_id"), kb)
 
 
 async def update_levels(tr, sl=None, tp=None):

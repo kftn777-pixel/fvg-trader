@@ -38,6 +38,7 @@ import prune
 import presets
 import money as money_mod
 import sysstats
+import close_review
 import stopopt
 import tpcap
 import atsim
@@ -213,6 +214,30 @@ async def list_trades(symbol: Optional[str] = None, strategy: Optional[str] = No
 @api.get("/server/stats")
 async def server_stats():
     return await sysstats.stats()
+
+
+@api.get("/trades/{tid}/review")
+async def trade_review_get(tid: str):
+    t = await db.trades.find_one({"id": tid}, {"_id": 0, "status": 1, "close_review": 1})
+    if not t:
+        raise HTTPException(404, "сделка не найдена")
+    return {"status": t["status"], "review": t.get("close_review")}
+
+
+@api.post("/trades/{tid}/review")
+async def trade_review_build(tid: str):
+    t = await db.trades.find_one({"id": tid, "status": "closed"}, {"_id": 0, "events": 0, "checklist": 0})
+    if not t:
+        raise HTTPException(404, "закрытая сделка не найдена")
+    return {"status": "closed", "review": await close_review.build(t)}
+
+
+@api.post("/trades/{tid}/advice/apply")
+async def trade_advice_apply(tid: str):
+    try:
+        return await close_review.apply(tid)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
 
 
 class BtVision(BaseModel):
@@ -1295,6 +1320,18 @@ class AtSimDeposit(BaseModel):
     deposit: float = Field(..., ge=100, le=100_000_000)
 
 
+class AtSimMargin(BaseModel):
+    on: bool = True
+    lev: float = Field(100, ge=1, le=5000)
+    mc: float = Field(100, ge=10, le=500)
+
+
+@api.put("/atsim/margin")
+async def atsim_margin(body: AtSimMargin):
+    await save_settings({"bt_margin": body.model_dump()})
+    return await atsim.run()
+
+
 @api.put("/atsim")
 async def atsim_put(body: AtSimDeposit):
     await atsim.set_deposit(body.deposit)
@@ -1760,9 +1797,10 @@ async def _token_user(kind, token):
 @api.get("/ea/poll")
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
                   ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
-                  open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0, ferr: str = ""):
+                  open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0, ferr: str = "",
+                  mc: Optional[float] = None, so: Optional[float] = None, somode: int = -1, margin: Optional[float] = None):
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300], "off": off,
-            "feed_err": ferr[:300]}
+            "feed_err": ferr[:300], **({"mc_level": mc, "so_level": so, "so_mode": somode, "margin_used": margin} if mc is not None else {})}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:

@@ -7,10 +7,10 @@ from core import db, get_settings, new_id, now_iso, save_settings, STRATEGY_NAME
 from engine import engine_params
 from stats import metrics
 
-KEYS = ["engine", "disabled_pairs", "pruned_blocked", "groups", "pairs", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct", "exec_costs", "bt_deposit", "bt_vision"]
+KEYS = ["engine", "disabled_pairs", "pruned_blocked", "groups", "pairs", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct", "exec_costs", "bt_deposit", "bt_vision", "bt_margin"]
 AT_KEYS = ["risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "pair_mode", "sources", "broker_only"]
 ORDER = ["engine", "autotrade", "pairs", "groups", "disabled_pairs", "pruned_blocked", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct",
-         "bt_deposit", "bt_vision", "exec_costs"]
+         "bt_deposit", "bt_vision", "bt_margin", "exec_costs"]
 MAX = 100
 LABELS = {
     "engine.lookback_w": "Глубина поиска W фракталов, недель", "engine.frac_period": "Фрактал Williams, period", "engine.min_fvg_atr": "Мин. размер FVG, ×ATR",
@@ -18,7 +18,7 @@ LABELS = {
     "engine.arm_bars": "Окно ожидания H4 FVG, свечей", "engine.range_len": "Длина боковика H4, свечей", "engine.be_at_r": "Безубыток при движении, R",
     "engine.blocked": "Отключённые связки пара × стратегия", "pairs": "Пары", "disabled_pairs": "Отключённые пары",
     "pruned_blocked": "Связки, отключённые по убыточности", "limit_cancel_bars": "Отмена лимитки через, свечей H4", "risk_limit_pct": "Лимит риска на валюту, %",
-    "default_risk_pct": "Риск сигнала по умолчанию, %", "bt_deposit": "Депозит бэктеста «как в автоторговле»", "bt_vision": "Фото-фильтр ИИ в бэктесте",
+    "default_risk_pct": "Риск сигнала по умолчанию, %", "bt_deposit": "Депозит бэктеста «как в автоторговле»", "bt_vision": "Фото-фильтр ИИ в бэктесте", "bt_margin.on": "Бэктест: учитывать маржу", "bt_margin.lev": "Бэктест: плечо (вручную)", "bt_margin.mc": "Бэктест: Margin Call, % (вручную)",
     "autotrade.risk_pct": "Автоторговля: риск на сделку, %", "autotrade.max_open": "Автоторговля: макс. открытых",
     "autotrade.daily_loss_pct": "Автоторговля: дневной стоп, %", "autotrade.one_per_pair": "Автоторговля: одна сделка на пару",
     "autotrade.pair_mode": "Автоторговля: режим занятой пары", "autotrade.broker_only": "Автоторговля: только символы брокера",
@@ -50,7 +50,7 @@ async def snapshot():
     return {"engine": engine_params(s), "disabled_pairs": sorted(s.get("disabled_pairs") or []), "pruned_blocked": sorted(s.get("pruned_blocked") or []),
             "groups": s["groups"], "pairs": raw.get("pairs") or s["base_pairs"], "limit_cancel_bars": s.get("limit_cancel_bars"),
             "risk_limit_pct": s.get("risk_limit_pct"), "default_risk_pct": s.get("default_risk_pct"), "exec_costs": await execcost.config(),
-            "bt_deposit": await atsim.deposit(), "bt_vision": bool(s.get("bt_vision")), "autotrade": {k: a.get(k) for k in AT_KEYS}}
+            "bt_deposit": await atsim.deposit(), "bt_vision": bool(s.get("bt_vision")), "bt_margin": {**atsim.MARGIN_DEFAULT, **(s.get("bt_margin") or {})}, "autotrade": {k: a.get(k) for k in AT_KEYS}}
 
 
 def _flat(d, pre=""):
