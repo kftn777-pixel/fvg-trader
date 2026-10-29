@@ -36,7 +36,7 @@ export const VsReport = ({ strategies, at }) => {
         <>
           <StatTiles tot={s.total} p="vs-stat" last={<Metric testId="vs-stat-usd" label="Итог $" value={usd(sum)} sub={`риск ${s.usd_basis?.risk_usd} $ на сделку`} tone={sum >= 0 ? "text-emerald-400" : "text-red-400"} />} />
           <Panel title="Тепловая карта · пара × стратегия · тестовая" testId="vs-heatmap-panel">
-            <Heatmap matrix={s.matrix} pairs={s.pairs} onSelect={(p) => setPair(p === pair ? "" : p)} selected={pair} />
+            <Heatmap matrix={s.matrix} pairs={s.pairs.filter((p) => Object.keys(s.matrix[p] || {}).some((k) => k !== "BO"))} onSelect={(p) => setPair(p === pair ? "" : p)} selected={pair} />
             <p className="text-[11px] text-neutral-600 mt-3">Только просмотр: клетки тестовой стратегии не отключаются и на основную не влияют. Пробои W в карте не показаны — они есть в срезе «По стратегии».</p>
           </Panel>
           <EquityGrid s={s} pair={pair} p="vs-equity" />

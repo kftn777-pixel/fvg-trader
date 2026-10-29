@@ -1,0 +1,34 @@
+{
+  "summary": "Iteration 42: tested backend and frontend for journal $ columns, the server-stats header indicator, the AI photo (vision) toggle in backtest results, removal of the base-stop block, and per-test-strategy reports, plus regression of the main Statistics view. Backend pytest: 11/11 passed. UI (Playwright, 1920px, admin + test user + guest): all requested features work. Admin owner settings restored (bt_vision off, thr -1, cut 0).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/server/stats", "issue": "Public, no auth, as specified. It exposes DB size and host memory/disk/CPU to anyone. Acceptable by request; just noting it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Header", "issues": ["[data-testid=server-stats] has 'hidden md:flex', so the indicator does not show at all on mobile (390px). The request said visible to ALL users; that holds for guests on desktop but not for mobile widths."]},
+      {"screen": "Тестовые стратегии → vs-heatmap-panel", "issues": ["The heatmap lists 73 rows, including empty rows for pairs that only have W-breakout (BO) trades, e.g. OANDA:NAS100, OANDA:XPTUSD. Those rows are blank because BO is not a heatmap column. Consider hiding rows with no S/R cells."]},
+      {"screen": "Journal", "issues": ["In the preview, Лот / Комиссия $ / Плечо are '—' on every row because there are no broker specs and no MT5 EA (expected per the note). All 500 rows are '≈ R×риск'; no 'модель' (trade.cost.pnl) rows exist, so that label was not checked in the UI."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter42_money_sysstats_btvision_vsreport.py", "/app/test_reports/pytest/pytest_iter42.xml"],
+  "action_items": [
+    "Optional: show a compact ServerStats on mobile (e.g., just CPU/mem) if 'visible to all users' should also cover small screens",
+    "Optional: drop BO-only empty rows from the vs report heatmap (or add a BO column)"
+  ],
+  "critical_code_review_comments": [
+    "vision.bt_status computes 'cut' with the current thr even when bt_vision is off. The UI shows 'отсекается N' greyed out, which is fine, but say so in the tooltip/text.",
+    "/api/stats and /api/stats/trades both call vision.bt_cut_ids(), which scans every cut id on each request. Fine at 7.5k trades; consider caching it if the backtest grows.",
+    "money._model 'calc' rows: lots needs broker specs (tick_value), so comm_usd is always None without MT5 specs even though execcost has a per-lot commission. That is expected but limits what the journal can show in the preview."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter42_money_sysstats_btvision_vsreport.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "None. Ran vstrat 'Пересчитать' on the test user (calculation only).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Verified: /api/server/stats public with numeric cpu_pct. Header shows all 4 items at 1920px; db/disk hidden at 1280; the whole block is hidden on mobile. Tooltip OK; about 2 requests per 21 s (10 s refresh). /api/trades?money=true: calc rows sl_usd = -risk_usd (admin 100, test user 50) and usd = result_r × risk; without money there is no money key. Journal columns and testids render. Admin vision test: thr 0.2 + on → cut 1414, backtest stat-n dropped, AtSim showed 'фото-фильтр ИИ' reason (398); turning it off restored the numbers. The test user's switch is disabled with 'модель не обучена'. vs-base-save is gone; vs-report tabs 1/2 have tiles, a read-only heatmap (no toolbar/toggles), equity portfolio + pair, and 4 slices; /vstrat/report/3 → 404. Running vstrat on the test user left /api/stats and sl_buf_atr unchanged. Main stats regression OK (tiles, heatmap-toolbar, equity-pair after row click, slices, trade-explorer). The admin Statistics 'Как в автоторговле' switch appears to be ON by default (persisted). The UI script clicked it twice, so its state should be unchanged."
+}

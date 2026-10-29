@@ -26,7 +26,7 @@ export const ServerStats = () => {
   const tip = `Сервер · обновление каждые 10 с\nБаза данных: ${size(s.db_bytes)} на диске (данные ${size(s.db_data_bytes)}, записей ${s.db_objects.toLocaleString("ru-RU")})\n`
     + `Свободно диска: ${pct(s.disk_free_pct)} из ${size(s.disk_total)}\nСвободно памяти: ${pct(s.mem_free_pct)} из ${size(s.mem_total)}\nЗагрузка процессора: ${pct(s.cpu_pct)} (ядер ${s.cores})`;
   return (
-    <div data-testid="server-stats" title={tip} className="hidden md:flex items-center gap-3 h-8 px-2.5 border border-[#262626] rounded-sm font-mono text-[11px] cursor-default">
+    <div data-testid="server-stats" title={tip} className="flex items-center gap-2 sm:gap-3 h-8 px-2 sm:px-2.5 border border-[#262626] rounded-sm font-mono text-[11px] cursor-default">
       <Item icon={Database} value={size(s.db_bytes)} testId="server-stats-db" wide />
       <Item icon={HardDrive} value={pct(s.disk_free_pct)} cls={freeTone(s.disk_free_pct)} testId="server-stats-disk" wide />
       <Item icon={MemoryStick} value={pct(s.mem_free_pct)} cls={freeTone(s.mem_free_pct)} testId="server-stats-mem" />

@@ -44,7 +44,7 @@ export const BtVision = ({ onChanged }) => {
       </div>
       {st.running ? <div className="font-mono text-[11px] text-purple-300" data-testid="bt-vision-stage">{st.stage || "фото-анализ…"}</div> : st.has_model && (
         <div className="font-mono text-[11px] text-neutral-500" data-testid="bt-vision-summary">
-          размечено {st.tagged}/{st.total} сделок · отсекается <span className={st.on ? "text-purple-300" : ""} data-testid="bt-vision-cut">{st.cut}</span>
+          размечено {st.tagged}/{st.total} сделок · {st.on ? "отсекается" : "отсекалось бы"} <span className={st.on ? "text-purple-300" : ""} data-testid="bt-vision-cut">{st.cut}</span>
           {st.pairs?.length ? ` · по ${st.pairs.length} парам фото-фильтра` : " · по всем парам"}
           {st.thr < 0 && " · порог не задан — сделки не отсекаются"}
           {st.in_sample > 0 && <span className="block text-amber-300/80">из них {st.in_sample} — до {fmtDate(new Date(st.split_t * 1000).toISOString())}, на них модель обучалась: там результат с фильтром завышен</span>}

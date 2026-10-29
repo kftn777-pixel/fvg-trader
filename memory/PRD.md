@@ -346,3 +346,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - backtest_runs store a settings snapshot; release shows a warning when its params (other than switching cells/pairs off) differ from the last backtest run; save/overwrite blocked while a backtest runs (409)
 - API: GET/POST /api/presets, PATCH/DELETE /api/presets/{id}, POST /api/presets/{id}/apply|overwrite, GET /api/presets/compare?a=&b= (id|current); collection presets (per tenant)
 - Tested: iteration_41 100% (backend 16/16, frontend all flows); follow-ups self-tested
+
+## Iteration 43 (2026-06) — Journal $, server indicator, AI photo in backtest, test-strategy reports
+- Journal: columns Итог $ (source: MT5/Bybit real profit from ea_orders, «модель» = backtest broker model cost.pnl, «≈ R×риск» estimate, «открыта»), Тейк $, Стоп $, Комиссия $ (specs comm_lot or exec_costs.commission × lot), Лот, Плечо (EA account leverage / Bybit leverage) — GET /api/trades?money=true (money.py)
+- Header ServerStats (all users incl. guests, 10 s): DB size (dbstats storage+index), free disk %, free memory % (cgroup aware), CPU % (cgroup cpu.stat) — GET /api/server/stats (sysstats.py)
+- Backtest «Фото-анализ ИИ в расчёте бэктеста» (BtVision.jsx in BacktestPanel): settings.bt_vision; vision.tag_backtest scores engine_bt trades (trade.vision.p) with current model in a subprocess (ResNet ≈5–15 min for 7.5k trades; auto after backtest run / model training when on); cut = p < main threshold (pairs of photo filter or all) → excluded in /api/stats, trade explorer, atsim (reason «vision»), presets results; threshold input shared with live filter; in-sample warning
+- Test strategies: removed «Стоп основной стратегии → Применить к основной» (it changed engine sl_buf_atr); per test strategy report (tabs Общий/Лучший стоп): tiles, read-only heatmap ($ default), equity portfolio + per pair, slices — vstrat stores report:1/2, GET /api/vstrat/report/{1|2}; shared components/stats/Report.jsx used by main Statistics too; vstrat KeyError (best_buf None) fixed
+- Tested: iteration_42 backend 11/11, frontend 100%
