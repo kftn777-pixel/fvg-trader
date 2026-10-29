@@ -1,0 +1,36 @@
+{
+  "summary": "I tested only the frontend for the Margin Call protection feature on /stats (block 'Учитывать маржу'), the fingerprint line on /settings and the header layout, using Playwright logged in as admin. All 9 requested checks passed. At the end I restored the settings through the UI: protection off, 30%, mode 'Закрывать худшие'.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/stats atsim-guard-report", "issues": ["Russian plural is not agreed with the number: 'пропущено 1 сигналов' should be 'сигнал' / 'сигнала' / 'сигналов' depending on the count"]},
+      {"screen": "/settings sync-fingerprint-bt", "issues": ["Protection percent shows as a float: 'защита 50.0%' (the stats page shows 'Защита 50%')"]}
+    ]
+  },
+  "verified": [
+    "With protection off, atsim-guard-pct and all 3 mode buttons are disabled and atsim-guard-report is not shown.",
+    "Turning protection on shows the report: 'Защита 30% · не брать новые и закрывать худшие: пропущено 15 (-7.25R) · закрыто досрочно 1'. atsim-margin-chart shows the label 'защита 30%'. The protection setting survives a page reload.",
+    "Replace mode: atsim-guard-replaced=27, skipped=1, closed=0. The table toggle opens atsim-guard-table with 27 rows, all 'замена на лучший сигнал'.",
+    "Setting pct to 50 and pressing Enter recomputes the result: skipped goes from 1 to 39, closed=5, replaced=208, the table mixes both row types, and the chart label changes to 'защита 50%'.",
+    "atsim-prices reads 'Цены H4 для маржи: 105 из 105 инструментов покрыты полностью'.",
+    "sync-fingerprint-bt on /settings reads 'бэктест как в автоторговле: ... · 1:100, MC 100% · защита 50.0% · заменять худшие лучшими'.",
+    "header-tools-row sits at y=57, just below the 57px header. Its position is relative, and after scrolling it moves to y=-1443 while the nav stays at y=0, so it is not sticky."
+  ],
+  "test_report_links": [],
+  "action_items": [
+    "Optional: make 'сигналов' agree with the number in GuardReport.",
+    "Optional: format fp.bt.guard so the percent shows as an integer (e.g. 50%, not 50.0%)."
+  ],
+  "critical_code_review_comments": [
+    "In MarginGuard Num: onBlur compares Number(v) to value. If the field is cleared, Number('') is 0, so 0 gets saved silently. Consider adding min/max validation.",
+    "GET /api/atsim/margin returns 405. The config is probably read through another endpoint. Not a bug, just noted."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (per request)", "frontend": "100%"},
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Restored the admin margin settings through the UI: guard off, guard_pct 30, guard_mode close, margin on, lev 100, mc 100. I did not apply or restore the data transfer. Each change to the protection settings recomputes in about 1-2 seconds."
+}

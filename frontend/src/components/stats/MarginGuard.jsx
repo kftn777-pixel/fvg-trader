@@ -8,6 +8,7 @@ const MODES = [["skip", "Не брать новые"], ["close", "Закрыва
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
 const money = (x) => `${Number(x).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
 const tone = (x) => (x > 0 ? "text-emerald-400" : x < 0 ? "text-red-400" : "text-neutral-300");
+const plural = (n) => (n % 10 === 1 && n % 100 !== 11 ? "сигнал" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "сигнала" : "сигналов");
 
 export const Num = ({ label, value, onSave, disabled, testId, src }) => {
   const [v, setV] = useState(String(value));
@@ -64,7 +65,7 @@ export const GuardReport = ({ g }) => {
   return (
     <div className="text-xs space-y-1" data-testid="atsim-guard-report">
       <div className="font-mono text-neutral-300">
-        Защита {g.pct}% · {g.mode_ru}: пропущено <span className="text-white font-semibold" data-testid="atsim-guard-skipped">{g.skipped}</span> сигналов
+        Защита {g.pct}% · {g.mode_ru}: пропущено <span className="text-white font-semibold" data-testid="atsim-guard-skipped">{g.skipped}</span> {plural(g.skipped)}
         (<span className={tone(g.skipped_r)}>{sg(g.skipped_r)}</span>) · закрыто досрочно <span className="text-white font-semibold" data-testid="atsim-guard-closed">{g.closed}</span>
         {g.mode === "replace" && <> · заменено <span className="text-white font-semibold" data-testid="atsim-guard-replaced">{g.replaced}</span></>}
       </div>

@@ -363,3 +363,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 
 ## 2026-06 — Header layout
 - Server stats / Emergency pause / Profile moved from top nav row to a separate thin row under the menu (not sticky, scrolls away). Nav now has full width.
+
+## 2026-10 — Margin Call guard in backtest
+- Statistics → «Учитывать маржу»: «Защита от Margin Call» (порог = запас до MC 
+## 2026-10 — Margin Call guard in backtest
+- Statistics → «Учитывать маржу»: «Защита от Margin Call» (порог = запас до MC, режимы skip/close/replace). Worst = lowest total R of src|symbol|kind over whole backtest. Checked on every H4 close (atsim.replay sweep). As-auto stats/trades apply R of guard-closed trades.
+- Persistent H4 price store bt_prices (per tenant, background fill, stored closes never change) + datasync section "prices"; SETTINGS_KEYS add bt_deposit/bt_vision/bt_margin/exec_costs; fingerprint.bt summary to compare preview vs prod. bt_margin.manual ignores MT5 leverage.
+- Floating P&L = 0 for unfilled limits; margin series sampled every H4.
+- Tests: backend/tests/test_iter44_margin_guard.py (12 pass), iteration_44 frontend pass.

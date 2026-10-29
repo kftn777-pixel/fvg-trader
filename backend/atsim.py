@@ -342,7 +342,7 @@ async def summary():
     r = await run()
     m, g = r["margin"], r["margin"]["guard"]
     return {"final": r["final"], "max_dd_pct": r["max_dd_pct"], "taken": r["taken"], "signals": r["signals"], "margin_min": m.get("min"),
-            "lev": m["cfg"]["lev"], "mc": m["cfg"]["mc"], "guard": f"{g['pct']}% · {g['mode_ru']}" if g["on"] else None}
+            "lev": m["cfg"]["lev"], "mc": m["cfg"]["mc"], "guard": f"{g['pct']:g}% · {g['mode_ru']}" if g["on"] else None}
 
 
 async def _price_ver():
