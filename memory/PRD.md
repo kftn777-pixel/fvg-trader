@@ -360,3 +360,6 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - API: GET/POST /api/trades/{id}/close-review, POST /api/trades/{id}/advice/apply (GET /api/trades/{id}/review is the older trade-explorer review — do not reuse that path)
 - Tested: iteration_43 (route collision found & fixed by renaming to close-review; min point kept in series; plural text); self-verified TradeCard opens
 - NOTE: EA file updated (sends MC/SO levels) — user must re-download & recompile FVG_MT5_Bridge.mq5 for MT5-sourced Margin Call level
+
+## 2026-06 — Header layout
+- Server stats / Emergency pause / Profile moved from top nav row to a separate thin row under the menu (not sticky, scrolls away). Nav now has full width.

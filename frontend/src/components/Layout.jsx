@@ -68,11 +68,13 @@ export const Layout = () => {
             </NavLink>
           ))}
         </nav>
-        <div className="shrink-0 flex items-center gap-2 sm:gap-3"><ServerStats /><PauseButton /><UserMenu /><GuestLoginButton /></div>
       </div>
       <SubBanner />
       <GuestBar />
     </header>
+    <div data-testid="header-tools-row" className="relative z-30 flex items-center justify-end gap-2 sm:gap-3 px-4 sm:px-6 py-1.5 border-b border-[#1a1a1a] bg-[#0a0a0a]">
+      <ServerStats /><PauseButton /><UserMenu /><GuestLoginButton />
+    </div>
     <main className="px-4 sm:px-6 py-6 pb-28 max-w-[1680px] mx-auto">
       <Outlet />
     </main>
