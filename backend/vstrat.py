@@ -121,7 +121,8 @@ def _summary(name, sigs, c, dep, risk_money, pairs):
                "setup_time": _iso(x["t0"]), "closed_time": _iso(x["t1"]), "result_r": x["r"], "status": "closed", "source": "backtest"} for x in r["taken"]]
     rep = compute(trades, lambda t: t["result_r"] * risk_money)
     syms = {t["symbol"] for t in trades}
-    rep |= {"pairs": [p for p in pairs if p in syms] + sorted(syms - set(pairs)), "usd_basis": {"risk_usd": round(risk_money, 2)}}
+    rep |= {"pairs": [p for p in pairs if p in syms] + sorted(syms - set(pairs)), "usd_basis": {"risk_usd": round(risk_money, 2)},
+            "usd_growth": round(r["final"] - dep, 2), "deposit": dep}
     return {"name": name, "metrics": metrics([x["r"] for x in r["taken"]]), "final": round(r["final"], 2), "return_pct": round((r["final"] / dep - 1) * 100, 2),
             "max_dd_pct": round(r["max_dd"] * 100, 2), "curve": r["curve"], "taken": len(r["taken"]), "signals": len(sigs)}, rep
 

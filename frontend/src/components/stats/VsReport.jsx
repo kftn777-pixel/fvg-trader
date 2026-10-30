@@ -16,7 +16,9 @@ export const VsReport = ({ strategies, at }) => {
     setS(null); setErr(""); setPair("");
     api.get(`/vstrat/report/${i}`).then((r) => setS(r.data)).catch((e) => setErr(errMsg(e)));
   }, [i, at]);
-  const sum = s ? Object.values(s.matrix).flatMap((row) => Object.values(row)).reduce((a, c) => a + (c.usd || 0), 0) : 0;
+  const fixedSum = s ? Object.values(s.matrix).flatMap((row) => Object.values(row)).reduce((a, c) => a + (c.usd || 0), 0) : 0;
+  const grow = !!(s?.compound && s.usd_growth != null);
+  const sum = grow ? s.usd_growth : fixedSum;
   return (
     <div className="space-y-4" data-testid="vs-report">
       <div className="flex flex-wrap items-center gap-3">
@@ -34,7 +36,7 @@ export const VsReport = ({ strategies, at }) => {
       {err && <div className="text-sm text-amber-300" data-testid="vs-report-empty">{err}</div>}
       {s && (
         <>
-          <StatTiles tot={s.total} p="vs-stat" last={<Metric testId="vs-stat-usd" label="Итог $" value={usd(sum)} sub={`риск ${s.usd_basis?.risk_usd} $ на сделку`} tone={sum >= 0 ? "text-emerald-400" : "text-red-400"} />} />
+          <StatTiles tot={s.total} p="vs-stat" last={<Metric testId="vs-stat-usd" label="Итог $" value={usd(sum)} sub={grow ? `с ростом баланса от ${Number(s.deposit).toLocaleString("ru-RU")} $` : `риск ${s.usd_basis?.risk_usd} $ на сделку`} tone={sum >= 0 ? "text-emerald-400" : "text-red-400"} />} />
           <Panel title="Тепловая карта · пара × стратегия · тестовая" testId="vs-heatmap-panel">
             <Heatmap matrix={s.matrix} pairs={s.pairs.filter((p) => Object.keys(s.matrix[p] || {}).some((k) => k !== "BO"))} onSelect={(p) => setPair(p === pair ? "" : p)} selected={pair} />
             <p className="text-[11px] text-neutral-600 mt-3">Только просмотр: клетки тестовой стратегии не отключаются и на основную не влияют. Пробои W в карте не показаны — они есть в срезе «По стратегии».</p>

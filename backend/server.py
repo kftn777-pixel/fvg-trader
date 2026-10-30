@@ -1887,7 +1887,22 @@ async def vstrat_report(i: int):
     rep = await vstrat.report(i) if i in (1, 2) else None
     if not rep:
         raise HTTPException(404, "отчёта ещё нет — нажмите «Пересчитать»")
-    return rep
+    return {**rep, "compound": await money_mod.compound_on()}
+
+
+class CompoundBody(BaseModel):
+    on: bool
+
+
+@api.get("/money/basis")
+async def money_basis():
+    return await money_mod.basis()
+
+
+@api.put("/money/compound")
+async def money_compound(body: CompoundBody):
+    await money_mod.set_compound(body.on)
+    return await money_mod.basis()
 
 
 @api.put("/vstrat/config")

@@ -27,7 +27,8 @@ async def app_url():
 
 
 async def _risk_usd():
-    return await atsim.deposit() * (await at.config())["risk_pct"] / 100
+    import money
+    return await money.current_risk()
 
 
 async def _combo(tr):

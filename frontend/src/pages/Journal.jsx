@@ -4,6 +4,7 @@ import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate
 import { Panel, StatusBadge, RValue } from "@/components/Primitives";
 import { TradeDrawer } from "@/components/TradeDrawer";
 import { MoneyCells, MONEY_HEADERS } from "@/components/journal/MoneyCells";
+import { CompoundToggle } from "@/components/journal/CompoundToggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const ALL = "__all";
@@ -42,6 +43,7 @@ export default function Journal() {
         <Filter testId="filter-strategy" value={f.strategy} onChange={set("strategy")} placeholder="Стратегия" options={STRATEGIES.map((s) => [s, STRATEGY_NAMES[s]])} />
         <Filter testId="filter-status" value={f.status} onChange={set("status")} placeholder="Статус" options={Object.entries(STATUS_RU)} />
         <Filter testId="filter-source" value={f.source} onChange={set("source")} placeholder="Источник" options={[["live", "live"], ["backtest", "backtest"], ["demo", "demo"]]} />
+        <CompoundToggle onChange={load} />
         <span className="ml-auto self-center font-mono text-xs text-neutral-500" data-testid="journal-count">{rows.length} записей</span>
       </div>
       <Panel testId="journal-table-panel" className="!p-0">

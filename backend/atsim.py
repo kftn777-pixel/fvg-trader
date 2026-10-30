@@ -333,8 +333,23 @@ async def run():
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
            "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
-    _cache.update(key=key, at=time.time(), res=res)
+    _cache.update(key=key, at=time.time(), res=res,
+                  aux={"risk": {x["id"]: x["risk"] for x in tk if x["src"] == "main"}, "dep": dep, "pct": c["risk_pct"],
+                       "ct": [_ts(p["t"]) for p in r["curve"]], "cb": [p["bal"] for p in r["curve"]]})
     return res
+
+
+async def risk_at():
+    """Risk $ of a backtest engine trade as in «Как в автоторговле»: taken → its risk at entry, else balance at the signal × risk %."""
+    await run()
+    a = _cache["aux"]
+
+    def f(t):
+        if t.get("id") in a["risk"]:
+            return a["risk"][t["id"]]
+        i = bisect_right(a["ct"], _ts(t["setup_time"]) + H4)
+        return (a["cb"][i - 1] if i else a["dep"]) * a["pct"] / 100
+    return f
 
 
 async def summary():
