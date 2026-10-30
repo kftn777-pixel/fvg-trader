@@ -371,3 +371,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Persistent H4 price store bt_prices (per tenant, background fill, stored closes never change) + datasync section "prices"; SETTINGS_KEYS add bt_deposit/bt_vision/bt_margin/exec_costs; fingerprint.bt summary to compare preview vs prod. bt_margin.manual ignores MT5 leverage.
 - Floating P&L = 0 for unfilled limits; margin series sampled every H4.
 - Tests: backend/tests/test_iter44_margin_guard.py (12 pass), iteration_44 frontend pass.
+
+## 2026-10 — «$ с ростом баланса» toggle
+- Setting usd_compound (default on, synced). Journal $ (money.enrich): backtest → risk at entry from atsim replay (atsim.risk_at), live → 1% of MT5 balance (anchored growth) else paper balance (bt_deposit grown by closed source=live trades). Broker-model (sim) lots scaled. Heatmap stays fixed risk. VsReport «Итог $» uses replay growth when on; close review gain_usd uses current risk.
+- API: GET /api/money/basis, PUT /api/money/compound. UI: journal/CompoundToggle.jsx. Tests: iteration_45 pass.

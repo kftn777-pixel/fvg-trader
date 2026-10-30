@@ -1,0 +1,28 @@
+{
+  "summary": "Tested «$ с ростом баланса» compound toggle end-to-end. Backend 5/5 pytest pass: /api/money/basis shape (paper, now 8059.24, start 10000, 31 live trades); OFF → every journal row basis 'fixed', risk_usd 100, calc sl_usd -100; ON → live rows basis 'paper', risk 83-86 $ (1% of paper balance at entry), usd = R × risk; backtest rows basis 'bt', risk grows over time (atsim curve starts 9900→…; recent bt trades ~800k $ risk since replay final is 78.9M $); /api/stats heatmap identical with toggle ON/OFF and usd_basis risk 100; /api/vstrat/report/1 has compound=true. Frontend: Journal toggle renders, ON text '1% от баланса на момент входа · живые: расчётный 8 059 $ (старт 10 000 $ + 31 закрытых живых)', labels '≈ % БАЛАНСА', Stop $ −83,06/−84,75; OFF text 'фиксированно 100 $ на сделку (10 000 $ × 1%)', labels '≈ R×РИСК', Stop $ −100,00; the table reloads on toggle. Statistics heatmap 'Прибыль $' tab still shows fixed-risk values with the basis text 'фиксированный риск 100 $'; atsim-guard block visible. Toggle left ON.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Journal filter bar", "issues": ["With toggle ON the long basis text makes the bar wrap, so '500 записей' (journal-count) drops to a separate line. The layout shifts on every toggle; consider truncating the text or moving it to a tooltip."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter45_compound.py", "/app/test_reports/pytest/iter45.xml"],
+  "action_items": [
+    "Optional UX: backtest compounding produces very large per-trade $ in the journal (risk ~800 000 $ per trade on recent backtest rows; atsim final 78.9M $ from 10k). This is mathematically consistent with «Как в автоторговле», but consider surfacing it (e.g. tooltip or balance column) so users are not confused.",
+    "Optional: fix the journal filter-bar wrap when the compound text is long."
+  ],
+  "critical_code_review_comments": [
+    "money.enrich → risk_fn → atsim.risk_at() calls atsim.run() on every journal load. It is cached for 120 s, but a cache miss runs the full replay inside the /api/trades request.",
+    "compound_on() defaults to True when the setting is missing. This matches the user's request, but it changes existing installs silently.",
+    "Live balance growth is ordered by closed_time but looked up by setup_time (bisect_left). An open trade entering before an earlier trade closed correctly excludes it; behaviour looks intended.",
+    "Test file note: pytest must be run from /app/backend (conftest imports backend modules; pytest.ini adds -n xdist)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter45_compound.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. Only usd_compound was toggled OFF/ON; final state is ON.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && REACT_APP_BACKEND_URL=... python -m pytest tests/test_iter45_compound.py. The test fixture teardown sets compound ON. /api/trades returns newest-first (limit ≤5000), so the oldest backtest trades (from 2020) are not in a 5000-row slice; the atsim curve confirms the start at ~100 $ risk."
+}
