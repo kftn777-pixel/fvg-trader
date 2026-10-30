@@ -7,11 +7,14 @@
 //|     (candle source «MetaTrader 5» in Settings).                   |
 //| v4: swap spec + average commission per lot from deal history      |
 //|     (backtest costs), feed errors reported to the app.            |
+//| v5: exact margin for the Margin Call guard — margin of every      |
+//|     position / limit (pm=) and of a new order before it is sent   |
+//|     (CHECK -> report «margin»), both via OrderCalcMargin.         |
 //| Сервис > Настройки > Советники > Разрешить WebRequest для:        |
 //|   {{HOST}}                                                         |
 //+------------------------------------------------------------------+
 #property strict
-#property version "4.00"
+#property version "5.00"
 #include <Trade/Trade.mqh>
 
 input string InpUrl      = "{{URL}}";
@@ -37,7 +40,7 @@ int OnInit()
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpSlippage);
    EventSetTimer(MathMax(2, InpPollSec));
-   Print("FVG MT5 bridge v4 started: ", InpUrl);
+   Print("FVG MT5 bridge v5 started: ", InpUrl);
    ShowStatus();
    return(INIT_SUCCEEDED);
 }
@@ -72,7 +75,7 @@ bool AlgoAllowed()
 void ShowStatus()
 {
    string kind = AccountKind() == "demo" ? "ДЕМО" : (AccountKind() == "real" ? "РЕАЛЬНЫЙ" : "конкурс");
-   Comment("FVG MT5 Bridge v4 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
+   Comment("FVG MT5 Bridge v5 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
            "Связь с приложением: ", gConn, " · последний опрос ", gLastPoll, "\n",
            "Алготорговля: ", (AlgoAllowed() ? "включена" : "ВЫКЛЮЧЕНА — нажмите «Алготорговля» на панели"), "\n",
            "Стоп всё: ", (gHalted ? "ДА" : "нет"), " · риск ", DoubleToString(gRisk, 2), "% · макс. сделок ", gMaxOpen, "\n",
@@ -152,6 +155,45 @@ double Lots(string sym, double entry, double sl)
    double lots = MathFloor(risk / (dist / ts * tv) / step) * step;
    if(lots < mn) return 0;
    return MathMin(lots, mx);
+}
+
+// Exact margin of our positions and pending orders: "oid:margin," (Margin Call guard, v5).
+string PosMargins()
+{
+   string s = "";
+   double m = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      ENUM_ORDER_TYPE t = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(OrderCalcMargin(t, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME), PositionGetDouble(POSITION_PRICE_OPEN), m))
+         s += UrlEncode(PositionGetString(POSITION_COMMENT)) + ":" + DoubleToString(m, 2) + ",";
+   }
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      if(OrderGetTicket(i) == 0 || OrderGetInteger(ORDER_MAGIC) != InpMagic) continue;
+      long ot = OrderGetInteger(ORDER_TYPE);
+      ENUM_ORDER_TYPE t = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_BUY_STOP || ot == ORDER_TYPE_BUY_STOP_LIMIT) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(OrderCalcMargin(t, OrderGetString(ORDER_SYMBOL), OrderGetDouble(ORDER_VOLUME_CURRENT), OrderGetDouble(ORDER_PRICE_OPEN), m))
+         s += UrlEncode(OrderGetString(ORDER_COMMENT)) + ":" + DoubleToString(m, 2) + ",";
+   }
+   return s;
+}
+
+// CHECK|oid|symbol|dir|type|entry|sl -> lot as in DoOrder and its exact margin (−1 when the broker cannot calculate it).
+void DoCheck(string &f[])
+{
+   string oid = f[1], sym = f[2], dir = f[3], typ = f[4];
+   double entry = StringToDouble(f[5]), sl = StringToDouble(f[6]), m = -1;
+   if(!SymbolSelect(sym, true)) { Report(oid, "margin", "", 0, 0, "-1"); return; }
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   sl = NormalizeDouble(sl, dg); entry = NormalizeDouble(entry, dg);
+   double px = dir == "long" ? SymbolInfoDouble(sym, SYMBOL_ASK) : SymbolInfoDouble(sym, SYMBOL_BID);
+   double prc = typ == "market" ? px : entry;
+   double lots = Lots(sym, prc, sl);
+   if(lots <= 0) m = 0;
+   else if(!OrderCalcMargin(dir == "long" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, sym, lots, prc, m)) m = -1;
+   Report(oid, "margin", "", prc, lots, DoubleToString(m, 2));
 }
 
 void DoOrder(string &f[])
@@ -429,12 +471,12 @@ void OnTimer()
    bool dd = DailyLossHit();
    string url = InpUrl + "/api/ea/poll?token=" + UrlEncode(InpToken) + "&account=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) +
                 "&balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "&equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) +
-                "&dd=" + (dd ? "1" : "0") + "&ver=4&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
+                "&dd=" + (dd ? "1" : "0") + "&ver=5&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
                 "&mc=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 1) + "&so=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 1) +
                 "&somode=" + IntegerToString(AccountInfoInteger(ACCOUNT_MARGIN_SO_MODE)) + "&margin=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 2) +
-                "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders();
+                "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders() + "&pm=" + PosMargins();
    string resp = Http("GET", url, "");
    if(resp == "") { ShowStatus(); return; }
    gConn = "OK";
@@ -449,6 +491,7 @@ void OnTimer()
       if(k < 2) continue;
       if(f[0] == "CFG" && k >= 5) { gRisk = StringToDouble(f[1]); gMaxOpen = (int)StringToInteger(f[2]); gDailyLoss = StringToDouble(f[3]); gHalted = f[4] == "1"; }
       else if(f[0] == "ORDER" && k >= 8) DoOrder(f);
+      else if(f[0] == "CHECK" && k >= 7) DoCheck(f);
       else if(f[0] == "MANAGE" && k >= 3) Manage(f[1], StringToDouble(f[2]));
       else if(f[0] == "CMD" && k >= 4)
       {

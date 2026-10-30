@@ -247,7 +247,8 @@ async def _wallet(cfg):
     res = await call(cfg, "GET", "/v5/account/wallet-balance", {"accountType": "UNIFIED"})
     a = (res.get("list") or [{}])[0]
     return {"balance": float(a.get("totalWalletBalance") or 0), "equity": float(a.get("totalEquity") or 0),
-            "available": float(a.get("totalAvailableBalance") or 0)}
+            "available": float(a.get("totalAvailableBalance") or 0), "im": float(a.get("totalInitialMargin") or 0),
+            "mm": float(a.get("totalMaintenanceMargin") or 0)}
 
 
 async def _state(**kw):
@@ -322,6 +323,9 @@ async def place(cfg, o, equity, active_syms):
     qty = _q(equity * (await at.config())["risk_pct"] / 100 / risk, sp["step"])
     if Decimal(qty) < Decimal(sp["min"]):
         return await _reject(o, f"объём {qty} меньше минимального {sp['min']} — увеличьте риск или депозит")
+    import live_guard
+    if await live_guard.check_order("bybit", o, float(qty) * entry / float(cfg.get("leverage") or 1)) != "send":
+        return None
     await _leverage(cfg, sym, sp)
     body = {"category": "linear", "symbol": sym, "side": "Buy" if long_ else "Sell", "orderType": "Market" if o["type"] == "market" else "Limit",
             "qty": qty, "positionIdx": 0, "orderLinkId": o["oid"], "tpslMode": "Full", "takeProfit": _px(tp, sp["tick"]),
@@ -460,6 +464,23 @@ async def commands(cfg, pos):
         await at._cmd_done(cmd["id"], cmd["action"], who="Bybit")
 
 
+async def _guard(cfg, pos):
+    """Initial margin of every Bybit order (pm) for the Margin Call guard, then its sweep (warning / closing the worst)."""
+    import live_guard
+    lev, pm = float(cfg.get("leverage") or 1), {}
+    async for o in db.ea_orders.find({"bybit": True, "status": {"$in": ["placed", "filled"]}}, {"_id": 0, "oid": 1, "status": 1, "bybit_symbol": 1, "lots": 1, "b_entry": 1}):
+        p = pos.get(o.get("bybit_symbol")) or {}
+        if o["status"] == "filled" and p.get("positionIM"):
+            pm[o["oid"]] = float(p["positionIM"])
+        elif o.get("lots") and o.get("b_entry"):
+            pm[o["oid"]] = o["lots"] * o["b_entry"] / lev
+    await _state(pm=pm)
+    try:
+        await live_guard.sweep("bybit")
+    except Exception as e:  # noqa: BLE001
+        log.warning("bybit margin guard: %s", e)
+
+
 async def _queue(cfg, c, equity, dd):
     active = {o.get("bybit_symbol") async for o in db.ea_orders.find({"bybit": True, "status": {"$in": LIVE}}, {"bybit_symbol": 1})}
     async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}).sort("created_at", 1):
@@ -503,6 +524,7 @@ async def tick():
             await _margin(cfg, st)
             pos = await reconcile(cfg)
             await commands(cfg, pos)
+            await _guard(cfg, pos)
             await at.cancel_stale_tests("связи с Bybit")
             if not c["halted"]:
                 await _queue(cfg, c, w["equity"], st["dd_halt"])

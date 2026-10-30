@@ -15,7 +15,7 @@ DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5,
            "pair_mode": "block", "skip_alerts": True}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 4
+EA_VERSION = 5
 REVERSE_WAIT_S = 15 * 60
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
         "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5", "margin_guard": "защита маржи: мал запас до Margin Call"}
@@ -296,15 +296,29 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
         await db.ea_orders.update_one({"oid": x, "status": "placed"}, {"$set": {"status": "filled"}, "$push": {"events": {"at": now_iso(), "status": "filled", "note": "лимитка исполнена — в позиции"}}})
     try:
         import live_guard
-        await live_guard.sweep()
+        await live_guard.sweep("mt5")
+        exact = (await live_guard.cfg()) is not None and int((info or {}).get("ver") or 0) >= live_guard.EXACT_VER
     except Exception as e:  # noqa: BLE001
         log.warning("margin guard: %s", e)
+        exact = False
     lines = [f"CFG|{c['risk_pct']}|{c['max_open']}|{c['daily_loss_pct']}|{1 if c['halted'] else 0}"]
     me = tenant.me()
     if not c["halted"] and (not me or me["active"]):
-        async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}):
+        approved, now_ts = 0.0, datetime.now(timezone.utc).timestamp()
+        async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}).sort("created_at", 1):
             if (not c["enabled"] and o["source"] != "test") or await waiting(o):
                 continue
+            if exact and o["source"] != "test" and not o.get("guard_ok"):
+                if o.get("margin_exact") is None:
+                    if now_ts - (o.get("check_at") or 0) > 60:
+                        lines.append("|".join(["CHECK", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"])]))
+                        await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"check_at": now_ts}})
+                    continue
+                need = o["margin_exact"] if o["margin_exact"] >= 0 else None
+                verdict = await live_guard.check_order("mt5", o, need, approved)
+                if verdict != "send":
+                    continue
+                approved += need or 0
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
     async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "be_at": 1}):
@@ -359,6 +373,11 @@ async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note="", pr
         return True
     if status == "closed":
         await _closed(oid, ticket, price, profit, open_price, reason, deal)
+        return True
+    if status == "margin":
+        m = float(note) if note.replace(".", "", 1).replace("-", "", 1).isdigit() else -1.0
+        await db.ea_orders.update_one({"oid": oid, "status": "queued"}, {"$set": {"margin_exact": m, "lots_plan": lots}, "$push": {"events": {
+            "at": now_iso(), "status": "queued", "note": f"советник посчитал маржу: {m:,.2f} на {lots:g} лот" if m >= 0 else "советник не смог посчитать маржу — оценка"}}})
         return True
     extra = {k: v for k, v in (("ticket", ticket), ("fill_price", price), ("lots", lots)) if v}
     if status == "rejected":

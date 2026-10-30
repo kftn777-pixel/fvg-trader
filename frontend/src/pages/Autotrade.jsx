@@ -134,7 +134,7 @@ export default function Autotrade() {
         <div className="border border-[#262626] p-4">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-2">Советник для MT5</div>
           <a data-testid="at-download-ea" href={`${API}/api/autotrade/ea.mq5?url=${encodeURIComponent(API)}`} className="inline-flex items-center gap-2 h-9 px-3 text-sm border border-[#3b82f6]/60 text-sky-300 hover:border-sky-400"><Download className="w-4 h-4" />Скачать FVG_MT5_Bridge.mq5</a>
-          <div className="text-xs text-neutral-500 mt-2">Версия 4: любой брокер, список символов, свечи, свопы и комиссия за лот для бэктеста — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
+          <div className="text-xs text-neutral-500 mt-2">Версия 5: любой брокер, список символов, свечи, свопы и комиссия за лот для бэктеста, точная маржа для защиты от Margin Call — если советник стоял раньше, скачайте и скомпилируйте заново. Адрес и ключ уже вписаны. <button data-testid="at-new-token" className="underline hover:text-white" onClick={() => act(() => api.post("/autotrade/token"), "Новый ключ создан — скачайте EA заново")}>Сменить ключ</button></div>
         </div>
         )}
       </div>
@@ -199,7 +199,7 @@ export default function Autotrade() {
           </div>
         </div>
       </Panel>
-      {!bb && <LiveGuard />}
+      <LiveGuard />
       {!bb && <Panel title="Как подключить" testId="at-howto">
         <ol className="text-sm text-neutral-400 space-y-1 list-decimal pl-5 max-w-4xl">
           <li>Откройте демо-счёт у любого MT5-брокера (например, Bybit MT5 TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>

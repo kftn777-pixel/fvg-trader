@@ -1806,9 +1806,11 @@ async def _token_user(kind, token):
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
                   ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
                   open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0, ferr: str = "",
-                  mc: Optional[float] = None, so: Optional[float] = None, somode: int = -1, margin: Optional[float] = None):
+                  mc: Optional[float] = None, so: Optional[float] = None, somode: int = -1, margin: Optional[float] = None, pm: str = ""):
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300], "off": off,
             "feed_err": ferr[:300], **({"mc_level": mc, "so_level": so, "so_mode": somode, "margin_used": margin} if mc is not None else {})}
+    if ver >= 5:
+        info["pm"] = {a: float(b) for a, _, b in (x.partition(":") for x in pm.split(",") if ":" in x) if b.replace(".", "", 1).isdigit()}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:

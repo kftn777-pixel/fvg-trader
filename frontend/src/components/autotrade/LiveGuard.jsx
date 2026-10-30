@@ -7,12 +7,23 @@ import { GuardControls } from "@/components/stats/MarginGuard";
 const KIND = { skip: ["пропуск", "text-amber-300"], close: ["закрыта", "text-red-300"], replace: ["замена", "text-sky-300"] };
 const num = (v) => Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 0 });
 
-const Live = ({ l, pct }) => !l
-  ? <p className="text-xs text-amber-300" data-testid="at-guard-nodata">Нет свежих данных от советника MT5 — пока он не на связи, сигналы уходят без проверки маржи.</p>
+const WHO = { mt5: "советника MT5", bybit: "Bybit" };
+
+const Exact = ({ g }) => (
+  <div className="text-[11px] font-mono" data-testid="at-guard-exact">
+    {g.executor === "bybit" ? <span className="text-emerald-400">Маржа: начальная маржа счёта Bybit, новый ордер — объём × цена ÷ плечо</span>
+      : g.exact_mt5 ? <span className="text-emerald-400">Маржа точная: советник v5 считает её у брокера перед каждым ордером</span>
+        : <span className="text-amber-300">Советник старше v5 — маржа новых ордеров оценивается по риску и стопу. Скачайте советник заново для точного расчёта.</span>}
+    <span className="text-neutral-500"> · предупреждение в Telegram при запасе ниже {g.warn_at}%</span>
+  </div>
+);
+
+const Live = ({ l, pct, warn, ex }) => !l
+  ? <p className="text-xs text-amber-300" data-testid="at-guard-nodata">Нет свежих данных от {WHO[ex] || "счёта"} — пока связи нет, сигналы уходят без проверки маржи.</p>
   : (
     <div className="font-mono text-xs text-neutral-300" data-testid="at-guard-live">
-      Сейчас на счёте: запас до Margin Call <span className={l.dist < pct ? "text-red-400 font-semibold" : "text-emerald-400 font-semibold"} data-testid="at-guard-dist">{l.dist}%</span>
-      <span className="text-neutral-500"> · эквити {num(l.equity)} {l.cur} · маржа {num(l.used)} · уровень маржи {l.level ?? "—"}% · MC {l.mc}% · плечо 1:{l.lev}</span>
+      Сейчас на счёте: запас до Margin Call <span className={l.dist < pct ? "text-red-400 font-semibold" : l.dist < warn ? "text-amber-300 font-semibold" : "text-emerald-400 font-semibold"} data-testid="at-guard-dist">{l.dist}%</span>
+      <span className="text-neutral-500"> · эквити {num(l.equity)} {l.cur} · маржа {num(l.used)} · уровень маржи {l.level ?? "—"}% · MC {l.mc}% · плечо {ex === "bybit" ? `${l.lev}x` : `1:${l.lev}`}</span>
     </div>
   );
 
@@ -42,10 +53,11 @@ export const LiveGuard = () => {
     <Panel title="Защита от Margin Call" testId="at-guard">
       <div className="space-y-3">
         <GuardControls cfg={g.cfg} save={save} />
-        <Live l={g.live} pct={g.pct} />
-        <p className="text-[11px] text-neutral-600">Одна настройка с бэктестом (Статистика → «Учитывать маржу»). Проверка при каждом опросе советника MT5: «Не брать новые» — сигнал не отправляется,
+        <Live l={g.live} pct={g.pct} warn={g.warn_at} ex={g.executor} />
+        {g.on && <Exact g={g} />}
+        <p className="text-[11px] text-neutral-600">Одна настройка с бэктестом (Статистика → «Учитывать маржу»). Проверка при каждом опросе счёта (MT5 или Bybit): «Не брать новые» — сигнал не отправляется,
           если после входа запас упал бы ниже порога; «Закрывать худшие» — ещё и закрывает позиции (лимитки снимает), первыми — с меньшей суммой R пары и стратегии за весь бэктест;
-          «Заменять худшие» — вдобавок закрывает худшие ради нового сигнала с лучшей статистикой. Маржа новых ордеров оценивается по риску и стопу. Каждое срабатывание — сообщением в Telegram. Для Bybit пока не действует.</p>
+          «Заменять худшие» — вдобавок закрывает худшие ради нового сигнала с лучшей статистикой. Когда запас опускается ниже порога + 10 пунктов, приходит одно предупреждение в Telegram (повтор — после восстановления). Каждое срабатывание защиты — тоже сообщением.</p>
         <Log rows={g.log} />
       </div>
     </Panel>
