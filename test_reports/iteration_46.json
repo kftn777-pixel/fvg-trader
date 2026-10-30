@@ -1,0 +1,21 @@
+{
+  "summary": "Tested the live Margin Call guard for MT5 autotrade. The backend checks all passed: /tmp/lg_test.py covers skip/close/replace; the new pytest covers GET /api/autotrade/guard and settings shared with /api/atsim; the iter44 regression suite passed too, 18 of 18. Frontend /autotrade passed: the at-guard panel renders GuardControls; the toggle, mode buttons and pct input save to bt_margin and match GET /api/atsim margin.cfg; at-guard-nodata shows without EA data; at-guard-live/at-guard-dist show with a simulated fresh ea_state (distance in red below the threshold); the log shows at-guard-log-empty when empty and at-guard-log rows when filled. Stats regression passed: atsim-margin and atsim-guard render and match the guard settings saved on /autotrade. journal-compound-toggle renders. No bugs found.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "live_guard.snapshot", "issue": "The estimated margin of queued/confirm/sent orders is added to 'used'. In preview, 15 stale queued orders raised used from 7000 to 12771. sweep() can then close filled positions because of pending orders, but it never cancels queued ones, since only placed/filled are ranked. This is mostly a design note: in real use, entry() keeps the reserve at or above the threshold."},
+    {"endpoint": "GET /api/autotrade/guard (guest)", "issue": "Guests get 200 with equity/margin values (showcase read-only mode, consistent with /autotrade/state). This is expected; noted for awareness only."}
+  ]},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter46_live_guard.py", "/app/backend/tests/test_iter44_margin_guard.py", "/app/test_reports/pytest/iter46.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "live_guard.snapshot: datetime.fromisoformat(ea['at']) on a naive timestamp would raise TypeError and cause a 500 on /autotrade/guard. poll() writes tz-aware timestamps, so this is low risk; consider forcing a timezone.",
+    "/tmp/lg_test.py cleanup runs guard_log.delete_many({}) and wipes the whole real log. Do not ship it or run it against prod data.",
+    "_enqueue: kind_key is '' for sources other than main/bo, so the score lookup falls back to 0R."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter46_live_guard.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created a temporary ea_state {_id:'ea'} and one guard_log doc for testing; both deleted afterwards. bt_margin restored to {on:true, lev:100, mc:100, manual:false, guard:false, guard_pct:30, guard_mode:'close'}. /api/ea/poll was never called.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use test_iter46_live_guard.py with -n 1 (pytest.ini adds xdist). It upserts and deletes ea_state directly in Mongo using DB_NAME from backend/.env. The only other ea_state doc is _id 'bybit'. Guests can GET read endpoints (admin showcase)."
+}

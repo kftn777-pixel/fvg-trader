@@ -375,3 +375,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## 2026-10 — «$ с ростом баланса» toggle
 - Setting usd_compound (default on, synced). Journal $ (money.enrich): backtest → risk at entry from atsim replay (atsim.risk_at), live → 1% of MT5 balance (anchored growth) else paper balance (bt_deposit grown by closed source=live trades). Broker-model (sim) lots scaled. Heatmap stays fixed risk. VsReport «Итог $» uses replay growth when on; close review gain_usd uses current risk.
 - API: GET /api/money/basis, PUT /api/money/compound. UI: journal/CompoundToggle.jsx. Tests: iteration_45 pass.
+
+## 2026-10 — Live Margin Call guard (MT5)
+- live_guard.py: same switch/threshold/mode as backtest (bt_margin.guard*). Reserve = (equity − used×MC)/equity from EA poll (equity, margin_used) + estimated margin of queued/sent/limit orders. Entry check in autotrade._enqueue (skip → ea_orders skipped reason margin_guard; replace → closes worse-scored orders, new order waits via 'after'). sweep() on every EA poll (close/replace): closes/cancels worst (atsim.scores = total R src|symbol|kind) until restored; Telegram notice; guard_log collection.
+- API GET /api/autotrade/guard; UI components/autotrade/LiveGuard.jsx on /autotrade (MT5 only). Tests: iteration_46 pass, /tmp/lg_test.py.

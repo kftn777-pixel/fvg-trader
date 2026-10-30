@@ -58,7 +58,7 @@ async def _ranked(orders, below=None):
     score = await atsim.scores()
     out = []
     for o in orders:
-        if o["closing"] or o["status"] not in ("placed", "filled"):
+        if o["closing"] or o["status"] == "sent":
             continue
         o["score"] = round(score.get(f"{o['source']}|{o['app_symbol']}|{await _kind(o)}", 0), 2)
         if below is None or o["score"] < below:
@@ -77,12 +77,15 @@ def _plan(xs, eq, u, mc, pct):
 
 
 async def _close(plan, why, d, pct):
-    from autotrade import _base
+    from autotrade import _base, _set
     for o in plan:
         note = f"защита маржи: запас до Margin Call {d:.1f}% ниже порога {pct:g}% — {why} (сумма R связки {o['score']:+g}R)"
-        await db.ea_commands.insert_one({"id": new_id(), "oid": o["oid"], "action": "close" if o["status"] == "filled" else "cancel",
-                                         "status": "new", "note": note, "at": now_iso()})
-        await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"guard": why}, "$push": {"events": {"at": now_iso(), "status": o["status"], "note": note}}})
+        if o["status"] in ("queued", "confirm"):
+            await _set(o["oid"], "cancelled", note)
+        else:
+            await db.ea_commands.insert_one({"id": new_id(), "oid": o["oid"], "action": "close" if o["status"] == "filled" else "cancel",
+                                             "status": "new", "note": note, "at": now_iso()})
+            await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"guard": why}, "$push": {"events": {"at": now_iso(), "status": o["status"], "note": note}}})
         await db.guard_log.insert_one({"at": now_iso(), "kind": "replace" if "замена" in why else "close", "symbol": _base(o["app_symbol"]),
                                        "source": o["source"], "dir": o["direction"], "score": o["score"], "dist": round(d, 1), "note": note})
 
