@@ -18,7 +18,7 @@ MSK = ZoneInfo("Europe/Moscow")
 EA_VERSION = 4
 REVERSE_WAIT_S = 15 * 60
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
-        "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5"}
+        "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5", "margin_guard": "защита маржи: мал запас до Margin Call"}
 BUSY = {"queued": "в очереди", "confirm": "ждёт подтверждения", "sent": "отправлен", "placed": "лимитка", "filled": "в позиции"}
 SRC_RU = {"main": "движок", "bo": "пробой W"}
 DIR_RU = {"long": "лонг", "short": "шорт"}
@@ -133,13 +133,21 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
         if not test:
             await _log(source, ref, app_sym, "max_open", f"лимит открытых сделок {c['max_open']}" + (" — разворот не выполнен" if busy else ""))
         return None
-    after = await _reverse(busy, source, app_sym, direction) if busy else []
+    kind_key = name if source == "bo" else ((await db.trades.find_one({"id": ref}, {"strategy": 1})) or {}).get("strategy", "") if source == "main" else ""
+    freed = []
+    if not test and c["executor"] == "mt5":
+        import live_guard
+        ok, freed, note = await live_guard.entry(source, app_sym, kind_key, entry, sl, {o["oid"] for o in busy})
+        if not ok:
+            await _log(source, ref, app_sym, "margin_guard", note)
+            return None
+    after = (await _reverse(busy, source, app_sym, direction) if busy else []) + freed
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
-         "created_at": now_iso(), "after": after,
-         "events": [{"at": now_iso(), "status": "queued", "note": "в очереди — ждёт закрытия прежней сделки (разворот)" if after else "в очереди"}]}
+         "created_at": now_iso(), "after": after, "kind": kind_key,
+         "events": [{"at": now_iso(), "status": "queued", "note": "в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
 
@@ -286,6 +294,11 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
                 await _set(o["oid"], "closed", "позиции больше нет в терминале", closed_at=now_iso())
     for x in pos:
         await db.ea_orders.update_one({"oid": x, "status": "placed"}, {"$set": {"status": "filled"}, "$push": {"events": {"at": now_iso(), "status": "filled", "note": "лимитка исполнена — в позиции"}}})
+    try:
+        import live_guard
+        await live_guard.sweep()
+    except Exception as e:  # noqa: BLE001
+        log.warning("margin guard: %s", e)
     lines = [f"CFG|{c['risk_pct']}|{c['max_open']}|{c['daily_loss_pct']}|{1 if c['halted'] else 0}"]
     me = tenant.me()
     if not c["halted"] and (not me or me["active"]):

@@ -1975,6 +1975,12 @@ async def autotrade_state():
     return await autotrade.state()
 
 
+@api.get("/autotrade/guard")
+async def autotrade_guard():
+    import live_guard
+    return await live_guard.status()
+
+
 @api.put("/autotrade/config")
 async def autotrade_cfg(body: AutoCfg):
     patch = {k: v for k, v in body.model_dump().items() if v is not None}

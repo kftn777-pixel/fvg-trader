@@ -333,10 +333,19 @@ async def run():
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
            "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
+    score = {}
+    for x in sigs:
+        score[_key(x)] = score.get(_key(x), 0) + (x["r"] or 0)
     _cache.update(key=key, at=time.time(), res=res,
-                  aux={"risk": {x["id"]: x["risk"] for x in tk if x["src"] == "main"}, "dep": dep, "pct": c["risk_pct"],
+                  aux={"risk": {x["id"]: x["risk"] for x in tk if x["src"] == "main"}, "dep": dep, "pct": c["risk_pct"], "score": score,
                        "ct": [_ts(p["t"]) for p in r["curve"]], "cb": [p["bal"] for p in r["curve"]]})
     return res
+
+
+async def scores():
+    """Total R of every pair+strategy (src|symbol|kind) over the whole backtest — the margin guard closes the lowest first."""
+    await run()
+    return _cache["aux"]["score"]
 
 
 async def risk_at():

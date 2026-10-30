@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Download, OctagonX, Play, X } from "lucide-react";
 import { EaConnect } from "@/components/autotrade/EaConnect";
 import { BybitPanel, ConfirmBanner } from "@/components/autotrade/BybitPanel";
+import { LiveGuard } from "@/components/autotrade/LiveGuard";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
@@ -198,6 +199,7 @@ export default function Autotrade() {
           </div>
         </div>
       </Panel>
+      {!bb && <LiveGuard />}
       {!bb && <Panel title="Как подключить" testId="at-howto">
         <ol className="text-sm text-neutral-400 space-y-1 list-decimal pl-5 max-w-4xl">
           <li>Откройте демо-счёт у любого MT5-брокера (например, Bybit MT5 TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>
