@@ -379,3 +379,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## 2026-10 — Live Margin Call guard (MT5)
 - live_guard.py: same switch/threshold/mode as backtest (bt_margin.guard*). Reserve = (equity − used×MC)/equity from EA poll (equity, margin_used) + estimated margin of queued/sent/limit orders. Entry check in autotrade._enqueue (skip → ea_orders skipped reason margin_guard; replace → closes worse-scored orders, new order waits via 'after'). sweep() on every EA poll (close/replace): closes/cancels worst (atsim.scores = total R src|symbol|kind) until restored; Telegram notice; guard_log collection.
 - API GET /api/autotrade/guard; UI components/autotrade/LiveGuard.jsx on /autotrade (MT5 only). Tests: iteration_46 pass, /tmp/lg_test.py.
+
+## 2026-10 — Guard v5: early warning, Bybit, exact MT5 margin
+- live_guard: per-executor snapshot (MT5: ACCOUNT_MARGIN + pm exact shares; Bybit: totalInitialMargin incl. open limits, pm = positionIM / qty×price÷lev). Telegram warning once at reserve < pct+10 (reset ≥ pct+12, ea_state.guard_warn). Sweep counts only sent orders (not queued).
+- MT5 EA v5 (EA_VERSION=5): poll &pm=oid:margin; server sends CHECK|oid|sym|dir|type|entry|sl, EA reports status=margin (lots, note=margin) → poll decides via live_guard.check_order (send/skip/wait). Old EA → estimate at enqueue.
+- Bybit: place() → check_order with exact need; tick → _guard (pm + sweep). Test script backend/tests/manual_live_guard_v5.py (iteration_47 pass).

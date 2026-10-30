@@ -27,6 +27,7 @@ async def main():
     held = [o["oid"] async for o in db.ea_orders.find({"status": "queued", T: {"$ne": True}}, {"oid": 1})]
     await db.ea_orders.update_many({"oid": {"$in": held}}, {"$set": {"status": "queued_hold"}})
     en0 = c["enabled"]
+    t0 = now_iso()
     try:
         await at.save({"enabled": True, "executor": "mt5"})
         c = await at.config()
@@ -76,7 +77,7 @@ async def main():
     finally:
         await db.ea_orders.delete_many({T: True})
         await db.ea_commands.delete_many({"oid": {"$in": ["p1", "q1", "q2", "b1", "b2"]}})
-        await db.guard_log.delete_many({})
+        await db.guard_log.delete_many({"at": {"$gte": t0}})
         await db.ea_orders.update_many({"oid": {"$in": held}}, {"$set": {"status": "queued"}})
         await at.save({"enabled": en0, "executor": "mt5"})
         await save_settings({"bt_margin": old})

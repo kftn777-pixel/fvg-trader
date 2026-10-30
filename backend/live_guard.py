@@ -236,5 +236,6 @@ async def status():
     log += [{"at": s["events"][-1]["at"], "kind": "skip", "symbol": s["app_symbol"], "source": s["source"], "note": s["events"][-1]["note"]} for s in skips]
     return {"on": bool(mg.get("on") and mg.get("guard")), "pct": mg.get("guard_pct"), "mode": mg.get("guard_mode"), "mode_ru": atsim.GUARD_MODES.get(mg.get("guard_mode"), ""),
             "margin_on": bool(mg.get("on")), "executor": ex, "warn_at": float(mg.get("guard_pct") or 0) + WARN_PTS, "exact_mt5": await exact_mt5(),
+            "ea_seen": bool(await db.ea_state.find_one({"_id": "ea", "at": {"$exists": True}}, {"_id": 1})),
             "live": live, "log": sorted(log, key=lambda x: x["at"], reverse=True)[:20],
             "cfg": {k: mg[k] for k in ("on", "manual", "guard", "guard_pct", "guard_mode")} | {"lev": raw.get("lev", 100.0), "mc": raw.get("mc", 100.0)}}

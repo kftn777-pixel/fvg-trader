@@ -1,0 +1,35 @@
+{
+  "summary": "Live Margin Call guard v5 (MT5 exact margin via CHECK/margin report, Bybit guard, Telegram early warning). manual_live_guard_v5.py: all 12 steps printed expected output (2 CHECK only, 3 ORDER after margin report, 4 skipped margin_guard '... — точно', 6 warn True at 35%, 7 close p1, 8 warn reset False, 9 bybit send, 10 bybit skip skipped, 11 bybit sweep closes b1). New pytest (5/5): /api/autotrade/guard fields executor/warn_at(=pct+10, checked 30->40 and 25->35)/exact_mt5/live.exact+warned; EA download v5 (version 5.00, PosMargins, DoCheck, CHECK handler, &ver=5, &pm=); POST /api/ea/report status=margin stores margin_exact+lots_plan with status unchanged, non-numeric note gives -1, bad token gives 401/403. UI: at-guard-exact renders with guard ON ('Советник старше v5 ... · предупреждение в Telegram при запасе ниже 40%'), at-guard-nodata mentions 'советника MT5', download hint contains 'Версия 5'. Regression: atsim-guard on /stats and journal-compound-toggle on /journal render.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tests/manual_live_guard_v5.py", "issue": "The finally block runs db.guard_log.delete_many({}), which wipes the whole guard log, real entries included, not only the test ones. Only TEST/_lg3 entries should be deleted."},
+      {"endpoint": "MQL5 PosMargins", "issue": "The pm key is the position/order COMMENT. Some brokers rewrite or cut comments (for example adding '[sl]', '[tp 1.2]', or a 31-char limit), so pm would silently miss that oid and the code would fall back to the proportional estimate. Using a ticket->oid map, which the EA may already have, would be more robust."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/autotrade at-guard", "issues": ["With no EA ever connected (no ea_state 'ea' doc), exact_mt5=false shows the amber 'Советник старше v5 …' message. That is misleading: there is no EA at all. Show a neutral text ('после подключения советника v5 маржа будет точной') instead.", "The long help paragraph uses text-neutral-600 on a near-black background, so contrast is low."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter47_live_guard_v5.py", "/app/backend/tests/manual_live_guard_v5.py", "/app/test_reports/pytest/iter47.xml"],
+  "action_items": [
+    "Optional: make the guard_log cleanup in manual_live_guard_v5.py delete only test entries",
+    "Optional: show a different at-guard-exact text when no MT5 EA has ever connected",
+    "Optional: consider a ticket-based pm mapping in EA v5 to cope with brokers that change comments"
+  ],
+  "critical_code_review_comments": [
+    "live_guard.snapshot: filled orders without pm get base minus known pm, shared in proportion to the estimate. Correct, but with pm missing because a comment was altered, exactness is lost silently.",
+    "poll(): exact gates CHECK on guard ON and ver>=5. With the guard OFF, v5 EAs get ORDER directly. OK.",
+    "report(status=margin) only updates status=queued orders. Correct and idempotent."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter47_live_guard_v5.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None persistent. A temporary TEST_ order was created and deleted, and guard settings were toggled and restored.",
+  "final_state_verified": "bt_margin guard=false (on:true,lev100,mc100,pct30,close), executor mt5, enabled true, 15 queued orders, 0 TEST orders. db.ea_state has 1 doc: the pre-existing 'bybit' doc (at 2026-10-25, stale demo state). It was there before the script ran and the script restored it. I left it alone; it is not test residue. The 'ea' doc count is 0.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run manual_live_guard_v5.py for the guard flow (it holds the 15 real queued orders). Don't call /api/ea/poll directly. test_iter47 keeps the temporary order in status 'hold_test' except during the report calls."
+}
