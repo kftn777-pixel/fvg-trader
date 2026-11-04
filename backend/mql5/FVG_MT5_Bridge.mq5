@@ -10,11 +10,14 @@
 //| v5: exact margin for the Margin Call guard — margin of every      |
 //|     position / limit (pm=) and of a new order before it is sent   |
 //|     (CHECK -> report «margin»), both via OrderCalcMargin.         |
+//| v6: take-profit grid — GRID|oid|L1..L4|lots: 70% of the lot at L1 |
+//|     (stop -> breakeven), 7.5% at L2, L3, L4, the rest at the TP;  |
+//|     partial closes reported as «partial».                         |
 //| Сервис > Настройки > Советники > Разрешить WebRequest для:        |
 //|   {{HOST}}                                                         |
 //+------------------------------------------------------------------+
 #property strict
-#property version "5.00"
+#property version "6.00"
 #include <Trade/Trade.mqh>
 
 input string InpUrl      = "{{URL}}";
@@ -40,7 +43,7 @@ int OnInit()
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpSlippage);
    EventSetTimer(MathMax(2, InpPollSec));
-   Print("FVG MT5 bridge v5 started: ", InpUrl);
+   Print("FVG MT5 bridge v6 started: ", InpUrl);
    ShowStatus();
    return(INIT_SUCCEEDED);
 }
@@ -75,7 +78,7 @@ bool AlgoAllowed()
 void ShowStatus()
 {
    string kind = AccountKind() == "demo" ? "ДЕМО" : (AccountKind() == "real" ? "РЕАЛЬНЫЙ" : "конкурс");
-   Comment("FVG MT5 Bridge v5 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
+   Comment("FVG MT5 Bridge v6 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
            "Связь с приложением: ", gConn, " · последний опрос ", gLastPoll, "\n",
            "Алготорговля: ", (AlgoAllowed() ? "включена" : "ВЫКЛЮЧЕНА — нажмите «Алготорговля» на панели"), "\n",
            "Стоп всё: ", (gHalted ? "ДА" : "нет"), " · риск ", DoubleToString(gRisk, 2), "% · макс. сделок ", gMaxOpen, "\n",
@@ -234,6 +237,40 @@ void Manage(string oid, double be)
    }
 }
 
+// Take-profit grid (v6): cumulative share of the original lot to be closed at each level.
+void Grid(string &f[])
+{
+   string oid = f[1];
+   double cum[4] = {0.70, 0.775, 0.85, 0.925};
+   double lv[4];
+   for(int k = 0; k < 4; k++) lv[k] = StringToDouble(f[2 + k]);
+   double vol0 = StringToDouble(f[6]);
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic || PositionGetString(POSITION_COMMENT) != oid) continue;
+      string sym = PositionGetString(POSITION_SYMBOL);
+      bool lng = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+      double vol = PositionGetDouble(POSITION_VOLUME), open = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
+      double px = lng ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
+      double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), vmin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+      if(vol0 <= 0 || step <= 0) return;
+      for(int k = 3; k >= 0; k--)
+      {
+         bool reached = lng ? px >= lv[k] : px <= lv[k];
+         if(!reached) continue;
+         double q = MathFloor((vol0 * cum[k] - (vol0 - vol)) / step + 1e-9) * step;
+         if(q >= vmin && vol - q >= vmin - 1e-9) trade.PositionClosePartial(t, NormalizeDouble(q, 8));
+         break;
+      }
+      bool first = lng ? px >= lv[0] : px <= lv[0];
+      bool notYet = lng ? sl < open : (sl > open || sl == 0);
+      if((first || vol < vol0 - step / 2) && notYet && PositionSelectByTicket(t) && trade.PositionModify(t, open, tp))
+         Report(oid, "filled", IntegerToString((long)t), open, 0, "grid_breakeven");
+   }
+}
+
 void CloseOid(string oid, bool all)
 {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -299,7 +336,9 @@ void ReportClosed()
       if(!ours) { GlobalVariableSet(mark, 1); continue; }
       string extra = "&profit=" + DoubleToString(list[k].profit + comm, 2) + "&open=" + DoubleToString(open, 8) +
                      "&reason=" + ReasonCode(list[k].reason) + "&deal=" + IntegerToString((long)list[k].deal);
-      if(Report(oid, "closed", IntegerToString(list[k].pos), list[k].price, list[k].vol, "closed", extra)) GlobalVariableSet(mark, 1);
+      bool still = PositionSelectByTicket((ulong)list[k].pos);
+      if(still) extra = "&profit=" + DoubleToString(list[k].profit, 2) + "&open=" + DoubleToString(open, 8) + "&deal=" + IntegerToString((long)list[k].deal);
+      if(Report(oid, still ? "partial" : "closed", IntegerToString(list[k].pos), list[k].price, list[k].vol, still ? "partial" : "closed", extra)) GlobalVariableSet(mark, 1);
    }
 }
 
@@ -471,7 +510,7 @@ void OnTimer()
    bool dd = DailyLossHit();
    string url = InpUrl + "/api/ea/poll?token=" + UrlEncode(InpToken) + "&account=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) +
                 "&balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "&equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) +
-                "&dd=" + (dd ? "1" : "0") + "&ver=5&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
+                "&dd=" + (dd ? "1" : "0") + "&ver=6&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
                 "&mc=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 1) + "&so=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 1) +
@@ -492,6 +531,7 @@ void OnTimer()
       if(f[0] == "CFG" && k >= 5) { gRisk = StringToDouble(f[1]); gMaxOpen = (int)StringToInteger(f[2]); gDailyLoss = StringToDouble(f[3]); gHalted = f[4] == "1"; }
       else if(f[0] == "ORDER" && k >= 8) DoOrder(f);
       else if(f[0] == "CHECK" && k >= 7) DoCheck(f);
+      else if(f[0] == "GRID" && k >= 7) Grid(f);
       else if(f[0] == "MANAGE" && k >= 3) Manage(f[1], StringToDouble(f[2]));
       else if(f[0] == "CMD" && k >= 4)
       {

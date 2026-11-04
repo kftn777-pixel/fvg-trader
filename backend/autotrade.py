@@ -7,15 +7,17 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 import tenant
+import grid as grid_mod
 
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
            "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False,
-           "pair_mode": "block", "skip_alerts": True}
+           "pair_mode": "block", "skip_alerts": True, "grid": False, "grid_rec": False}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 5
+EA_VERSION = 6
+GRID_VER = 6
 REVERSE_WAIT_S = 15 * 60
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
         "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5", "margin_guard": "защита маржи: мал запас до Margin Call"}
@@ -102,6 +104,14 @@ def digits(app_sym):
     return max(0, round(-math.log10(pip_size(_base(app_sym))))) + 1
 
 
+async def grid_pair(app_sym, c):
+    """Take-profit grid applies to this pair: all pairs, or only those where it added R in the backtest."""
+    if not c.get("grid_rec"):
+        return True
+    import atsim
+    return _base(app_sym) in {p["pair"] for p in (await atsim.run())["grid"]["rec"]}
+
+
 async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, be_at, via):
     c = await config()
     test = source == "test"
@@ -144,9 +154,11 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
     after = (await _reverse(busy, source, app_sym, direction) if busy else []) + freed
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
+    use_grid = bool(c.get("grid") and tp and entry and source != "test" and await grid_pair(app_sym, c))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
          "created_at": now_iso(), "after": after, "kind": kind_key,
+         **({"grid": True, "grid_levels": [round(x, dg) for x in grid_mod.levels(entry, tp)[:4]]} if use_grid else {}),
          "events": [{"at": now_iso(), "status": "queued", "note": "в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
@@ -323,6 +335,9 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
     async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "be_at": 1}):
         lines.append(f"MANAGE|{o['oid']}|{_f(o['be_at'])}")
+    if int((info or {}).get("ver") or 0) >= GRID_VER:
+        async for o in db.ea_orders.find({"status": "filled", "grid": True, "lots": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "grid_levels": 1, "lots": 1}):
+            lines.append("|".join(["GRID", o["oid"], *(_f(x) for x in o["grid_levels"]), _f(o["lots"])]))
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
         if cmd["oid"] != "*" and await db.ea_orders.find_one({"oid": cmd["oid"], "bybit": True}, {"_id": 1}):
             continue
@@ -373,6 +388,14 @@ async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note="", pr
         return True
     if status == "closed":
         await _closed(oid, ticket, price, profit, open_price, reason, deal)
+        return True
+    if status == "partial":
+        o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0, "close_deals": 1, "profit": 1})
+        if o is None or (deal and deal in (o.get("close_deals") or [])):
+            return True
+        await db.ea_orders.update_one({"oid": oid}, {"$set": {"profit": round((o.get("profit") or 0) + profit, 2), "partial": True},
+                                                     "$push": {"close_deals": deal or new_id(), "events": {"at": now_iso(), "status": "filled",
+                                                               "note": f"сетка: закрыто {lots:g} лот по {price:g} ({profit:+.2f})"}}})
         return True
     if status == "margin":
         m = float(note) if note.replace(".", "", 1).replace("-", "", 1).isdigit() else -1.0

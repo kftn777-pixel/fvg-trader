@@ -25,7 +25,7 @@ def _q(source, symbol, strategy, result):
     return q
 
 
-async def page(source="all", symbol=None, strategy=None, result="all", pg=1, size=50, exclude=None, guard_r=None):
+async def page(source="all", symbol=None, strategy=None, result="all", pg=1, size=50, exclude=None, guard_r=None, grid_r=None):
     q = _q(source, symbol, strategy, result)
     if exclude:
         q["id"] = {"$nin": list(exclude)}
@@ -33,6 +33,8 @@ async def page(source="all", symbol=None, strategy=None, result="all", pg=1, siz
     items = await db.trades.find(q, LIST_FIELDS).sort("setup_time", -1).skip((pg - 1) * size).limit(size).to_list(size)
     for t in items:
         t["tag_label"] = TAGS.get((t.get("analysis") or {}).get("tag"))
+        if grid_r and t.get("id") in grid_r:
+            t["grid_r0"], t["result_r"] = t.get("result_r"), grid_r[t["id"]]
         if guard_r and t.get("id") in guard_r:
             t["guard_r0"], t["result_r"] = t.get("result_r"), guard_r[t["id"]]
     return {"items": items, "total": total, "page": pg, "size": size}

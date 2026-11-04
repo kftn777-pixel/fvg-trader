@@ -408,7 +408,7 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
         excl = await atsim.excluded_ids() if as_auto else await vision.bt_cut_ids()
         trades = [t for t in trades if t["id"] not in excl]
         if as_auto:
-            gr = await atsim.guard_overrides()
+            gr = await atsim.overrides()
             trades = [{**t, "result_r": gr[t["id"]]} if t["id"] in gr else t for t in trades]
     dep, risk_pct = await atsim.deposit(), (await autotrade.config())["risk_pct"]
     risk_usd = dep * risk_pct / 100
@@ -1312,7 +1312,8 @@ async def stats_trades(source: Literal["all", "live", "backtest", "demo"] = "all
                        as_auto: bool = False):
     auto = as_auto and source in ("all", "backtest")
     excl = await atsim.excluded_ids() if auto else (await vision.bt_cut_ids() if source in ("all", "backtest") else None)
-    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl or None, await atsim.guard_overrides() if auto else None)
+    return await trv.page(source, symbol or None, strategy or None, result, page, size, excl or None, await atsim.guard_overrides() if auto else None,
+                          (await atsim.run())["grid_r"] if auto else None)
 
 
 @api.get("/atsim")
@@ -1946,6 +1947,8 @@ async def ea_report(request: Request):
 
 class AutoCfg(BaseModel):
     enabled: Optional[bool] = None
+    grid: Optional[bool] = None
+    grid_rec: Optional[bool] = None
     full_auto: Optional[bool] = None
     risk_pct: Optional[float] = Field(None, gt=0, le=5)
     max_open: Optional[int] = Field(None, ge=1, le=50)
@@ -1981,6 +1984,16 @@ async def autotrade_state():
 async def autotrade_guard():
     import live_guard
     return await live_guard.status()
+
+
+@api.get("/autotrade/grid")
+async def autotrade_grid():
+    import grid
+    await grid.ensure()
+    g, c = (await atsim.run())["grid"], await autotrade.config()
+    ver = int(((await db.ea_state.find_one({"_id": "ea"}, {"ver": 1})) or {}).get("ver") or 0)
+    return {**g, "on": bool(c.get("grid")), "rec_only": bool(c.get("grid_rec")), "job": grid.job(), "executor": c["executor"],
+            "ea_ver": ver, "ea_ok": ver >= autotrade.GRID_VER}
 
 
 @api.put("/autotrade/config")

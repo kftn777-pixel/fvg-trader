@@ -52,12 +52,13 @@ async def signals(cut=None):
     out = []
     q = {"source": "backtest", "origin": "engine_bt", "status": "closed", "result_r": {"$ne": None}}
     async for t in db.trades.find(q, {"_id": 0, "id": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1,
-                                      "entry": 1, "sl": 1, "fill_t": 1, "phase": 1}):
+                                      "entry": 1, "sl": 1, "fill_t": 1, "phase": 1, "grid": 1}):
         t0 = _ts(t["setup_time"]) + H4
         off = t["symbol"] in off_pairs or not P["enabled"].get(t["strategy"], True) or f"{t['symbol']}|{t['strategy']}" in blocked
         out.append({"src": "main", "id": t["id"], "symbol": t["symbol"], "kind": t["strategy"], "dir": t["direction"], "t0": t0,
                     "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else ("vision" if t["id"] in cut else None),
-                    "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t"), "phase": t.get("phase")})
+                    "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t"), "phase": t.get("phase"),
+                    "rg": (t.get("grid") or {}).get("r"), "ghit": (t.get("grid") or {}).get("hit")})
     cfg = await bo.config()
     f, muted = boa.filters(cfg), cfg.get("muted") or []
     evs = await db.breakouts.find({"backfill": True, "trade.status": {"$in": list(bo.CLOSED)}, "trade.result_r": {"$ne": None}},
@@ -67,10 +68,28 @@ async def signals(cut=None):
         t0 = tr["order_t"] + H4
         out.append({"src": "bo", "id": e["id"], "symbol": e["symbol"], "kind": e.get("name") or e["symbol"], "dir": tr["direction"], "t0": t0,
                     "t1": max((tr.get("exit_t") or tr["order_t"]) + H4, t0), "r": tr["result_r"], "pre": None if boa.passes(e, f, muted) else "bo_filtered",
-                    "entry": tr.get("entry"), "sl": tr.get("sl"), "fill": tr.get("entry_t")})
+                    "entry": tr.get("entry"), "sl": tr.get("sl"), "fill": tr.get("entry_t"),
+                    "rg": (tr.get("grid") or {}).get("r"), "ghit": (tr.get("grid") or {}).get("hit")})
     for x in out:
         x["base"] = at._base(x["symbol"])
     return out
+
+
+def _apply_grid(sigs, c):
+    """With «Сетка закрытия» on: R of every signal (on all / recommended pairs) becomes its grid replay result."""
+    import grid
+    rec = grid.recommend(sigs, at._base)
+    pairs = {p for p, _, _ in rec}
+    on, only = bool(c.get("grid")), bool(c.get("grid_rec"))
+    n, gain = 0, 0.0
+    for x in sigs:
+        if on and x.get("rg") is not None and (not only or x["base"] in pairs):
+            gain += x["rg"] - x["r"]
+            n += 1 if x.get("ghit") else 0
+            x["r0"], x["r"] = x["r"], x["rg"]
+    have = sum(1 for x in sigs if x.get("rg") is not None)
+    return {"on": on, "rec_only": only, "hit": n, "gain_r": round(gain, 2), "computed": have, "total": len(sigs),
+            "rec": [{"pair": p, "gain_r": g, "hit": h} for p, g, h in rec], "all_gain_r": round(sum(x["rg"] - x.get("r0", x["r"]) for x in sigs if x.get("rg") is not None), 2)}
 
 
 def _midnight(t):
@@ -310,10 +329,15 @@ async def run():
            await db.trades.count_documents({"source": "backtest"}), await db.breakouts.count_documents({"backfill": True}),
            str((await get_settings()).get("engine", {}).get("blocked")), str((await get_settings()).get("disabled_pairs")), hash(frozenset(cut)))
     mg = await margin_cfg()
-    key = (*key, str(mg), await _price_ver())
+    gcount = await db.trades.count_documents({"source": "backtest", "grid.v": {"$exists": True}}) + await db.breakouts.count_documents({"backfill": True, "trade.grid.v": {"$exists": True}})
+    key = (*key, str(mg), await _price_ver(), c.get("grid"), c.get("grid_rec"), gcount)
     if _cache["key"] == key and time.time() - _cache["at"] < 120:
         return _cache["res"]
     sigs = await signals(cut)
+    gres = _apply_grid(sigs, c)
+    if c.get("grid") and gres["computed"] < gres["total"]:
+        import grid
+        await grid.ensure()
     rev = c.get("one_per_pair", True) and c.get("pair_mode") == "reverse"
     price = await _prices(sigs) if rev or mg["on"] else None
     r = replay(sigs, c, dep, price, mg)
@@ -332,6 +356,7 @@ async def run():
            "rules": {k: c.get(k) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")}, "reversed": r["reversed"],
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
+           "grid": gres, "grid_r": {x["id"]: x["r"] for x in sigs if x["src"] == "main" and "r0" in x},
            "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
     score = {}
     for x in sigs:
@@ -455,6 +480,12 @@ async def prices_status(sigs):
 
 async def excluded_ids():
     return set((await run())["excluded_main"])
+
+
+async def overrides():
+    """Final R of engine trades changed by the take-profit grid or the margin guard ({trade id: R})."""
+    r = await run()
+    return {**r["grid_r"], **r["guard_r"]}
 
 
 async def guard_overrides():

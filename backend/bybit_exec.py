@@ -333,7 +333,8 @@ async def place(cfg, o, equity, active_syms):
     if o["type"] != "market":
         body.update(price=_px(entry, sp["tick"]), timeInForce="GTC")
     lv = {"bybit_symbol": sym, "ratio": round(k, 6), "lots": float(qty), "b_entry": float(body.get("price") or entry), "b_sl": float(body["stopLoss"]),
-          "b_tp": float(body["takeProfit"]), "b_be": (o.get("be_at") or 0) * k, "b_digits": _decimals(sp["tick"])}
+          "b_tp": float(body["takeProfit"]), "b_be": (o.get("be_at") or 0) * k, "b_digits": _decimals(sp["tick"]),
+          "b_step": sp["step"], "b_min": sp["min"], "b_tick": sp["tick"]}
     await at._set(o["oid"], "sent", f"отправлено в Bybit: {sym}", sent_at=datetime.now(timezone.utc).timestamp(), bybit=True, **lv)
     try:
         res = await call(cfg, "POST", "/v5/order/create", body=body)
@@ -413,6 +414,8 @@ async def reconcile(cfg):
         elif o["status"] == "filled":
             if not o.get("fill_price"):
                 await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"fill_price": float(p["avgPrice"])}})
+            if o.get("grid"):
+                await _grid(cfg, o, p)
             if not o.get("b_be") or o.get("be_done"):
                 continue
             last = float(p.get("markPrice") or 0)
@@ -462,6 +465,33 @@ async def commands(cfg, pos):
             continue
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
         await at._cmd_done(cmd["id"], cmd["action"], who="Bybit")
+
+
+GRID_W = [0.70, 0.075, 0.075, 0.075]
+
+
+async def _grid(cfg, o, p):
+    """Take-profit grid on Bybit: reduce-only limits for 70% + 3 × 7.5% at L1..L4 (the rest closes at the TP), stop to breakeven after L1."""
+    if not o.get("grid_set") and o.get("b_tp") and o.get("b_step"):
+        e, tp, lots = float(p.get("avgPrice") or o["b_entry"]), o["b_tp"], o["lots"]
+        side = "Sell" if o["direction"] == "long" else "Buy"
+        placed = []
+        for f, w in zip((0.70, 0.775, 0.85, 0.925), GRID_W):
+            q = _q(lots * w, o["b_step"])
+            if Decimal(q) < Decimal(str(o.get("b_min") or 0)) or Decimal(q) <= 0:
+                continue
+            body = {"category": "linear", "symbol": o["bybit_symbol"], "side": side, "orderType": "Limit", "qty": q, "reduceOnly": True,
+                    "price": _px(e + (tp - e) * f, o["b_tick"]), "timeInForce": "GTC", "positionIdx": 0, "orderLinkId": f"{o['oid']}g{len(placed)}"}
+            try:
+                await call(cfg, "POST", "/v5/order/create", body=body)
+                placed.append(f"{body['price']}×{q}")
+            except Exception as ex:  # noqa: BLE001
+                log.warning("bybit grid %s: %s", o["oid"], ex)
+        await at._set(o["oid"], "filled", f"сетка закрытия выставлена: {', '.join(placed) or 'объём слишком мал для частей'}", grid_set=True)
+    if not o.get("be_done") and float(p.get("size") or 0) < o["lots"] - 1e-12:
+        await call(cfg, "POST", "/v5/position/trading-stop", body={"category": "linear", "symbol": o["bybit_symbol"], "tpslMode": "Full",
+                                                                    "stopLoss": p["avgPrice"], "positionIdx": 0})
+        await at._set(o["oid"], "filled", "сетка: закрыто 70% — стоп в безубыток на Bybit", be_done=True)
 
 
 async def _guard(cfg, pos):
