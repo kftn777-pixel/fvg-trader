@@ -47,6 +47,21 @@ const Stops = ({ g, f, onSave }) => (
   </div>
 );
 
+const RrLimit = ({ g, f, setF, onSave }) => {
+  const changed = Number(f.rr_max) !== Number(g.cfg.rr_max);
+  const commit = () => changed && Number(f.rr_max) > 0 && onSave({ ...f, rr_max: Number(f.rr_max) });
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-300" data-testid="at-grid-rr">
+      <Switch data-testid="at-grid-rr-switch" checked={g.cfg.rr_on} onCheckedChange={(v) => onSave({ ...f, rr_on: v, rr_max: Number(f.rr_max) })} />
+      Сетка только на сделках с плановым R:R меньше
+      <input data-testid="at-grid-rr-max" type="number" min={0.3} max={50} step={0.1} value={f.rr_max}
+        onChange={(e) => setF({ ...f, rr_max: e.target.value })} onBlur={commit} onKeyDown={(e) => e.key === "Enter" && commit()}
+        className="w-20 h-8 bg-[#0a0a0a] border border-[#262626] px-2 font-mono text-xs text-white focus:border-sky-500 outline-none" />R
+      <span className="text-neutral-500">— сделки с R:R от порога закрываются целиком по тейку</span>
+    </div>
+  );
+};
+
 const planText = (g) => {
   const [first, ...rest] = g.plan;
   return `На ${first.at}% пути до тейка закрывается ${first.pct}% позиции` + (rest.length ? `; остальное — ${rest.length} част. по ${rest[0].pct}% на ${rest.map((p) => `${p.at}%`).join(", ")} (последняя — новый тейк).` : " — это и есть новый тейк.");
@@ -84,7 +99,8 @@ export const GridPanel = () => {
       </div>
       <Params g={g} f={f} setF={setF} onSave={saveCfg} />
       <Stops g={g} f={f} onSave={saveCfg} />
-      <p className="text-[11px] text-neutral-500" data-testid="at-grid-plan">{planText(g)} {g.cfg.be ? "Стоп переносится в безубыток после первой части." : ""} {g.cfg.trail ? `Трейлинг-стоп после первой части: ${g.cfg.trail_r}R за ценой (для связок с применённой рекомендацией — их дистанция).` : ""}
+      <RrLimit g={g} f={f} setF={setF} onSave={saveCfg} />
+      <p className="text-[11px] text-neutral-500" data-testid="at-grid-plan">{planText(g)} {g.cfg.be ? "Стоп переносится в безубыток после первой части." : ""} {g.cfg.trail ? `Трейлинг-стоп после первой части: ${g.cfg.trail_r}R за ценой (для связок с применённой рекомендацией — их дистанция).` : ""} {g.cfg.rr_on ? `Только сделки с плановым R:R меньше ${g.cfg.rr_max}R.` : ""}
         {" "}Бэктест и «Как в автоторговле» учитывают сетку только при включённой кнопке.</p>
       <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-stats">
         {g.job.running ? <span className="text-amber-300">Пересчитываю сделки бэктеста по свечам: {g.job.done} из {g.job.total}…</span>

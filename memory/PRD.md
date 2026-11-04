@@ -398,3 +398,4 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - /api/positions/open + OpenPositions panel in Terminal and Statistics (broker $ if reported, else R × risk).
 - BUG FIX: breakout (W) MT5 orders (e.g. XAUUSD) were missing in Journal — /api/trades now merges live breakouts (strategy BO «Пробой W», deduped), opens BreakoutCard.
 - Backlog: Journal $ display confusion (live vs backtest balances) — awaiting user choice; live payments.
+- 2026-11: grid_cfg.rr_on / rr_max (default off, 2.1): grid only on trades with planned R:R at entry < rr_max (AND with «Только выбранные связки»); applied in backtest (_apply_grid, grid.rr_ok), recs table and live grid_fields; no replay recompute needed. Self-tested via curl + screenshot.

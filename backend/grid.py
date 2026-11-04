@@ -10,7 +10,7 @@ from candles import get_candles
 from tenant import PerUser
 
 V = 2
-DEFAULT = {"first_pct": 70.0, "first_at": 70.0, "steps": 4, "far": 100.0, "be": True, "trail": False, "trail_r": 1.0}
+DEFAULT = {"first_pct": 70.0, "first_at": 70.0, "steps": 4, "far": 100.0, "be": True, "trail": False, "trail_r": 1.0, "rr_on": False, "rr_max": 2.1}
 TRAILS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
 HORIZON = 300
 H4 = 4 * 3600
@@ -42,6 +42,16 @@ def cum(g):
         s += w
         out.append(round(s, 6))
     return out
+
+
+def rr(entry, sl, tp):
+    risk = abs((entry or 0) - (sl or 0))
+    return round(abs(tp - entry) / risk, 3) if risk and tp and entry else None
+
+
+def rr_ok(g, v):
+    """«Только сделки с R:R меньше порога»: the grid applies when the planned R:R at entry is below rr_max."""
+    return not g.get("rr_on") or (v is not None and v < g["rr_max"])
 
 
 def ckey(base, strategy):

@@ -59,12 +59,12 @@ async def signals(cut=None):
     out = []
     q = {"source": "backtest", "origin": "engine_bt", "status": "closed", "result_r": {"$ne": None}}
     async for t in db.trades.find(q, {"_id": 0, "id": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1,
-                                      "entry": 1, "sl": 1, "fill_t": 1, "phase": 1, "grid": 1}):
+                                      "entry": 1, "sl": 1, "tp": 1, "fill_t": 1, "phase": 1, "grid": 1}):
         t0 = _ts(t["setup_time"]) + H4
         off = t["symbol"] in off_pairs or not P["enabled"].get(t["strategy"], True) or f"{t['symbol']}|{t['strategy']}" in blocked
         out.append({"src": "main", "id": t["id"], "symbol": t["symbol"], "kind": t["strategy"], "dir": t["direction"], "t0": t0,
                     "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else ("vision" if t["id"] in cut else None),
-                    "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t"), "phase": t.get("phase"),
+                    "entry": t.get("entry"), "sl": t.get("sl"), "tp": t.get("tp"), "fill": t.get("fill_t"), "phase": t.get("phase"),
                     "gt": _gt(t.get("grid"), gs)[0], "ghit": _gt(t.get("grid"), gs)[1]})
     cfg = await bo.config()
     f, muted = boa.filters(cfg), cfg.get("muted") or []
@@ -75,11 +75,12 @@ async def signals(cut=None):
         t0 = tr["order_t"] + H4
         out.append({"src": "bo", "id": e["id"], "symbol": e["symbol"], "kind": e.get("name") or e["symbol"], "dir": tr["direction"], "t0": t0,
                     "t1": max((tr.get("exit_t") or tr["order_t"]) + H4, t0), "r": tr["result_r"], "pre": None if boa.passes(e, f, muted) else "bo_filtered",
-                    "entry": tr.get("entry"), "sl": tr.get("sl"), "fill": tr.get("entry_t"),
+                    "entry": tr.get("entry"), "sl": tr.get("sl"), "tp": tr.get("tp"), "fill": tr.get("entry_t"),
                     "gt": _gt(tr.get("grid"), gs)[0], "ghit": _gt(tr.get("grid"), gs)[1]})
     for x in out:
         x["base"] = at._base(x["symbol"])
         x["ckey"] = grid.ckey(x["base"], x["kind"] if x["src"] == "main" else "BO")
+        x["rr"] = grid.rr(x["entry"], x["sl"], x["tp"])
     return out
 
 
@@ -92,6 +93,8 @@ def _apply_grid(sigs, c):
     keys, tmap = set(c.get("grid_keys") or []), c.get("trail_map") or {}
     n, gain = 0, 0.0
     for x in sigs:
+        if x.get("gt") and not grid.rr_ok(g, x["rr"]):
+            x["gt"], x["ghit"] = {k: x["r"] for k in x["gt"]}, False
         if on and x.get("gt") and (not only or x["ckey"] in keys):
             v = grid.tkey(tmap.get(x["ckey"], g["trail_r"])) if g["trail"] else "off"
             rg = x["gt"].get(v, x["gt"]["off"])

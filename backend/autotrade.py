@@ -119,6 +119,8 @@ def grid_fields(c, app_sym, source, kind, entry, sl, tp, dg):
     if not (c.get("grid") and tp and entry and sl and source != "test") or (c.get("grid_rec") and key not in (c.get("grid_keys") or [])):
         return {}
     g = grid_mod.params(c)
+    if not grid_mod.rr_ok(g, grid_mod.rr(entry, sl, tp)):
+        return {}
     lv, cm = grid_mod.levels(entry, tp, g), grid_mod.cum(g)
     tr = float((c.get("trail_map") or {}).get(key, g["trail_r"])) if g["trail"] else 0.0
     return {"grid": True, "grid_levels": [round(x, dg) for x in lv[:-1]], "grid_cum": cm[:-1], "grid_be": bool(g["be"]),

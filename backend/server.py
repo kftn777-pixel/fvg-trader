@@ -1963,6 +1963,8 @@ class GridCfg(BaseModel):
     be: bool = True
     trail: bool = False
     trail_r: float = Field(1.0, ge=0.25, le=5)
+    rr_on: bool = False
+    rr_max: float = Field(2.1, ge=0.3, le=50)
 
     @model_validator(mode="after")
     def _far(self):
