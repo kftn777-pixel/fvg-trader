@@ -5,6 +5,7 @@ import { api, errMsg } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
+const usd = (v) => `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
 
 const Rec = ({ g }) => (
   <div className="flex flex-wrap gap-1.5" data-testid="at-grid-rec">
@@ -46,6 +47,13 @@ export const GridPanel = () => {
         {g.job.running ? <span className="text-amber-300">Пересчитываю сделки бэктеста по свечам: {g.job.done} из {g.job.total}…</span>
           : <>По бэктесту: на всех парах {sg(g.all_gain_r)} · сработала в {g.rec.reduce((a, p) => a + p.hit, 0)} сделках на рекомендуемых{g.on ? ` · сейчас учтено ${sg(g.gain_r)}` : ""}</>}
       </div>
+      {g.on && g.final_off != null && (
+        <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-effect">
+          «Как в автоторговле»: итог <span className={g.final >= g.final_off ? "text-emerald-400" : "text-red-400"}>{usd(g.final)}</span> против {usd(g.final_off)} без сетки
+          · R взятых сделок {sg(g.taken_r)} против {sg(g.taken_r_off)}
+          {g.final < g.final_off && <span className="text-amber-300"> — сетка здесь уменьшает результат{g.rec_only ? "" : ", попробуйте «Только рекомендуемые пары»"}</span>}
+        </div>
+      )}
       <Rec g={g} />
       {g.on && g.executor === "mt5" && !g.ea_ok && <p className="text-xs text-amber-300" data-testid="at-grid-ea">Для частичного закрытия в MT5 нужен советник v6 — скачайте и скомпилируйте его заново. Старый советник закроет позицию целиком по тейку.</p>}
     </div>

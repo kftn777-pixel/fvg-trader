@@ -58,7 +58,7 @@ def test_ea_download_v5(s):
     r = s.get(f"{BASE_URL}/api/autotrade/ea.mq5", params={"url": BASE_URL}, timeout=30)
     assert r.status_code == 200
     t = r.content.decode("utf-8-sig")
-    assert '#property version "5.00"' in t
+    assert '#property version "6.00"' in t
     assert "string PosMargins()" in t and "void DoCheck(" in t
     assert "&ver=5" in t and "&pm=" in t
     assert 'f[0] == "CHECK"' in t

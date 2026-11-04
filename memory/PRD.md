@@ -384,3 +384,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - live_guard: per-executor snapshot (MT5: ACCOUNT_MARGIN + pm exact shares; Bybit: totalInitialMargin incl. open limits, pm = positionIM / qty×price÷lev). Telegram warning once at reserve < pct+10 (reset ≥ pct+12, ea_state.guard_warn). Sweep counts only sent orders (not queued).
 - MT5 EA v5 (EA_VERSION=5): poll &pm=oid:margin; server sends CHECK|oid|sym|dir|type|entry|sl, EA reports status=margin (lots, note=margin) → poll decides via live_guard.check_order (send/skip/wait). Old EA → estimate at enqueue.
 - Bybit: place() → check_order with exact need; tick → _guard (pm + sweep). Test script backend/tests/manual_live_guard_v5.py (iteration_47 pass).
+
+## 2026-10 — Take-profit grid («Сетка закрытия»)
+- autotrade cfg grid / grid_rec. grid.py: levels 70/77.5/85/92.5/100% of TP, weights 70/7.5×4, SL→BE after L1. Background replay of every closed backtest trade (trades.grid / breakouts trade.grid {v,hit,r net}) on H4 OHLC; atsim._apply_grid swaps R when on (all or recommended pairs = positive gain, sorted); stats/trades as_auto apply grid_r (badge «сетка»).
+- Live: _enqueue adds grid + grid_levels; MT5 EA v6 (EA_VERSION=6) GRID|oid|L1..L4|lots → PositionClosePartial + BE; partial deals reported status=partial (profit accumulated). Bybit: reduce-only limits after fill + BE when size shrinks.
+- API GET /api/autotrade/grid; UI components/autotrade/GridPanel.jsx in Autotrade settings.

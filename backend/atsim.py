@@ -341,6 +341,10 @@ async def run():
     rev = c.get("one_per_pair", True) and c.get("pair_mode") == "reverse"
     price = await _prices(sigs) if rev or mg["on"] else None
     r = replay(sigs, c, dep, price, mg)
+    gres["final"], gres["taken_r"] = round(r["final"], 2), metrics([x["r"] for x in r["taken"]])["total_r"]
+    if gres["on"]:
+        off = replay([{**x, "r": x.get("r0", x["r"])} for x in sigs], c, dep, price, mg)
+        gres["final_off"], gres["taken_r_off"] = round(off["final"], 2), metrics([x["r"] for x in off["taken"]])["total_r"]
     tk, sk = r["taken"], r["skipped"]
     by_reason = {k: {"label": v, "n": sum(1 for x in sk if x["reason"] == k), "r": round(sum(x["r"] for x in sk if x["reason"] == k), 2)} for k, v in REASONS.items()}
     days = {}
@@ -356,7 +360,7 @@ async def run():
            "rules": {k: c.get(k) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")}, "reversed": r["reversed"],
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
-           "grid": gres, "grid_r": {x["id"]: x["r"] for x in sigs if x["src"] == "main" and "r0" in x},
+           "grid": gres, "grid_r": {x["id"]: x["r"] for x in sigs if x["src"] == "main" and "r0" in x and x["r0"] != x["r"]},
            "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
     score = {}
     for x in sigs:
