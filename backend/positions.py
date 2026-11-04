@@ -13,7 +13,8 @@ def _iso(t):
 
 def bo_row(e):
     tr = e["trade"]
-    return {"id": e["id"], "kind": "bo", "symbol": e["symbol"], "name": e.get("name"), "strategy": "BO", "direction": tr["direction"],
+    import autotrade
+    return {"id": e["id"], "kind": "bo", "symbol": autotrade._base(e["symbol"]), "feed_symbol": e["symbol"], "name": e.get("name"), "strategy": "BO", "direction": tr["direction"],
             "phase": (e.get("phase") or {}).get("phase"), "entry": tr.get("entry"), "sl": tr.get("sl"), "tp": tr.get("tp"), "rr": tr.get("rr"),
             "target_type": None, "tp_label": tr.get("tp_label"), "status": BO_STATUS.get(tr.get("status"), tr.get("status")),
             "outcome": tr.get("status") if tr.get("status") in ("tp", "sl", "timeout") else None, "result_r": tr.get("result_r"),
@@ -21,12 +22,18 @@ def bo_row(e):
 
 
 async def bo_rows(symbol=None, status=None, limit=500):
-    q = {"backfill": {"$ne": True}, "trade.status": {"$in": list(BO_STATUS)}}
+    q = {"backfill": {"$ne": True}, "trade.status": {"$in": [k for k, v in BO_STATUS.items() if not status or v == status]}}
     if symbol:
-        q["symbol"] = symbol
+        q["symbol"] = {"$regex": f"(^|:){re.escape(symbol)}$"}
     docs = await db.breakouts.find(q, {"_id": 0, "charts": 0, "base": 0, "analysis": 0, "why": 0}).sort("trade.order_t", -1).to_list(limit)
-    rows = [bo_row(e) for e in docs]
-    return [r for r in rows if not status or r["status"] == status]
+    rows, seen = [], set()
+    for e in docs:
+        tr = e["trade"]
+        k = (e["symbol"], tr.get("direction"), tr.get("entry"), tr.get("sl"), tr.get("tp"))
+        if k not in seen:
+            seen.add(k)
+            rows.append(bo_row(e))
+    return rows
 
 
 async def _price(live, sym):
@@ -49,12 +56,12 @@ async def open_positions(live):
     refs = [r["id"] for r in rows]
     orders = {o["ref"]: o async for o in db.ea_orders.find({"ref": {"$in": refs}, "status": "filled", "foreign": {"$ne": True}},
                                                              {"_id": 0, "ref": 1, "float_pnl": 1, "float_at": 1, "bybit": 1, "lots": 1, "partial": 1, "profit": 1})}
-    prices = await asyncio.gather(*(_price(live, s) for s in {r["symbol"] for r in rows}))
-    px = dict(zip({r["symbol"] for r in rows}, prices))
+    syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
+    px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
     risk_usd = await money.current_risk()
     out = []
     for r in rows:
-        p, risk = px.get(r["symbol"]), abs((r.get("entry") or 0) - (r.get("sl") or 0))
+        p, risk = px.get(r.get("feed_symbol", r["symbol"])), abs((r.get("entry") or 0) - (r.get("sl") or 0))
         fr = round((p - r["entry"]) / risk * (1 if r["direction"] == "long" else -1), 2) if p is not None and risk else None
         o = orders.get(r["id"])
         broker = o is not None and o.get("float_pnl") is not None

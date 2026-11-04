@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 49 tested the custom TP grid, the BE and trailing toggles, grid recommendations (apply, OOS, oos-drop), floating income of open positions, and live W-breakouts in the Journal. Backend: all 14 pytest checks passed (13 in the main run, plus the custom-config recompute test run separately). Covered: grid shape, where ea_need is 6 by default and 7 for a custom grid. Covered: 8 grid_cfg validation cases that must return 422. Covered: the 50/60/3/150 plan comes out as 60/90/120/150 with 50% then 16.67% each, and the background recompute finishes with computed equal to total (13346) in about 25 s. Covered: the trail toggle does not trigger a recompute. Covered: apply on/off and the trail_map write, with unknown keys ignored. Covered: OOS rows have n1/n2/gain2_r/income2_r/base2_r and mid; oos-drop removes exactly the combos with gain2_r<0, sets grid_rec true, and returns 409 when OOS is off. Covered: /api/trades with BO rows and the strategy, source and status filters. Covered: /positions/open fields and totals. Frontend: every flow in the request works and no page errors appeared. The Autotrade GridPanel inputs, the save button's disabled state, the plan text, BE/trail with the trail-r select, the EA v7 warning and the link to /stats all work. On Statistics, the open-positions panel, GridRecPanel apply-N / apply-all / show-all, the OOS switch and oos-drop all work. On the Dashboard, a 'Пробой W' row opens BreakoutCard and a main row opens TradeDrawer. In the Journal, the 'Пробой W' filter and BreakoutCard work. The admin config has been restored to the requested defaults and the recompute finished.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/autotrade/config", "issue": "The AutoCfg model has no grid_keys or trail_map fields, so they are dropped without an error. No API can reset trail_map, and grid_keys can only be cleared through /grid/apply on:false. I had to clear them for the admin directly in the DB (settings._id=main) to restore the config."},
+      {"endpoint": "POST /api/autotrade/grid/apply {on:false}", "issue": "Removes the key from grid_keys but leaves trail_map[key]. grid_fields() reads trail_map whether or not the key is chosen. So when grid_rec=false (grid on all combos) and trailing is on, a combo the user has switched off still trails at its old distance."},
+      {"endpoint": "GET /api/positions/open, GET /api/trades (BO rows)", "issue": "Duplicate live breakout events carry an identical trade. XAUUSD|down|1793365200 and XAUUSD|down|1793379600 have the same entry 3957.99, SL and TP. AUDCAD|down|1793656800 and AUDCAD|down|1793613600 are another pair. Each shows up as two Journal rows and two open positions, so total_r and total_usd count them twice. Either dedupe by (symbol, entry, sl, tp, order_t) or fix the breakout engine so it stops creating the second event."},
+      {"endpoint": "positions.bo_rows", "issue": "The BO symbol is shown raw with its feed prefix (e.g. 'OANDA:XPTUSD', 'OANDA:NAS100USD') in the Journal and open positions, while main trades use app symbols. Also, the status filter runs in Python after the Mongo limit, so with strategy=BO&status=X the limit can cut off matching rows."},
+      {"endpoint": "POST /api/autotrade/grid/oos-drop", "issue": "When grid_rec=false it selects every row except the bad ones, including combos with gain_r<=0 that were never recommended. It also leaves trail_map alone, so the kept combos get no trailing distance. Check this is the intended behaviour."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "GridPanel while recompute is running", "issue": "The at-grid-effect line ('Как в автоторговле' 6 148 962 $ vs 9 282 941 $) and the stats are worked out from a half-recomputed dataset and can mislead. Hide them or mark them as provisional while job.running is true. During the run the job total (13460) also differs from the final total (13346).", "affected_selectors": ["[data-testid='at-grid-effect']", "[data-testid='at-grid-stats']"]},
+      {"flow": "GridPanel BE/trail toggles", "issue": "The BE and trail switches save { ...g.cfg }, so any unsaved edits in the level inputs are thrown away without warning.", "affected_selectors": ["[data-testid='at-grid-be-switch']", "[data-testid='at-grid-trail-switch']"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_grid_iter49.py", "/app/test_reports/pytest/pytest_iter49_custom.xml"],
+  "action_items": [
+    "Add grid_keys (list[str]) and trail_map (dict[str,float]) to AutoCfg, or add a reset endpoint, so the config can be fully restored or cleared through the API.",
+    "Have grid/apply on:false also drop trail_map[key]. Alternatively, have grid_fields use trail_map only for keys in grid_keys.",
+    "Dedupe live breakout rows that share the same trade (symbol, entry, sl, tp, order_t) in bo_rows / open_positions, or stop the engine from creating the duplicate event. Today they double the floating totals.",
+    "Map BO symbols to app symbols (strip the 'OANDA:' prefix) in bo_row.",
+    "Hide or mark the provisional grid effect while the recompute job is running."
+  ],
+  "critical_code_review_comments": [
+    "server.py is over 2300 lines; split the autotrade/grid routes into their own router.",
+    "In bo_rows, the status filter runs after to_list(limit) and should be pushed into the Mongo query (map status to trade.status values).",
+    "positions._price uses a regex on candle_cache _id for each symbol; acceptable for about 25 symbols."
+  ],
+  "updated_files": ["/app/backend/tests/test_grid_iter49.py"],
+  "success_rate": {"backend": "100% (14/14 pytest checks; 5 minor issues)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "None. Temporary admin config changes were restored to grid=false, grid_rec=false, grid_oos=false, grid_keys=[], trail_map={}, grid_cfg=default (70/70/4/100, be on, trail off, trail_r 1). grid_keys and trail_map were cleared directly in db.settings, because PUT ignores those fields. The recompute for the default grid finished (13346/13346).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "test_grid_iter49.py changes the admin config. After running it, verify that grid_keys and trail_map are empty; test_apply_with_trail leaves trail_map entries and there is no API to clear them. test_custom_cfg_and_restore takes about 50 s: two recomputes of 13346 trades. Run pytest with -n 0. Changing the trail toggle does not change the grid signature, so it triggers no recompute; changing be or the levels does.",
+  "test_credentials": "Admin kftn777@gmail.com / Fvg-djAsnjlSIrtm (from /app/memory/test_credentials.md)"
+}

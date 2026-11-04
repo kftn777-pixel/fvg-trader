@@ -11,9 +11,7 @@ const usd = (v) => `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits:
 const FIELDS = [["first_pct", "Доля первой части, %", 5, 100], ["first_at", "Уровень первой части, % пути до тейка", 10, 100],
   ["steps", "Шагов для остатка", 1, 10], ["far", "Дальняя цель, % пути до тейка", 10, 300]];
 
-const Params = ({ g, onSave }) => {
-  const [f, setF] = useState(g.cfg);
-  useEffect(() => setF(g.cfg), [g.cfg]);
+const Params = ({ g, f, setF, onSave }) => {
   const dirty = FIELDS.some(([k]) => Number(f[k]) !== Number(g.cfg[k]));
   return (
     <div className="flex flex-wrap items-end gap-3" data-testid="at-grid-params">
@@ -30,17 +28,17 @@ const Params = ({ g, onSave }) => {
   );
 };
 
-const Stops = ({ g, onSave }) => (
+const Stops = ({ g, f, onSave }) => (
   <div className="flex flex-wrap items-center gap-5">
     <label className="flex items-center gap-2 text-xs text-neutral-300">
-      <Switch data-testid="at-grid-be-switch" checked={g.cfg.be} onCheckedChange={(v) => onSave({ ...g.cfg, be: v })} />Безубыток после первой части
+      <Switch data-testid="at-grid-be-switch" checked={g.cfg.be} onCheckedChange={(v) => onSave({ ...f, be: v })} />Безубыток после первой части
     </label>
     <label className="flex items-center gap-2 text-xs text-neutral-300">
-      <Switch data-testid="at-grid-trail-switch" checked={g.cfg.trail} onCheckedChange={(v) => onSave({ ...g.cfg, trail: v })} />Трейлинг-стоп после первой части
+      <Switch data-testid="at-grid-trail-switch" checked={g.cfg.trail} onCheckedChange={(v) => onSave({ ...f, trail: v })} />Трейлинг-стоп после первой части
     </label>
     {g.cfg.trail && (
       <label className="flex items-center gap-2 text-xs text-neutral-500">дистанция по умолчанию
-        <Select value={String(g.cfg.trail_r)} onValueChange={(v) => onSave({ ...g.cfg, trail_r: Number(v) })}>
+        <Select value={String(g.cfg.trail_r)} onValueChange={(v) => onSave({ ...f, trail_r: Number(v) })}>
           <SelectTrigger data-testid="at-grid-trail-r" className="w-24 h-8 text-xs font-mono"><SelectValue /></SelectTrigger>
           <SelectContent className="bg-[#111111]">{g.trails.map((t) => <SelectItem key={t} value={String(t)} className="text-xs font-mono">{t}R</SelectItem>)}</SelectContent>
         </Select>
@@ -56,6 +54,9 @@ const planText = (g) => {
 
 export const GridPanel = () => {
   const [g, setG] = useState(null);
+  const [f, setF] = useState(null);
+  const cfgKey = g ? JSON.stringify(g.cfg) : "";
+  useEffect(() => { if (cfgKey) setF(JSON.parse(cfgKey)); }, [cfgKey]);
   const load = useCallback(() => api.get("/autotrade/grid").then((r) => setG(r.data)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -63,11 +64,11 @@ export const GridPanel = () => {
     const id = setTimeout(load, 6000);
     return () => clearTimeout(id);
   }, [g, load]);
-  if (!g) return null;
+  if (!g || !f) return null;
   const save = async (patch, msg) => {
     try { await api.put("/autotrade/config", patch); toast(msg); await load(); } catch (e) { toast.error(errMsg(e)); }
   };
-  const saveCfg = (cfg) => save({ grid_cfg: cfg }, "Настройки сетки сохранены — бэктест пересчитывается");
+  const saveCfg = (cfg) => save({ grid_cfg: Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, typeof v === "string" ? Number(v) : v])) }, "Настройки сетки сохранены — бэктест пересчитывается");
   return (
     <div className="space-y-3 border border-[#1f1f1f] bg-[#0d0d0d] p-3" data-testid="at-grid">
       <div className="flex flex-wrap items-center gap-4">
@@ -81,15 +82,15 @@ export const GridPanel = () => {
         </label>
         <Link to="/stats" data-testid="at-grid-to-stats" className="text-xs text-sky-400 hover:underline">Рекомендации по связкам — в Статистике →</Link>
       </div>
-      <Params g={g} onSave={saveCfg} />
-      <Stops g={g} onSave={saveCfg} />
+      <Params g={g} f={f} setF={setF} onSave={saveCfg} />
+      <Stops g={g} f={f} onSave={saveCfg} />
       <p className="text-[11px] text-neutral-500" data-testid="at-grid-plan">{planText(g)} {g.cfg.be ? "Стоп переносится в безубыток после первой части." : ""} {g.cfg.trail ? `Трейлинг-стоп после первой части: ${g.cfg.trail_r}R за ценой (для связок с применённой рекомендацией — их дистанция).` : ""}
         {" "}Бэктест и «Как в автоторговле» учитывают сетку только при включённой кнопке.</p>
       <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-stats">
         {g.job.running ? <span className="text-amber-300">Пересчитываю сделки бэктеста по свечам: {g.job.done} из {g.job.total}…</span>
           : <>По бэктесту на всех связках (без трейлинга): {sg(g.all_gain_r)}{g.on ? ` · сейчас учтено ${sg(g.gain_r)} · сработала в ${g.hit} сделках` : ""}</>}
       </div>
-      {g.on && g.final_off != null && (
+      {g.on && g.final_off != null && !g.job.running && (
         <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-effect">
           «Как в автоторговле»: итог <span className={g.final >= g.final_off ? "text-emerald-400" : "text-red-400"}>{usd(g.final)}</span> против {usd(g.final_off)} без сетки
           · R взятых сделок {sg(g.taken_r)} против {sg(g.taken_r_off)}

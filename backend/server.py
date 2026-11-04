@@ -2050,6 +2050,8 @@ async def autotrade_grid_apply(body: GridApply):
                 tmap.pop(k, None)
     else:
         cur = [k for k in cur if k not in keys]
+        for k in keys:
+            tmap.pop(k, None)
     await autotrade.save({"grid_keys": cur, "trail_map": tmap})
     return {"changed": len(keys), "keys": cur}
 

@@ -389,3 +389,12 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - autotrade cfg grid / grid_rec. grid.py: levels 70/77.5/85/92.5/100% of TP, weights 70/7.5×4, SL→BE after L1. Background replay of every closed backtest trade (trades.grid / breakouts trade.grid {v,hit,r net}) on H4 OHLC; atsim._apply_grid swaps R when on (all or recommended pairs = positive gain, sorted); stats/trades as_auto apply grid_r (badge «сетка»).
 - Live: _enqueue adds grid + grid_levels; MT5 EA v6 (EA_VERSION=6) GRID|oid|L1..L4|lots → PositionClosePartial + BE; partial deals reported status=partial (profit accumulated). Bybit: reduce-only limits after fill + BE when size shrinks.
 - API GET /api/autotrade/grid; UI components/autotrade/GridPanel.jsx in Autotrade settings.
+
+## 2026-11 — Custom grid, trailing, per-strategy recs, OOS, open P/L, BO in Journal (iteration 49, all passed)
+- Grid params in Autotrade (grid_cfg: first_pct, first_at, steps, far ≤300%) — rest spread evenly to the far target (= new order TP); toggles «Безубыток» and «Трейлинг-стоп» after the first part (trail_r default; per combo trail_map).
+- grid.py V2: replay per trade for trailing 0.5/0.75/1/1.5/2/3R (trades.grid.t), sig-based recompute in background.
+- Statistics → GridRecPanel: per pair×strategy recs, apply per row / all (grid_keys + trail_map, used with «Только выбранные связки»), «Проверка на новых данных» (grid_oos: pick on 1st half, show 2nd half) + «Снять сетку, где минус на 2-й половине» (/autotrade/grid/oos-drop).
+- EA v7: GRID2 line (any grid, BE/trailing), pp= floating profit per position. v6 still gets default grid only. Bybit: reduce-only parts by grid_cum, BE/trailingStop after first part, unrealisedPnl stored.
+- /api/positions/open + OpenPositions panel in Terminal and Statistics (broker $ if reported, else R × risk).
+- BUG FIX: breakout (W) MT5 orders (e.g. XAUUSD) were missing in Journal — /api/trades now merges live breakouts (strategy BO «Пробой W», deduped), opens BreakoutCard.
+- Backlog: Journal $ display confusion (live vs backtest balances) — awaiting user choice; live payments.
