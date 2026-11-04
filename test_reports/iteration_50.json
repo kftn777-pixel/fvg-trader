@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 50 tested (A) the range_only grid scope, (B) the grid «Авто» optimiser (run, state, losers histogram, ideas and accept, OOS, grid_auto mode) and (C) «Цель — W фрактал» (wtp). Backend: all 8 pytest tests passed. They had to run in 3 separate groups because of the 300 s tool limit. range_only=true saves; GET /grid returns cfg.range_only and auto; every non-R-A/R-C row has gain_r=0; gain_r went from 30.95 to 2.46. The optimiser finishes in 10-25 s. It shows the stage while running ('подготовка', 'свечи и пути сделок: n из 68', 'подбор уровней: круг N'). The last result has error=null and applied=true, and auto_r is at least cur_r and base_r (3560.82 against 1214.27 and 1195.94). The losers histogram has 10 bins that add up to band. After the run, the config's grid_keys, trail_map and grid_cfg equal last.cfg/keys/trail_map, and grid_rec=true. Accepting an idea applies its patch and removes it; an unknown id returns 404. With grid_oos=true the run returns base2_r, auto2_r, cur2_r and mid. grid_auto=true starts a run and GET /grid shows auto=true. A repeat run gives cur_r equal to the previous auto_r. Separately, I checked the vectorised gridopt.simulate against grid.sim on 1148 trades from 4 random symbols with trail 0 and 1R: 0 differences, identical totals (328.36). wtp: with all strategies, changed=9652 and final/final_off are present; with only S3, changed=420; an invalid strategy returns 422; wtp off gives changed=0. With wtp on, the optimiser's base_r is 1512.01, which equals 1195.94 plus the W delta of +316.07 (checked independently after the replay finished). Frontend: every requested testid is present and works. Run now shows the stage, disables the button, then updates the result. Accept removes the idea card. Auto mode disables the at-grid-manual fieldset and at-grid-rec-switch, and switching it off unlocks them. The WTP checkboxes and switch update the stats, and the range switch toggles. There were no page errors. The admin config was restored exactly as requested (grid_auto, wtp and wtp_strats unset; db.grid_auto 'last' deleted), and the background replay for the real config finished (computed 10261/10261).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "W target data (trades.grid.w) and POST /api/autotrade/grid/auto/run", "issue": "W-target replays are stored inside the grid doc keyed by the grid levels signature. Every level change, including one the Auto run applies itself, wipes the W data until the background replay finishes (25-90 s). During that window /autotrade/wtp and the optimiser use only part of the W data. Seen: an optimiser run with wtp on during a replay gave base_r=1055 (W delta -140R); after the replay it gave 1512 (W delta +316R). Auto mode can apply settings chosen on that incomplete data. Fix: skip or postpone the optimiser while grid.job() is running, or show a warning."},
+      {"endpoint": "PUT /api/autotrade/config while grid_auto=true", "issue": "The backend still accepts manual grid_cfg, grid_rec and grid_keys changes while Auto mode is on; only the UI locks them. The next automatic run silently overwrites them. Consider rejecting these with 409 or documenting it."},
+      {"endpoint": "gridopt overfitting (data observation)", "issue": "With grid_oos=false, Auto applied 20% at 35% / 1 step to 300% / BE / trail with auto_r +3560R against base +1196R. With grid_oos=true, the settings picked on the first half gave auto2_r=140.15 against base2_r=242.48 on the second half, i.e. they lose R on new data. The 'oos' idea does warn about this, but Auto mode defaults to grid_oos=false and applies the in-sample result automatically. Consider defaulting Auto to OOS selection, or keeping combos only when they gain on both halves."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AutoGrid / GridPanel", "issue": "Race with stale data: right after a run finished, clicking grid-auto-switch off updated the backend (on=false), but the switch stayed 'checked' and the fieldset stayed disabled. The likely cause is that the GET /autotrade/grid fired by the run-finished onChange returned after the PUT and overwrote the state with auto=true. Toggling again later worked within 1 s. Fix: ignore out-of-date responses (request id or AbortController) in GridPanel.load and AutoGrid.load.", "selector": "[data-testid=grid-auto-switch]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Autotrade grid-auto-result", "issues": ["In OOS mode the text reads 'по 6578 сделкам первой половины', but 6578 is the total trade count, not the first-half count.", "The 'oos' idea shows (+48.17R) next to the title. This is the second-half gain, not the gain from enabling OOS, so it reads like a benefit. Label it as 'на второй половине'."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_gridauto_wtp_iter50.py"],
+  "action_items": [
+    "Do not run (or postpone) the grid Auto optimiser while the grid/W replay job is running, so it does not optimise on incomplete W-target data",
+    "Fix the stale-response race in GridPanel/AutoGrid load() so the auto switch reflects the latest state",
+    "Fix the trade count shown for the first half in the OOS result text, and clarify the label of the 'oos' idea's gain_r",
+    "Optional: reject manual grid edits through the API while grid_auto=true; consider OOS-based selection by default in Auto mode"
+  ],
+  "critical_code_review_comments": [
+    "gridopt.simulate was cross-checked against grid.sim (1148 trades, 0 differences): the logic is correct",
+    "gridopt._run runs _build/_eval and the losers stats on the event loop between to_thread calls; the 10-25 s runs are acceptable",
+    "maybe_auto is triggered from GET /autotrade/grid (a side effect on GET); acceptable, but a data_sig change while a grid replay is running starts the optimiser on partial data",
+    "_ideas 'few' patch sets only grid_keys; trail_map entries for removed keys stay (same stale trail_map issue as in iteration 49)"
+  ],
+  "updated_files": ["/app/backend/tests/test_gridauto_wtp_iter50.py"],
+  "success_rate": {"backend": "100% (8/8 pytest, plus the simulate cross-check)", "frontend": "95% (one stale-state race on the auto switch)"},
+  "seed_data_creation": "None. Only the admin autotrade config was modified during tests; it was restored exactly as requested (grid=true, grid_rec=false, grid_cfg real, grid_keys=[], trail_map={}, grid_oos=false, $unset grid_auto/wtp/wtp_strats), db.grid_auto 'last' was deleted and the replay was confirmed complete.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the pytest file with PYTHONPATH=/app/backend (conftest imports trades) and -n 0. Run it in groups (wtp+range, auto_run+result+accept, oos+grid_auto) to stay under the 300 s limit. The module fixture restores the admin config directly in Mongo. A grid level change triggers a replay of about 10k trades (25-90 s); wait for GET /autotrade/grid job.running=false before comparing W/grid numbers."
+}

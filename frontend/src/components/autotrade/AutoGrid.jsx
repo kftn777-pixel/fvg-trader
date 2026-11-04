@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sparkles, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
@@ -24,7 +24,7 @@ const Result = ({ r }) => {
   const c = r.cfg;
   return (
     <div className="font-mono text-xs text-neutral-300 space-y-1" data-testid="grid-auto-result">
-      <div>Подобрано {fmtDate(r.at)} по {r.trades} сделкам{r.oos ? ` первой половины (до ${fmtDate(r.mid)})` : ""}: сумма R без сетки {sg(r.base_r)} · ваши прежние настройки {sg(r.cur_r)} · «Авто» <b className="text-emerald-400">{sg(r.auto_r)}</b></div>
+      <div>Подобрано {fmtDate(r.at)} по {r.oos ? `${r.trades1 ?? "…"} сделкам первой половины (до ${fmtDate(r.mid)}) из ${r.trades}` : `${r.trades} сделкам`}: сумма R без сетки {sg(r.base_r)} · ваши прежние настройки {sg(r.cur_r)} · «Авто» <b className="text-emerald-400">{sg(r.auto_r)}</b></div>
       {r.oos && <div>Вторая половина: без сетки {sg(r.base2_r)} · прежние {sg(r.cur2_r)} · «Авто» <b className={r.auto2_r >= r.base2_r ? "text-emerald-400" : "text-red-400"}>{sg(r.auto2_r)}</b></div>}
       <div className="text-neutral-500">{c.first_pct}% на {c.first_at}% пути · остальное {c.steps} шаг. до {c.far}% · {c.be ? "безубыток" : "без безубытка"} · {c.trail ? "трейлинг по связкам" : "без трейлинга"} · {c.rr_on ? `R:R < ${c.rr_max}` : "любой R:R"} · связок с сеткой: {r.keys.length}{r.applied ? " — применено" : ""}</div>
     </div>
@@ -36,7 +36,7 @@ const Ideas = ({ ideas, onAccept }) => (!ideas?.length ? null : (
     <div className="text-[11px] uppercase tracking-[0.12em] text-amber-300 flex items-center gap-1"><Sparkles className="w-3 h-3" />«Авто» предлагает — нужно ваше разрешение</div>
     {ideas.map((i) => (
       <div key={i.id} className="flex flex-wrap items-center gap-3 border border-amber-500/20 bg-amber-500/5 px-3 py-2" data-testid={`grid-auto-idea-${i.id}`}>
-        <div className="flex-1 min-w-[240px]"><div className="text-xs text-white">{i.title}{i.gain_r != null ? ` (${sg(i.gain_r)})` : ""}</div><div className="text-[11px] text-neutral-500">{i.text}</div></div>
+        <div className="flex-1 min-w-[240px]"><div className="text-xs text-white">{i.title}{i.gain_r != null ? ` (${sg(i.gain_r)}${i.gain_label ? ` ${i.gain_label}` : ""})` : ""}</div><div className="text-[11px] text-neutral-500">{i.text}</div></div>
         <button data-testid={`grid-auto-accept-${i.id}`} onClick={() => onAccept(i)} className="h-7 px-3 text-xs border border-amber-500/50 text-amber-300 hover:bg-amber-500/10 transition-colors duration-150">Внедрить</button>
       </div>
     ))}
@@ -45,7 +45,11 @@ const Ideas = ({ ideas, onAccept }) => (!ideas?.length ? null : (
 
 export const AutoGrid = ({ on, onChange }) => {
   const [s, setS] = useState(null);
-  const load = useCallback(() => api.get("/autotrade/grid/auto").then((r) => setS(r.data)).catch(() => {}), []);
+  const seq = useRef(0);
+  const load = useCallback(() => {
+    const n = ++seq.current;
+    return api.get("/autotrade/grid/auto").then((r) => { if (n === seq.current) setS(r.data); }).catch(() => {});
+  }, []);
   useEffect(() => { load(); }, [load, on]);
   useEffect(() => {
     if (!s?.running) return undefined;

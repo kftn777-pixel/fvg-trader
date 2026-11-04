@@ -254,6 +254,11 @@ async def _run(apply):
     stage = lambda s: _job.__setitem__("stage", s)  # noqa: E731
     t_start = time.time()
     try:
+        for _ in range(120):
+            if not grid.job()["running"]:
+                break
+            stage("жду окончания пересчёта сделок по свечам")
+            await asyncio.sleep(3)
         c = await autotrade.config()
         g0 = grid.params(c)
         P, by_id = await _build(stage, c)
@@ -264,7 +269,7 @@ async def _run(apply):
         cur_all, cur_h2 = await asyncio.to_thread(_current, ctx, c)
         allm = np.ones(P["T"], bool)
         auto_r = _eval(ctx, gains, pick, ctx.h1)
-        res = {"at": now_iso(), "secs": round(time.time() - t_start, 1), "trades": int(P["T"]), "oos": bool(c.get("grid_oos")),
+        res = {"at": now_iso(), "secs": round(time.time() - t_start, 1), "trades": int(P["T"]), "trades1": int(ctx.h1.sum()), "oos": bool(c.get("grid_oos")),
                "mid": datetime.fromtimestamp(ctx.mid, timezone.utc).isoformat() if ctx.mid else None,
                "base_r": round(float(ctx.base[ctx.h1].sum()), 2), "auto_r": round(auto_r, 2), "cur_r": round(cur_all if not c.get("grid_oos") else cur_all - cur_h2, 2),
                "base_all_r": round(float(ctx.base.sum()), 2), "auto_all_r": round(_eval(ctx, gains, pick, allm), 2), "cur_all_r": round(cur_all, 2),
@@ -306,7 +311,7 @@ def _ideas(ctx, c, g0, pick, gains, res):
         g1 = _eval(ctx, gains, p1, h1) - float(ctx.base[h1].sum())
         g2 = _eval(ctx, gains, p1, ~h1) - float(ctx.base[~h1].sum())
         if g1 > 0 and g2 < g1 * 0.4:
-            out.append({"id": "oos", "title": "Включить «Проверку на новых данных»", "gain_r": round(g2, 2),
+            out.append({"id": "oos", "title": "Включить «Проверку на новых данных»", "gain_r": round(g2, 2), "gain_label": "на второй половине",
                         "text": f"Настройки, подобранные по первой половине бэктеста, на второй дали {g2:+.1f}R против {g1:+.1f}R на первой — "
                                 "подбор по всему бэктесту похож на подгонку. С проверкой «Авто» выбирает по первой половине.", "patch": {"grid_oos": True}})
     if g0.get("range_only"):

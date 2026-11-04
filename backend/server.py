@@ -2074,6 +2074,8 @@ class GridApply(BaseModel):
 async def autotrade_grid_apply(body: GridApply):
     """Chosen pair × strategy combos for «Только выбранные связки»; switching one on also applies its best trailing distance."""
     c = await autotrade.config()
+    if c.get("grid_auto"):
+        raise HTTPException(409, "включён режим «Авто» — связки он подбирает сам")
     rows = {r["key"]: r for r in (await atsim.run())["grid"]["rows"]}
     keys = [k for k in dict.fromkeys(body.keys) if k in rows or not body.on]
     cur, tmap = list(c.get("grid_keys") or []), dict(c.get("trail_map") or {})
@@ -2095,6 +2097,8 @@ async def autotrade_grid_apply(body: GridApply):
 @api.post("/autotrade/grid/oos-drop")
 async def autotrade_grid_oos_drop():
     """Removes the grid from chosen combos where it lost R on the second half of the backtest."""
+    if (await autotrade.config()).get("grid_auto"):
+        raise HTTPException(409, "включён режим «Авто» — связки он подбирает сам")
     g = (await atsim.run())["grid"]
     if not g.get("oos"):
         raise HTTPException(409, "включите «Проверка на новых данных»")
@@ -2108,14 +2112,26 @@ async def autotrade_grid_oos_drop():
 
 @api.put("/autotrade/config")
 async def autotrade_cfg(body: AutoCfg):
+    from grid import params as grid_params
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     blocked = await autotrade.switch_blocked(patch.get("executor"))
     if blocked:
         raise HTTPException(409, blocked)
     if patch.get("executor"):
         await autotrade.drop_confirm(patch["executor"])
+    cur = await autotrade.config()
+    rerun = False
+    if cur.get("grid_auto") and patch.get("grid_auto") is not False:
+        if "grid_rec" in patch:
+            raise HTTPException(409, "включён режим «Авто» — связки и уровни сетки он подбирает сам")
+        if "grid_cfg" in patch:
+            old = {k: v for k, v in grid_params(cur).items() if k != "range_only"}
+            new = {k: v for k, v in patch["grid_cfg"].items() if k != "range_only"}
+            if any(old.get(k) != v and not (isinstance(v, float) and isinstance(old.get(k), (int, float)) and abs(old[k] - v) < 1e-9) for k, v in new.items()):
+                raise HTTPException(409, "включён режим «Авто» — уровни сетки он подбирает сам")
+            rerun = True
     c = await autotrade.save(patch)
-    if patch.get("grid_auto"):
+    if patch.get("grid_auto") or rerun or (cur.get("grid_auto") and "wtp" in patch or cur.get("grid_auto") and "wtp_strats" in patch):
         import gridopt
         gridopt.start(True)
     return c

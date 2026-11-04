@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Layers } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -73,7 +73,11 @@ export const GridPanel = () => {
   const [f, setF] = useState(null);
   const cfgKey = g ? JSON.stringify(g.cfg) : "";
   useEffect(() => { if (cfgKey) setF(JSON.parse(cfgKey)); }, [cfgKey]);
-  const load = useCallback(() => api.get("/autotrade/grid").then((r) => setG(r.data)).catch(() => {}), []);
+  const seq = useRef(0);
+  const load = useCallback(() => {
+    const n = ++seq.current;
+    return api.get("/autotrade/grid").then((r) => { if (n === seq.current) setG(r.data); }).catch(() => {});
+  }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (!g?.job?.running) return undefined;
