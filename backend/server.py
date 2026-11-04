@@ -1965,6 +1965,7 @@ class GridCfg(BaseModel):
     trail_r: float = Field(1.0, ge=0.25, le=5)
     rr_on: bool = False
     rr_max: float = Field(2.1, ge=0.3, le=50)
+    range_only: bool = False
 
     @model_validator(mode="after")
     def _far(self):
@@ -1979,6 +1980,9 @@ class AutoCfg(BaseModel):
     grid_rec: Optional[bool] = None
     grid_cfg: Optional[GridCfg] = None
     grid_oos: Optional[bool] = None
+    grid_auto: Optional[bool] = None
+    wtp: Optional[bool] = None
+    wtp_strats: Optional[list[Literal["S1", "S2", "S3", "R-A", "R-C", "BO"]]] = None
     full_auto: Optional[bool] = None
     risk_pct: Optional[float] = Field(None, gt=0, le=5)
     max_open: Optional[int] = Field(None, ge=1, le=50)
@@ -2019,16 +2023,46 @@ async def autotrade_guard():
 @api.get("/autotrade/grid")
 async def autotrade_grid():
     import grid
+    import gridopt
     c = await autotrade.config()
     await grid.ensure(c)
+    await gridopt.maybe_auto(c)
     g = (await atsim.run())["grid"]
     gc = grid.params(c)
     ver = int(((await db.ea_state.find_one({"_id": "ea"}, {"ver": 1})) or {}).get("ver") or 0)
     default = grid.plan(gc) == grid.plan(grid.DEFAULT) and gc["be"] and not gc["trail"]
     return {**g, "on": bool(c.get("grid")), "rec_only": bool(c.get("grid_rec")), "job": grid.job(), "executor": c["executor"],
             "cfg": gc, "plan": [{"at": round(f * 100, 2), "pct": round(w * 100, 2)} for f, w in grid.plan(gc)], "trails": grid.TRAILS,
-            "keys": c.get("grid_keys") or [], "trail_map": c.get("trail_map") or {},
+            "keys": c.get("grid_keys") or [], "trail_map": c.get("trail_map") or {}, "auto": bool(c.get("grid_auto")),
             "ea_ver": ver, "ea_ok": ver >= (autotrade.GRID_VER if default else autotrade.GRID2_VER), "ea_need": autotrade.GRID_VER if default else autotrade.GRID2_VER}
+
+
+@api.get("/autotrade/grid/auto")
+async def autotrade_grid_auto():
+    import gridopt
+    return {**await gridopt.state(), "on": bool((await autotrade.config()).get("grid_auto"))}
+
+
+@api.post("/autotrade/grid/auto/run")
+async def autotrade_grid_auto_run():
+    """«Подобрать сейчас»: picks and applies the grid settings for the maximum total R."""
+    import gridopt
+    return {"started": gridopt.start(True)}
+
+
+@api.post("/autotrade/grid/auto/accept/{idea_id}")
+async def autotrade_grid_auto_accept(idea_id: str):
+    import gridopt
+    idea = await gridopt.accept(idea_id)
+    if not idea:
+        raise HTTPException(404, "предложение не найдено")
+    return idea
+
+
+@api.get("/autotrade/wtp")
+async def autotrade_wtp():
+    c = await autotrade.config()
+    return {**(await atsim.run())["wtp"], "on": bool(c.get("wtp")), "strats": c.get("wtp_strats")}
 
 
 class GridApply(BaseModel):
@@ -2080,7 +2114,11 @@ async def autotrade_cfg(body: AutoCfg):
         raise HTTPException(409, blocked)
     if patch.get("executor"):
         await autotrade.drop_confirm(patch["executor"])
-    return await autotrade.save(patch)
+    c = await autotrade.save(patch)
+    if patch.get("grid_auto"):
+        import gridopt
+        gridopt.start(True)
+    return c
 
 
 @api.post("/autotrade/halt")

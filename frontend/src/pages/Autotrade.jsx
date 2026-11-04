@@ -4,6 +4,7 @@ import { EaConnect } from "@/components/autotrade/EaConnect";
 import { BybitPanel, ConfirmBanner } from "@/components/autotrade/BybitPanel";
 import { LiveGuard } from "@/components/autotrade/LiveGuard";
 import { GridPanel } from "@/components/autotrade/GridPanel";
+import { WTarget } from "@/components/autotrade/WTarget";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
@@ -167,6 +168,7 @@ export default function Autotrade() {
               </div>
             )}
             <GridPanel />
+            <WTarget />
             <Toggle testId="at-skip-alerts-switch" label="Сообщать о неотправленных ордерах" checked={c.skip_alerts !== false} onChange={(v) => save({ skip_alerts: v }, v ? "Сообщения о пропусках включены" : "Сообщения о пропусках выключены")}
               hint="Ответом на сигнал в Telegram: почему ордер не ушёл (пара занята, нет у брокера, лимит сделок…) и о развороте." />
             {!bb && <Toggle testId="at-broker-only-switch" label="Только символы брокера" checked={!!c.broker_only} onChange={(v) => save({ broker_only: v }, v ? "Сигналы по инструментам, которых нет у брокера, будут пропускаться" : "Ограничение по брокеру снято")}

@@ -9,8 +9,10 @@ from core import db
 from candles import get_candles
 from tenant import PerUser
 
-V = 2
-DEFAULT = {"first_pct": 70.0, "first_at": 70.0, "steps": 4, "far": 100.0, "be": True, "trail": False, "trail_r": 1.0, "rr_on": False, "rr_max": 2.1}
+V = 3
+DEFAULT = {"first_pct": 70.0, "first_at": 70.0, "steps": 4, "far": 100.0, "be": True, "trail": False, "trail_r": 1.0, "rr_on": False, "rr_max": 2.1,
+           "range_only": False}
+RANGE = ("R-A", "R-C")
 TRAILS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
 HORIZON = 300
 H4 = 4 * 3600
@@ -52,6 +54,11 @@ def rr(entry, sl, tp):
 def rr_ok(g, v):
     """«Только сделки с R:R меньше порога»: the grid applies when the planned R:R at entry is below rr_max."""
     return not g.get("rr_on") or (v is not None and v < g["rr_max"])
+
+
+def scope_ok(g, key):
+    """«Сетка только для боковых стратегий»: R-A / R-C."""
+    return not g.get("range_only") or key.split("|")[1] in RANGE
 
 
 def ckey(base, strategy):
@@ -127,31 +134,61 @@ async def _bars(sym, t0):
         return []
 
 
+async def _engine_p():
+    from core import get_settings
+    from engine import engine_params
+    return engine_params(await get_settings())
+
+
+async def levels_for(sym, P):
+    import wtarget
+    try:
+        wb = (await asyncio.wait_for(get_candles(sym, "W", 400), 90))[0]
+    except Exception:  # noqa: BLE001
+        return None
+    return wtarget.Levels(wb, P) if wb else None
+
+
 def _net(gross, r, cost):
     return round(gross - ((cost or {}).get("r_gross", r) - r), 3)
 
 
 def _main_tr(x):
     return {"entry": x["entry"], "sl": x["sl"], "tp": x["tp"], "dir": x["direction"], "fill": x.get("fill_t"), "end": x.get("close_t"),
-            "outcome": x.get("outcome"), "exit_price": x.get("exit_price"), "r_gross": (x.get("cost") or {}).get("r_gross", x["result_r"])}
+            "outcome": x.get("outcome"), "exit_price": x.get("exit_price"), "r_gross": (x.get("cost") or {}).get("r_gross", x["result_r"]),
+            "t_setup": int(x.get("setup_bar") or 0) // 1000 + H4, "be": bool(x.get("be"))}
 
 
 def _bo_tr(t):
     risk = abs((t.get("entry") or 0) - (t.get("sl") or 0))
     px = t["entry"] + t["result_r"] * risk * (1 if t["direction"] == "long" else -1) if risk else None
     return {"entry": t.get("entry"), "sl": t.get("sl"), "tp": t.get("tp"), "dir": t["direction"], "fill": t.get("entry_t"), "end": t.get("exit_t"),
-            "outcome": "tp" if t.get("status") == "tp" else t.get("status"), "exit_price": px, "r_gross": t["result_r"]}
+            "outcome": "tp" if t.get("status") == "tp" else t.get("status"), "exit_price": px, "r_gross": t["result_r"],
+            "t_setup": t.get("order_t") or 0, "be": bool(t.get("be"))}
 
 
-def _calc(items, bars, g):
+def wt_of(tr, bars, lv):
+    """The trade with its take moved to the W fractal (None: no valid fractal) — transformed trade for replays."""
+    import wtarget
+    w = lv.at(tr["t_setup"], tr["entry"], tr["dir"]) if lv and tr.get("t_setup") else None
+    if not wtarget.valid(w, tr["entry"], tr["sl"], tr["dir"]):
+        return None
+    return wtarget.transform(tr, bars, w, tr["entry"] if tr.get("be") else tr["sl"])
+
+
+def _calc(items, bars, g, lv):
     out = []
     for k, x in items:
-        if k == "m":
-            vs, hit = variants(_main_tr(x), bars, g)
-            vs = {a: _net(b, x["result_r"], x.get("cost")) for a, b in vs.items()} if vs else None
-        else:
-            vs, hit = variants(_bo_tr(x["trade"]), bars, g)
-        out.append((k, x["id"], vs, hit))
+        tr = _main_tr(x) if k == "m" else _bo_tr(x["trade"])
+        r0, cost = (x["result_r"], x.get("cost")) if k == "m" else (x["trade"]["result_r"], None)
+        net = (lambda vs: {a: _net(b, r0, cost) for a, b in vs.items()} if vs else None) if k == "m" else (lambda vs: vs)  # noqa: E731
+        vs, hit = variants(tr, bars, g)
+        w = None
+        t2 = wt_of(tr, bars, lv)
+        if t2:
+            v2, h2 = variants(t2, bars, g)
+            w = {"tp": t2["tp"], "end": t2["end"], "r": _net(t2["r_gross"], r0, cost) if k == "m" else t2["r_gross"], "t": net(v2), "hit": h2} if v2 else None
+        out.append((k, x["id"], net(vs), hit, w))
     return out
 
 
@@ -164,7 +201,7 @@ async def _run(g):
     s = sig(g)
     q_main, q_bo = _queries(s)
     main = await db.trades.find(q_main, {"_id": 0, "id": 1, "symbol": 1, "direction": 1, "entry": 1, "sl": 1, "tp": 1, "fill_t": 1, "close_t": 1,
-                                         "outcome": 1, "exit_price": 1, "result_r": 1, "cost": 1}).to_list(None)
+                                         "outcome": 1, "exit_price": 1, "result_r": 1, "cost": 1, "setup_bar": 1, "be": 1}).to_list(None)
     bos = await db.breakouts.find(q_bo, {"_id": 0, "id": 1, "symbol": 1, "trade": 1}).to_list(None)
     by = {}
     for t in main:
@@ -172,11 +209,13 @@ async def _run(g):
     for e in bos:
         by.setdefault(e["symbol"], []).append(("b", e))
     _job.update(done=0, total=len(main) + len(bos))
+    P = await _engine_p()
     for sym, items in by.items():
         t0 = min((x.get("fill_t") or 0) if k == "m" else (x["trade"].get("entry_t") or 0) for k, x in items) or time.time()
         bars = await _bars(sym, t0)
-        for k, tid, vs, hit in await asyncio.to_thread(_calc, items, bars, g):
-            doc = {"v": s, "hit": hit, "t": vs, "nodata": vs is None}
+        lv = await levels_for(sym, P)
+        for k, tid, vs, hit, w in await asyncio.to_thread(_calc, items, bars, g, lv):
+            doc = {"v": s, "hit": hit, "t": vs, "nodata": vs is None, "w": w}
             if k == "m":
                 await db.trades.update_one({"id": tid}, {"$set": {"grid": doc}})
             else:

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AutoGrid } from "@/components/autotrade/AutoGrid";
 
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
 const usd = (v) => `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
@@ -92,14 +93,21 @@ export const GridPanel = () => {
           <Layers className="w-4 h-4 text-sky-400" />Сетка закрытия
         </label>
         <label className="flex items-center gap-2 text-xs text-neutral-300">
-          <Switch data-testid="at-grid-rec-switch" checked={g.rec_only} disabled={!g.on} onCheckedChange={(v) => save({ grid_rec: v }, v ? `Сетка только на выбранных связках (${g.keys.length})` : "Сетка на всех связках")} />
+          <Switch data-testid="at-grid-rec-switch" checked={g.rec_only} disabled={!g.on || g.auto} onCheckedChange={(v) => save({ grid_rec: v }, v ? `Сетка только на выбранных связках (${g.keys.length})` : "Сетка на всех связках")} />
           Только выбранные связки ({g.keys.length})
         </label>
         <Link to="/stats" data-testid="at-grid-to-stats" className="text-xs text-sky-400 hover:underline">Рекомендации по связкам — в Статистике →</Link>
       </div>
-      <Params g={g} f={f} setF={setF} onSave={saveCfg} />
-      <Stops g={g} f={f} onSave={saveCfg} />
-      <RrLimit g={g} f={f} setF={setF} onSave={saveCfg} />
+      <label className="flex items-center gap-2 text-xs text-neutral-300">
+        <Switch data-testid="at-grid-range-switch" checked={!!g.cfg.range_only} onCheckedChange={(v) => saveCfg({ ...g.cfg, range_only: v })} />
+        Сетка только для боковых стратегий (R-A, R-C)
+      </label>
+      <AutoGrid on={g.auto} onChange={load} />
+      <fieldset disabled={g.auto} className="space-y-3 disabled:opacity-50" data-testid="at-grid-manual">
+        <Params g={g} f={f} setF={setF} onSave={saveCfg} />
+        <Stops g={g} f={f} onSave={saveCfg} />
+        <RrLimit g={g} f={f} setF={setF} onSave={saveCfg} />
+      </fieldset>
       <p className="text-[11px] text-neutral-500" data-testid="at-grid-plan">{planText(g)} {g.cfg.be ? "Стоп переносится в безубыток после первой части." : ""} {g.cfg.trail ? `Трейлинг-стоп после первой части: ${g.cfg.trail_r}R за ценой (для связок с применённой рекомендацией — их дистанция).` : ""} {g.cfg.rr_on ? `Только сделки с плановым R:R меньше ${g.cfg.rr_max}R.` : ""}
         {" "}Бэктест и «Как в автоторговле» учитывают сетку только при включённой кнопке.</p>
       <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-stats">

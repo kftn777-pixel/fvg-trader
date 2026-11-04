@@ -45,7 +45,7 @@ async def set_deposit(v):
 
 def _gt(doc, gs):
     doc = doc or {}
-    return (doc.get("t") if doc.get("v") == gs else None), doc.get("hit")
+    return (doc.get("t") if doc.get("v") == gs else None), doc.get("hit"), (doc.get("w") if doc.get("v") == gs else None)
 
 
 async def signals(cut=None):
@@ -65,7 +65,7 @@ async def signals(cut=None):
         out.append({"src": "main", "id": t["id"], "symbol": t["symbol"], "kind": t["strategy"], "dir": t["direction"], "t0": t0,
                     "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else ("vision" if t["id"] in cut else None),
                     "entry": t.get("entry"), "sl": t.get("sl"), "tp": t.get("tp"), "fill": t.get("fill_t"), "phase": t.get("phase"),
-                    "gt": _gt(t.get("grid"), gs)[0], "ghit": _gt(t.get("grid"), gs)[1]})
+                    "gt": _gt(t.get("grid"), gs)[0], "ghit": _gt(t.get("grid"), gs)[1], "wt": _gt(t.get("grid"), gs)[2]})
     cfg = await bo.config()
     f, muted = boa.filters(cfg), cfg.get("muted") or []
     evs = await db.breakouts.find({"backfill": True, "trade.status": {"$in": list(bo.CLOSED)}, "trade.result_r": {"$ne": None}},
@@ -76,12 +76,29 @@ async def signals(cut=None):
         out.append({"src": "bo", "id": e["id"], "symbol": e["symbol"], "kind": e.get("name") or e["symbol"], "dir": tr["direction"], "t0": t0,
                     "t1": max((tr.get("exit_t") or tr["order_t"]) + H4, t0), "r": tr["result_r"], "pre": None if boa.passes(e, f, muted) else "bo_filtered",
                     "entry": tr.get("entry"), "sl": tr.get("sl"), "tp": tr.get("tp"), "fill": tr.get("entry_t"),
-                    "gt": _gt(tr.get("grid"), gs)[0], "ghit": _gt(tr.get("grid"), gs)[1]})
+                    "gt": _gt(tr.get("grid"), gs)[0], "ghit": _gt(tr.get("grid"), gs)[1], "wt": _gt(tr.get("grid"), gs)[2]})
     for x in out:
         x["base"] = at._base(x["symbol"])
         x["ckey"] = grid.ckey(x["base"], x["kind"] if x["src"] == "main" else "BO")
         x["rr"] = grid.rr(x["entry"], x["sl"], x["tp"])
     return out
+
+
+def _apply_wtp(sigs, c):
+    """«Цель — W фрактал» for the chosen strategies: R / grid replays / take of every signal with a valid W fractal become the W ones."""
+    import wtarget
+    import grid
+    n, gain = 0, 0.0
+    for x in sigs:
+        st = x["kind"] if x["src"] == "main" else "BO"
+        if x.get("wt") and wtarget.on_for(c, st):
+            gain += x["wt"]["r"] - x["r"]
+            n += 1
+            x["r_tp0"], x["r"], x["gt"], x["ghit"], x["tp"] = x["r"], x["wt"]["r"], x["wt"]["t"], x["wt"].get("hit"), x["wt"]["tp"]
+            x["rr"] = grid.rr(x["entry"], x["sl"], x["tp"])
+            x["t1"] = max(x["t0"], x["wt"]["end"] + H4) if x["wt"].get("end") else x["t1"]
+    have = sum(1 for x in sigs if x.get("wt"))
+    return {"on": bool(c.get("wtp")), "strats": c.get("wtp_strats") or wtarget.STRATS, "changed": n, "gain_r": round(gain, 2), "with_w": have}
 
 
 def _apply_grid(sigs, c):
@@ -93,7 +110,7 @@ def _apply_grid(sigs, c):
     keys, tmap = set(c.get("grid_keys") or []), c.get("trail_map") or {}
     n, gain = 0, 0.0
     for x in sigs:
-        if x.get("gt") and not grid.rr_ok(g, x["rr"]):
+        if x.get("gt") and not (grid.rr_ok(g, x["rr"]) and grid.scope_ok(g, x["ckey"])):
             x["gt"], x["ghit"] = {k: x["r"] for k in x["gt"]}, False
         if on and x.get("gt") and (not only or x["ckey"] in keys):
             v = grid.tkey(tmap.get(x["ckey"], g["trail_r"])) if g["trail"] else "off"
@@ -348,10 +365,12 @@ async def run():
     import grid
     gs = grid.sig(grid.params(c))
     gcount = await db.trades.count_documents({"source": "backtest", "grid.v": gs}) + await db.breakouts.count_documents({"backfill": True, "trade.grid.v": gs})
-    key = (*key, str(mg), await _price_ver(), *(str(c.get(k)) for k in ("grid", "grid_rec", "grid_cfg", "grid_keys", "trail_map", "grid_oos")), gcount)
+    key = (*key, str(mg), await _price_ver(), *(str(c.get(k)) for k in ("grid", "grid_rec", "grid_cfg", "grid_keys", "trail_map", "grid_oos", "wtp", "wtp_strats")), gcount)
     if _cache["key"] == key and time.time() - _cache["at"] < 120:
         return _cache["res"]
     sigs = await signals(cut)
+    plain = [dict(x) for x in sigs] if c.get("wtp") else None
+    wres = _apply_wtp(sigs, c)
     gres = _apply_grid(sigs, c)
     if gres["computed"] < gres["total"]:
         await grid.ensure(c)
@@ -362,6 +381,10 @@ async def run():
     if gres["on"]:
         off = replay([{**x, "r": x.get("r0", x["r"])} for x in sigs], c, dep, price, mg)
         gres["final_off"], gres["taken_r_off"] = round(off["final"], 2), metrics([x["r"] for x in off["taken"]])["total_r"]
+    if plain is not None:
+        _apply_grid(plain, c)
+        off = replay(plain, c, dep, price, mg)
+        wres.update(final=round(r["final"], 2), final_off=round(off["final"], 2), taken_r=gres["taken_r"], taken_r_off=metrics([x["r"] for x in off["taken"]])["total_r"])
     tk, sk = r["taken"], r["skipped"]
     by_reason = {k: {"label": v, "n": sum(1 for x in sk if x["reason"] == k), "r": round(sum(x["r"] for x in sk if x["reason"] == k), 2)} for k, v in REASONS.items()}
     days = {}
@@ -377,7 +400,8 @@ async def run():
            "rules": {k: c.get(k) for k in ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "sources", "pair_mode")}, "reversed": r["reversed"],
            "curve": _thin(r["curve"]), "skipped": [_row(x) for x in sorted(sk, key=lambda x: -x["t0"])[:300]],
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
-           "grid": gres, "grid_r": {x["id"]: x["r"] for x in sigs if x["src"] == "main" and "r0" in x and x["r0"] != x["r"]},
+           "grid": gres, "wtp": wres,
+           "grid_r": {x["id"]: x["r"] for x in sigs if x["src"] == "main" and (("r0" in x and x["r0"] != x["r"]) or ("r_tp0" in x and x["r_tp0"] != x["r"]))},
            "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
     score = {}
     for x in sigs:

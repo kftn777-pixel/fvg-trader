@@ -3,18 +3,21 @@ Semi-auto: order is queued when the user presses 'Вошёл'/'Взял'. Full a
 import logging
 import math
 import secrets
+import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 import tenant
 import grid as grid_mod
+import wtarget
 
 log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
            "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False,
            "pair_mode": "block", "skip_alerts": True, "grid": False, "grid_rec": False,
-           "grid_cfg": dict(grid_mod.DEFAULT), "grid_keys": [], "trail_map": {}, "grid_oos": False}
+           "grid_cfg": dict(grid_mod.DEFAULT), "grid_keys": [], "trail_map": {}, "grid_oos": False, "grid_auto": False,
+           "wtp": False, "wtp_strats": ["S1", "S2", "S3", "R-A", "R-C", "BO"]}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
 EA_VERSION = 7
@@ -119,7 +122,7 @@ def grid_fields(c, app_sym, source, kind, entry, sl, tp, dg):
     if not (c.get("grid") and tp and entry and sl and source != "test") or (c.get("grid_rec") and key not in (c.get("grid_keys") or [])):
         return {}
     g = grid_mod.params(c)
-    if not grid_mod.rr_ok(g, grid_mod.rr(entry, sl, tp)):
+    if not (grid_mod.rr_ok(g, grid_mod.rr(entry, sl, tp)) and grid_mod.scope_ok(g, key)):
         return {}
     lv, cm = grid_mod.levels(entry, tp, g), grid_mod.cum(g)
     tr = float((c.get("trail_map") or {}).get(key, g["trail_r"])) if g["trail"] else 0.0
@@ -167,13 +170,18 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
             await _log(source, ref, app_sym, "margin_guard", note)
             return None
     after = (await _reverse(busy, source, app_sym, direction) if busy else []) + freed
+    wnote = None
+    if not test and tp and entry and sl and wtarget.on_for(c, kind_key if source == "main" else "BO"):
+        w = await wtarget.live_level(app_sym, entry, sl, direction, time.time())
+        if w:
+            tp, wnote = w, f"цель — W фрактал {w:g} (вместо {tp:g})"
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
          "created_at": now_iso(), "after": after, "kind": kind_key,
          **grid_fields(c, app_sym, source, kind_key, entry, sl, tp, dg),
-         "events": [{"at": now_iso(), "status": "queued", "note": "в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди"}]}
+         "events": [{"at": now_iso(), "status": "queued", "note": ("в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди") + (f" · {wnote}" if wnote else "")}]}
     await db.ea_orders.insert_one(dict(o))
     return o
 

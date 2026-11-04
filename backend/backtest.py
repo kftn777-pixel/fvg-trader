@@ -123,6 +123,9 @@ async def run(bars=3000, syms=None):
             await vision.tag_backtest()
         await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "done", "finished": now_iso(), "sources": srcs, "stage": "",
                                                                      "cost_summary": {**execcost.summary(costs), "skipped_lot": skipped, "no_spec": no_spec}}})
+        import autotrade
+        import gridopt
+        await gridopt.maybe_auto(await autotrade.config())
     except Exception as e:  # noqa: BLE001
         await db.backtest_runs.update_one({"run_id": rid}, {"$set": {"status": "failed", "error": str(e)}}, upsert=True)
     finally:
