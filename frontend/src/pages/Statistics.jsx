@@ -15,6 +15,8 @@ import { Switch } from "@/components/ui/switch";
 import { GroupToggles } from "@/components/GroupToggles";
 import { VirtualStrategies } from "@/components/stats/VirtualStrategies";
 import { MirrorCard } from "@/components/stats/MirrorCard";
+import { GridRecPanel } from "@/components/stats/GridRecPanel";
+import { OpenPositions } from "@/components/OpenPositions";
 
 const VIEWS = [["main", "Основная стратегия"], ["virtual", "Тестовые стратегии"]];
 
@@ -100,6 +102,7 @@ export default function Statistics() {
       {s && <GroupTabs group={group} onGroup={setGroup} byGroup={s.by_group} />}
       <BacktestPanel onDone={() => setTick((x) => x + 1)} onShow={() => { setSource("backtest"); setTick((x) => x + 1); }} />
       <MirrorCard onOpen={() => setView("virtual")} />
+      <OpenPositions testId="stats-open-positions" />
       {tot && <StatTiles tot={tot} last={<Metric testId="stat-skipped" label="Пропущено по риску" value={s.skipped_risk} tone="text-amber-400" />} />}
       {s && (
         <>
@@ -114,6 +117,7 @@ export default function Statistics() {
             <Compare testId="bot-vs-me-stats" title={`Бот против меня · ${s.bot_vs_me.n} решений`} a={s.bot_vs_me.bot} b={s.bot_vs_me.me} la="Бот" lb={`Я (взял ${s.bot_vs_me.took} · ручных ${s.bot_vs_me.manual_n})`} />
           </div>
           <Slices s={s} />
+          <GridRecPanel tick={tick} />
           <StopOptPanel />
           <VisionPanel kind="main" />
           <EtfComparePanel />

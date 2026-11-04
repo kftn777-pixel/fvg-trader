@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate } from "@/lib/api";
 import { Panel, StatusBadge, RValue } from "@/components/Primitives";
 import { TradeDrawer } from "@/components/TradeDrawer";
+import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 import { MoneyCells, MONEY_HEADERS } from "@/components/journal/MoneyCells";
 import { CompoundToggle } from "@/components/journal/CompoundToggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -24,6 +25,7 @@ export default function Journal() {
   const [f, setF] = useState({ symbol: "", strategy: "", status: "", source: "" });
   const [sp, setSp] = useSearchParams();
   const [openId, setOpenId] = useState(sp.get("trade"));
+  const [boId, setBoId] = useState(null);
   const load = () => {
     const params = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
     api.get("/trades", { params: { ...params, limit: 500, money: true } }).then((r) => setRows(r.data));
@@ -40,7 +42,7 @@ export default function Journal() {
       </div>
       <div className="flex flex-wrap gap-3">
         <Filter testId="filter-symbol" value={f.symbol} onChange={set("symbol")} placeholder="Пара" options={pairs.map((p) => [p, p])} />
-        <Filter testId="filter-strategy" value={f.strategy} onChange={set("strategy")} placeholder="Стратегия" options={STRATEGIES.map((s) => [s, STRATEGY_NAMES[s]])} />
+        <Filter testId="filter-strategy" value={f.strategy} onChange={set("strategy")} placeholder="Стратегия" options={[...STRATEGIES.map((s) => [s, STRATEGY_NAMES[s]]), ["BO", "Пробой W"]]} />
         <Filter testId="filter-status" value={f.status} onChange={set("status")} placeholder="Статус" options={Object.entries(STATUS_RU)} />
         <Filter testId="filter-source" value={f.source} onChange={set("source")} placeholder="Источник" options={[["live", "live"], ["backtest", "backtest"], ["demo", "demo"]]} />
         <CompoundToggle onChange={load} />
@@ -56,17 +58,17 @@ export default function Journal() {
             </thead>
             <tbody>
               {rows.map((t, i) => (
-                <tr key={t.id} data-testid={`journal-row-${i}`} onClick={() => setOpenId(t.id)} className="border-b border-[#1a1a1a] hover:bg-[#1a1a1a] cursor-pointer transition-colors duration-100">
+                <tr key={t.id} data-testid={`journal-row-${i}`} onClick={() => (t.kind === "bo" ? setBoId(t.id) : setOpenId(t.id))} className="border-b border-[#1a1a1a] hover:bg-[#1a1a1a] cursor-pointer transition-colors duration-100">
                   <td className="px-3 py-2 font-mono text-xs text-neutral-400 whitespace-nowrap">{fmtDate(t.setup_time)}</td>
                   <td className="px-3 py-2 font-mono font-bold">{t.symbol}</td>
-                  <td className="px-3 py-2 font-mono text-xs">{t.strategy}</td>
+                  <td className="px-3 py-2 font-mono text-xs" data-testid={`journal-strategy-${i}`}>{t.kind === "bo" ? "Пробой W" : t.strategy}</td>
                   <td className={`px-3 py-2 font-mono text-xs ${t.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{t.direction === "long" ? "L" : "S"}</td>
                   <td className="px-3 py-2 text-xs">{PHASE_RU[t.phase] || t.phase}</td>
                   <td className="px-3 py-2 font-mono text-xs">{fmtPrice(t.entry, t.symbol)}</td>
                   <td className="px-3 py-2 font-mono text-xs text-red-300">{t.source === "backtest" ? "—" : fmtPrice(t.sl, t.symbol)}</td>
                   <td className="px-3 py-2 font-mono text-xs text-emerald-300">{t.source === "backtest" ? "—" : fmtPrice(t.tp, t.symbol)}</td>
                   <td className="px-3 py-2 font-mono text-xs">{t.rr ? `1:${Number(t.rr).toFixed(1)}` : "—"}</td>
-                  <td className="px-3 py-2 text-xs">{t.target_type === "fractal" ? "фрактал" : "фикс."}{t.tight ? " ·близко" : ""}</td>
+                  <td className="px-3 py-2 text-xs">{t.kind === "bo" ? t.tp_label || "—" : t.target_type === "fractal" ? "фрактал" : "фикс."}{t.tight ? " ·близко" : ""}</td>
                   <td className="px-3 py-2"><StatusBadge status={t.status} label={STATUS_RU[t.status]} /></td>
                   <td className="px-3 py-2"><RValue r={t.result_r} /></td>
                   <MoneyCells m={t.money} i={i} />
@@ -78,6 +80,7 @@ export default function Journal() {
           {!rows.length && <div className="p-8 text-center text-sm text-neutral-500" data-testid="journal-empty">Записей нет</div>}
         </div>
       </Panel>
+      {boId && <BreakoutCard id={boId} onClose={() => setBoId(null)} />}
       <TradeDrawer tradeId={openId} onClose={() => { setOpenId(null); if (sp.get("trade")) setSp({}, { replace: true }); }} onChange={load} />
     </div>
   );

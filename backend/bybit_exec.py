@@ -414,6 +414,7 @@ async def reconcile(cfg):
         elif o["status"] == "filled":
             if not o.get("fill_price"):
                 await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"fill_price": float(p["avgPrice"])}})
+            await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"float_pnl": float(p.get("unrealisedPnl") or 0), "float_at": now_iso()}})
             if o.get("grid"):
                 await _grid(cfg, o, p)
             if not o.get("b_be") or o.get("be_done"):
@@ -467,31 +468,38 @@ async def commands(cfg, pos):
         await at._cmd_done(cmd["id"], cmd["action"], who="Bybit")
 
 
-GRID_W = [0.70, 0.075, 0.075, 0.075]
-
-
 async def _grid(cfg, o, p):
-    """Take-profit grid on Bybit: reduce-only limits for 70% + 3 × 7.5% at L1..L4 (the rest closes at the TP), stop to breakeven after L1."""
-    if not o.get("grid_set") and o.get("b_tp") and o.get("b_step"):
-        e, tp, lots = float(p.get("avgPrice") or o["b_entry"]), o["b_tp"], o["lots"]
-        side = "Sell" if o["direction"] == "long" else "Buy"
-        placed = []
-        for f, w in zip((0.70, 0.775, 0.85, 0.925), GRID_W):
-            q = _q(lots * w, o["b_step"])
+    """Take-profit grid on Bybit: reduce-only limits for every part before the take (the rest closes at the TP = far target);
+    after the first part: stop to breakeven and / or a trailing stop (activates at once, distance = trail × ratio)."""
+    k = o.get("ratio") or 1.0
+    if not o.get("grid_set") and o.get("b_step"):
+        lots, side = o["lots"], "Sell" if o["direction"] == "long" else "Buy"
+        cm = o.get("grid_cum") or [0.70, 0.775, 0.85, 0.925]
+        placed, prev = [], 0.0
+        for lv, c in zip(o["grid_levels"], cm):
+            q = _q(lots * (c - prev), o["b_step"])
+            prev = c
             if Decimal(q) < Decimal(str(o.get("b_min") or 0)) or Decimal(q) <= 0:
                 continue
             body = {"category": "linear", "symbol": o["bybit_symbol"], "side": side, "orderType": "Limit", "qty": q, "reduceOnly": True,
-                    "price": _px(e + (tp - e) * f, o["b_tick"]), "timeInForce": "GTC", "positionIdx": 0, "orderLinkId": f"{o['oid']}g{len(placed)}"}
+                    "price": _px(lv * k, o["b_tick"]), "timeInForce": "GTC", "positionIdx": 0, "orderLinkId": f"{o['oid']}g{len(placed)}"}
             try:
                 await call(cfg, "POST", "/v5/order/create", body=body)
                 placed.append(f"{body['price']}×{q}")
             except Exception as ex:  # noqa: BLE001
                 log.warning("bybit grid %s: %s", o["oid"], ex)
         await at._set(o["oid"], "filled", f"сетка закрытия выставлена: {', '.join(placed) or 'объём слишком мал для частей'}", grid_set=True)
-    if not o.get("be_done") and float(p.get("size") or 0) < o["lots"] - 1e-12:
-        await call(cfg, "POST", "/v5/position/trading-stop", body={"category": "linear", "symbol": o["bybit_symbol"], "tpslMode": "Full",
-                                                                    "stopLoss": p["avgPrice"], "positionIdx": 0})
-        await at._set(o["oid"], "filled", "сетка: закрыто 70% — стоп в безубыток на Bybit", be_done=True)
+    if o.get("be_done") or float(p.get("size") or 0) >= o["lots"] - 1e-12:
+        return
+    body = {"category": "linear", "symbol": o["bybit_symbol"], "tpslMode": "Full", "positionIdx": 0}
+    if o.get("grid_be", True):
+        body["stopLoss"] = p["avgPrice"]
+    if o.get("trail"):
+        body["trailingStop"] = _px(o["trail"] * k, o["b_tick"])
+    what = " и ".join(x for x, on in (("стоп в безубыток", "stopLoss" in body), ("трейлинг-стоп", "trailingStop" in body)) if on)
+    if what:
+        await call(cfg, "POST", "/v5/position/trading-stop", body=body)
+    await at._set(o["oid"], "filled", f"сетка: первая часть закрыта{' — ' + what + ' на Bybit' if what else ''}", be_done=True)
 
 
 async def _guard(cfg, pos):

@@ -13,11 +13,15 @@
 //| v6: take-profit grid — GRID|oid|L1..L4|lots: 70% of the lot at L1 |
 //|     (stop -> breakeven), 7.5% at L2, L3, L4, the rest at the TP;  |
 //|     partial closes reported as «partial».                         |
+//| v7: any grid — GRID2|oid|lots|be|trail|L1,C1;L2,C2… (Ck = share  |
+//|     of the lot closed by level k), stop to breakeven and/or       |
+//|     trailing stop after the first part; floating profit of every  |
+//|     position (pp=) for the open-positions view.                   |
 //| Сервис > Настройки > Советники > Разрешить WebRequest для:        |
 //|   {{HOST}}                                                         |
 //+------------------------------------------------------------------+
 #property strict
-#property version "6.00"
+#property version "7.00"
 #include <Trade/Trade.mqh>
 
 input string InpUrl      = "{{URL}}";
@@ -43,7 +47,7 @@ int OnInit()
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpSlippage);
    EventSetTimer(MathMax(2, InpPollSec));
-   Print("FVG MT5 bridge v6 started: ", InpUrl);
+   Print("FVG MT5 bridge v7 started: ", InpUrl);
    ShowStatus();
    return(INIT_SUCCEEDED);
 }
@@ -78,7 +82,7 @@ bool AlgoAllowed()
 void ShowStatus()
 {
    string kind = AccountKind() == "demo" ? "ДЕМО" : (AccountKind() == "real" ? "РЕАЛЬНЫЙ" : "конкурс");
-   Comment("FVG MT5 Bridge v6 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
+   Comment("FVG MT5 Bridge v7 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
            "Связь с приложением: ", gConn, " · последний опрос ", gLastPoll, "\n",
            "Алготорговля: ", (AlgoAllowed() ? "включена" : "ВЫКЛЮЧЕНА — нажмите «Алготорговля» на панели"), "\n",
            "Стоп всё: ", (gHalted ? "ДА" : "нет"), " · риск ", DoubleToString(gRisk, 2), "% · макс. сделок ", gMaxOpen, "\n",
@@ -268,6 +272,77 @@ void Grid(string &f[])
       bool notYet = lng ? sl < open : (sl > open || sl == 0);
       if((first || vol < vol0 - step / 2) && notYet && PositionSelectByTicket(t) && trade.PositionModify(t, open, tp))
          Report(oid, "filled", IntegerToString((long)t), open, 0, "grid_breakeven");
+   }
+}
+
+// Floating profit (profit + swap) of our positions: "oid:money," (v7).
+string PosProfits()
+{
+   string s = "";
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      s += UrlEncode(PositionGetString(POSITION_COMMENT)) + ":" + DoubleToString(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2) + ",";
+   }
+   return s;
+}
+
+// Any grid (v7): GRID2|oid|lots|be|trail|L1,C1;L2,C2… — Ck = cumulative share of the original lot closed at level k.
+// After the first part: stop to breakeven (be=1) and/or trailing stop at `trail` price distance behind the current price.
+void Grid2(string &f[])
+{
+   string oid = f[1];
+   double vol0 = StringToDouble(f[2]), trail = StringToDouble(f[4]);
+   bool be = f[3] == "1";
+   string parts[];
+   int n = f[5] == "-" ? 0 : StringSplit(f[5], ';', parts);
+   double lv[], cm[];
+   ArrayResize(lv, n);
+   ArrayResize(cm, n);
+   for(int k = 0; k < n; k++)
+   {
+      string p[];
+      if(StringSplit(parts[k], ',', p) < 2) return;
+      lv[k] = StringToDouble(p[0]);
+      cm[k] = StringToDouble(p[1]);
+   }
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic || PositionGetString(POSITION_COMMENT) != oid) continue;
+      string sym = PositionGetString(POSITION_SYMBOL);
+      bool lng = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+      double vol = PositionGetDouble(POSITION_VOLUME), open = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
+      double px = lng ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
+      double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), vmin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+      double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+      int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      if(vol0 <= 0 || step <= 0 || n == 0) return;
+      for(int k = n - 1; k >= 0; k--)
+      {
+         bool reached = lng ? px >= lv[k] : px <= lv[k];
+         if(!reached) continue;
+         double q = MathFloor((vol0 * cm[k] - (vol0 - vol)) / step + 1e-9) * step;
+         if(q >= vmin && vol - q >= vmin - 1e-9) trade.PositionClosePartial(t, NormalizeDouble(q, 8));
+         break;
+      }
+      bool first = lng ? px >= lv[0] : px <= lv[0];
+      if(!(first || vol < vol0 - step / 2) || !PositionSelectByTicket(t)) continue;
+      double nsl = sl;
+      if(be) nsl = lng ? MathMax(nsl, open) : (nsl == 0 ? open : MathMin(nsl, open));
+      if(trail > 0)
+      {
+         double c = lng ? px - trail : px + trail;
+         nsl = lng ? MathMax(nsl, c) : (nsl == 0 ? c : MathMin(nsl, c));
+      }
+      nsl = NormalizeDouble(nsl, dg);
+      double minStep = MathMax(pt * 5, trail * 0.05);
+      bool better = lng ? nsl > sl + minStep / 2 : (sl == 0 || nsl < sl - minStep / 2);
+      if(!better || (lng ? nsl >= px : nsl <= px)) continue;
+      bool wasLoss = lng ? sl < open : (sl > open || sl == 0);
+      if(trade.PositionModify(t, nsl, tp) && wasLoss)
+         Report(oid, "filled", IntegerToString((long)t), open, 0, trail > 0 ? "grid_trailing" : "grid_breakeven");
    }
 }
 
@@ -510,12 +585,12 @@ void OnTimer()
    bool dd = DailyLossHit();
    string url = InpUrl + "/api/ea/poll?token=" + UrlEncode(InpToken) + "&account=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) +
                 "&balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "&equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) +
-                "&dd=" + (dd ? "1" : "0") + "&ver=6&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
+                "&dd=" + (dd ? "1" : "0") + "&ver=7&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
                 "&mc=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 1) + "&so=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 1) +
                 "&somode=" + IntegerToString(AccountInfoInteger(ACCOUNT_MARGIN_SO_MODE)) + "&margin=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN), 2) +
-                "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders() + "&pm=" + PosMargins();
+                "&err=" + UrlEncode(gLastErr == "нет" ? "" : gLastErr) + "&open_pos=" + OpenPositions() + "&open_ord=" + PendingOrders() + "&pm=" + PosMargins() + "&pp=" + PosProfits();
    string resp = Http("GET", url, "");
    if(resp == "") { ShowStatus(); return; }
    gConn = "OK";
@@ -532,6 +607,7 @@ void OnTimer()
       else if(f[0] == "ORDER" && k >= 8) DoOrder(f);
       else if(f[0] == "CHECK" && k >= 7) DoCheck(f);
       else if(f[0] == "GRID" && k >= 7) Grid(f);
+      else if(f[0] == "GRID2" && k >= 6) Grid2(f);
       else if(f[0] == "MANAGE" && k >= 3) Manage(f[1], StringToDouble(f[2]));
       else if(f[0] == "CMD" && k >= 4)
       {

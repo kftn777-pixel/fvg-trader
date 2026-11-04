@@ -124,7 +124,7 @@ async def enrich(trades):
     bb = f"{(await bybit_exec.config()).get('leverage')}x"
     lev = {"mt5": mt5, "bybit": bb, "default": bb if c.get("executor") == "bybit" else mt5}
     orders = {}
-    async for o in db.ea_orders.find({"ref": {"$in": [t["id"] for t in trades]}, "source": "main", "lots": {"$gt": 0}}, {"_id": 0, "events": 0}).sort("created_at", 1):
+    async for o in db.ea_orders.find({"ref": {"$in": [t["id"] for t in trades]}, "source": {"$in": ["main", "bo"]}, "lots": {"$gt": 0}}, {"_id": 0, "events": 0}).sort("created_at", 1):
         if o["status"] in FILLED or o["ref"] not in orders:
             orders[o["ref"]] = o
     for t in trades:

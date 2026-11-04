@@ -13,11 +13,13 @@ log = logging.getLogger(__name__)
 DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5, "daily_loss_pct": 3.0, "halted": False,
            "sources": {"main": True, "bo": True}, "suffix": "", "symbol_map": {}, "token": "", "demo_ok": False, "daily_summary": True,
            "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False,
-           "pair_mode": "block", "skip_alerts": True, "grid": False, "grid_rec": False}
+           "pair_mode": "block", "skip_alerts": True, "grid": False, "grid_rec": False,
+           "grid_cfg": dict(grid_mod.DEFAULT), "grid_keys": [], "trail_map": {}, "grid_oos": False}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 6
+EA_VERSION = 7
 GRID_VER = 6
+GRID2_VER = 7
 REVERSE_WAIT_S = 15 * 60
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
         "pair_busy": "по паре уже есть сделка", "not_at_broker": "символа нет у брокера MT5", "margin_guard": "защита маржи: мал запас до Margin Call"}
@@ -34,6 +36,8 @@ RETCODE = {10004: "реквота", 10006: "брокер отклонил зап
 EXPLAIN = {"lot_too_small": "лот меньше минимального — увеличьте риск на сделку или депозит",
            "max_open": "в терминале уже максимум открытых сделок", "halted_or_daily_loss": "«Стоп всё» или достигнут дневной стоп",
            "algo_off": "в терминале выключена «Алготорговля» (кнопка на панели MT5)"}
+NOTES = {"grid_breakeven": "сетка: первая часть закрыта — стоп в безубыток", "grid_trailing": "сетка: первая часть закрыта — включён трейлинг-стоп",
+         "sl_to_breakeven": "стоп перенесён в безубыток"}
 REASON = {"sl": "SL", "tp": "TP", "so": "стоп-аут", "expert": "команде", "manual": "вручную"}
 
 
@@ -104,12 +108,21 @@ def digits(app_sym):
     return max(0, round(-math.log10(pip_size(_base(app_sym))))) + 1
 
 
-async def grid_pair(app_sym, c):
-    """Take-profit grid applies to this pair: all pairs, or only those where it added R in the backtest."""
-    if not c.get("grid_rec"):
-        return True
-    import atsim
-    return _base(app_sym) in {p["pair"] for p in (await atsim.run())["grid"]["rec"]}
+def grid_key(app_sym, source, kind):
+    return grid_mod.ckey(_base(app_sym), kind if source == "main" else "BO")
+
+
+def grid_fields(c, app_sym, source, kind, entry, sl, tp, dg):
+    """Order fields of the take-profit grid (all combos, or only the chosen pair × strategy): partial levels, cumulative shares,
+    breakeven / trailing distance (price) after the first part; the order take becomes the far target."""
+    key = grid_key(app_sym, source, kind)
+    if not (c.get("grid") and tp and entry and sl and source != "test") or (c.get("grid_rec") and key not in (c.get("grid_keys") or [])):
+        return {}
+    g = grid_mod.params(c)
+    lv, cm = grid_mod.levels(entry, tp, g), grid_mod.cum(g)
+    tr = float((c.get("trail_map") or {}).get(key, g["trail_r"])) if g["trail"] else 0.0
+    return {"grid": True, "grid_levels": [round(x, dg) for x in lv[:-1]], "grid_cum": cm[:-1], "grid_be": bool(g["be"]),
+            "trail": round(tr * abs(entry - sl), dg + 2), "trail_r": tr, "tp0": tp, "tp": round(lv[-1], dg), "grid_sig": grid_mod.sig(g)}
 
 
 async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, be_at, via):
@@ -154,11 +167,10 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
     after = (await _reverse(busy, source, app_sym, direction) if busy else []) + freed
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
-    use_grid = bool(c.get("grid") and tp and entry and source != "test" and await grid_pair(app_sym, c))
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
          "created_at": now_iso(), "after": after, "kind": kind_key,
-         **({"grid": True, "grid_levels": [round(x, dg) for x in grid_mod.levels(entry, tp)[:4]]} if use_grid else {}),
+         **grid_fields(c, app_sym, source, kind_key, entry, sl, tp, dg),
          "events": [{"at": now_iso(), "status": "queued", "note": "в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди"}]}
     await db.ea_orders.insert_one(dict(o))
     return o
@@ -335,15 +347,30 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
     async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "be_at": 1}):
         lines.append(f"MANAGE|{o['oid']}|{_f(o['be_at'])}")
-    if int((info or {}).get("ver") or 0) >= GRID_VER:
-        async for o in db.ea_orders.find({"status": "filled", "grid": True, "lots": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "grid_levels": 1, "lots": 1}):
-            lines.append("|".join(["GRID", o["oid"], *(_f(x) for x in o["grid_levels"]), _f(o["lots"])]))
+    ver = int((info or {}).get("ver") or 0)
+    for oid, v in ((info or {}).get("pp") or {}).items():
+        await db.ea_orders.update_one({"oid": oid, "bybit": {"$ne": True}}, {"$set": {"float_pnl": v, "float_at": now_iso()}})
+    if ver >= GRID_VER:
+        async for o in db.ea_orders.find({"status": "filled", "grid": True, "lots": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0}):
+            line = grid_line(o, ver)
+            if line:
+                lines.append(line)
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
         if cmd["oid"] != "*" and await db.ea_orders.find_one({"oid": cmd["oid"], "bybit": True}, {"_id": 1}):
             continue
         lines.append(f"CMD|{cmd['id']}|{cmd['oid']}|{cmd['action']}")
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
     return "\n".join(lines) + "\n"
+
+
+def grid_line(o, ver):
+    """v7: GRID2|oid|lots|be|trail|L1,C1;L2,C2… (any grid). v6 understands only the default 70% / 4 steps grid with breakeven."""
+    if ver >= GRID2_VER:
+        parts = ";".join(f"{_f(x)},{c:g}" for x, c in zip(o["grid_levels"], o.get("grid_cum") or [0.70, 0.775, 0.85, 0.925]))
+        return "|".join(["GRID2", o["oid"], _f(o["lots"]), "1" if o.get("grid_be", True) else "0", _f(o.get("trail") or 0), parts or "-"])
+    if o.get("grid_cum", [0.70, 0.775, 0.85, 0.925]) == [0.70, 0.775, 0.85, 0.925] and o.get("grid_be", True) and not o.get("trail") and len(o["grid_levels"]) == 4:
+        return "|".join(["GRID", o["oid"], *(_f(x) for x in o["grid_levels"]), _f(o["lots"])])
+    return None
 
 
 async def _cmd_done(cid, note, who="EA"):
@@ -409,7 +436,7 @@ async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note="", pr
         await db.ea_state.update_one({"_id": "ea"}, {"$set": {"last_error": {"at": now_iso(), "text": txt, "symbol": (o or {}).get("symbol", "")}}}, upsert=True)
         await _set(oid, status, txt, raw_error=note, **extra)
         return True
-    await _set(oid, status, note or status, **extra)
+    await _set(oid, status, NOTES.get(note, note) or status, **extra)
     return True
 
 

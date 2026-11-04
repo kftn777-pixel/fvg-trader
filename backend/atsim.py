@@ -43,9 +43,16 @@ async def set_deposit(v):
     _cache["key"] = None
 
 
+def _gt(doc, gs):
+    doc = doc or {}
+    return (doc.get("t") if doc.get("v") == gs else None), doc.get("hit")
+
+
 async def signals(cut=None):
     import vision
+    import grid
     cut = await vision.bt_cut_ids() if cut is None else cut
+    gs = grid.sig(grid.params(await at.config()))
     s = await get_settings()
     P = engine_params(s)
     off_pairs, blocked = set(s.get("disabled_pairs") or []), set(P.get("blocked") or [])
@@ -58,7 +65,7 @@ async def signals(cut=None):
         out.append({"src": "main", "id": t["id"], "symbol": t["symbol"], "kind": t["strategy"], "dir": t["direction"], "t0": t0,
                     "t1": max(_ts(t["closed_time"]) + H4, t0), "r": t["result_r"], "pre": "engine_off" if off else ("vision" if t["id"] in cut else None),
                     "entry": t.get("entry"), "sl": t.get("sl"), "fill": t.get("fill_t"), "phase": t.get("phase"),
-                    "rg": (t.get("grid") or {}).get("r"), "ghit": (t.get("grid") or {}).get("hit")})
+                    "gt": _gt(t.get("grid"), gs)[0], "ghit": _gt(t.get("grid"), gs)[1]})
     cfg = await bo.config()
     f, muted = boa.filters(cfg), cfg.get("muted") or []
     evs = await db.breakouts.find({"backfill": True, "trade.status": {"$in": list(bo.CLOSED)}, "trade.result_r": {"$ne": None}},
@@ -69,27 +76,33 @@ async def signals(cut=None):
         out.append({"src": "bo", "id": e["id"], "symbol": e["symbol"], "kind": e.get("name") or e["symbol"], "dir": tr["direction"], "t0": t0,
                     "t1": max((tr.get("exit_t") or tr["order_t"]) + H4, t0), "r": tr["result_r"], "pre": None if boa.passes(e, f, muted) else "bo_filtered",
                     "entry": tr.get("entry"), "sl": tr.get("sl"), "fill": tr.get("entry_t"),
-                    "rg": (tr.get("grid") or {}).get("r"), "ghit": (tr.get("grid") or {}).get("hit")})
+                    "gt": _gt(tr.get("grid"), gs)[0], "ghit": _gt(tr.get("grid"), gs)[1]})
     for x in out:
         x["base"] = at._base(x["symbol"])
+        x["ckey"] = grid.ckey(x["base"], x["kind"] if x["src"] == "main" else "BO")
     return out
 
 
 def _apply_grid(sigs, c):
-    """With «Сетка закрытия» on: R of every signal (on all / recommended pairs) becomes its grid replay result."""
+    """With «Сетка закрытия» on: R of every signal (all combos or only the chosen pair × strategy) becomes its grid replay result
+    (trailing distance: the one applied to the combo, else the default)."""
     import grid
-    rec = grid.recommend(sigs, at._base)
-    pairs = {p for p, _, _ in rec}
+    g = grid.params(c)
     on, only = bool(c.get("grid")), bool(c.get("grid_rec"))
+    keys, tmap = set(c.get("grid_keys") or []), c.get("trail_map") or {}
     n, gain = 0, 0.0
     for x in sigs:
-        if on and x.get("rg") is not None and (not only or x["base"] in pairs):
-            gain += x["rg"] - x["r"]
+        if on and x.get("gt") and (not only or x["ckey"] in keys):
+            v = grid.tkey(tmap.get(x["ckey"], g["trail_r"])) if g["trail"] else "off"
+            rg = x["gt"].get(v, x["gt"]["off"])
+            gain += rg - x["r"]
             n += 1 if x.get("ghit") else 0
-            x["r0"], x["r"] = x["r"], x["rg"]
-    have = sum(1 for x in sigs if x.get("rg") is not None)
-    return {"on": on, "rec_only": only, "hit": n, "gain_r": round(gain, 2), "computed": have, "total": len(sigs),
-            "rec": [{"pair": p, "gain_r": g, "hit": h} for p, g, h in rec], "all_gain_r": round(sum(x["rg"] - x.get("r0", x["r"]) for x in sigs if x.get("rg") is not None), 2)}
+            x["r0"], x["r"] = x["r"], rg
+    have = sum(1 for x in sigs if x.get("gt"))
+    tb = grid.table(sigs, g, bool(c.get("grid_oos")))
+    return {"on": on, "rec_only": only, "hit": n, "gain_r": round(gain, 2), "computed": have, "total": len(sigs), "rows": tb["rows"],
+            "mid": _iso(tb["mid"]) if tb["mid"] else None, "oos": bool(c.get("grid_oos")),
+            "rec": [r for r in tb["rows"] if r["rec"]], "all_gain_r": round(sum(x["gt"]["off"] - x.get("r0", x["r"]) for x in sigs if x.get("gt")), 2)}
 
 
 def _midnight(t):
@@ -329,15 +342,16 @@ async def run():
            await db.trades.count_documents({"source": "backtest"}), await db.breakouts.count_documents({"backfill": True}),
            str((await get_settings()).get("engine", {}).get("blocked")), str((await get_settings()).get("disabled_pairs")), hash(frozenset(cut)))
     mg = await margin_cfg()
-    gcount = await db.trades.count_documents({"source": "backtest", "grid.v": {"$exists": True}}) + await db.breakouts.count_documents({"backfill": True, "trade.grid.v": {"$exists": True}})
-    key = (*key, str(mg), await _price_ver(), c.get("grid"), c.get("grid_rec"), gcount)
+    import grid
+    gs = grid.sig(grid.params(c))
+    gcount = await db.trades.count_documents({"source": "backtest", "grid.v": gs}) + await db.breakouts.count_documents({"backfill": True, "trade.grid.v": gs})
+    key = (*key, str(mg), await _price_ver(), *(str(c.get(k)) for k in ("grid", "grid_rec", "grid_cfg", "grid_keys", "trail_map", "grid_oos")), gcount)
     if _cache["key"] == key and time.time() - _cache["at"] < 120:
         return _cache["res"]
     sigs = await signals(cut)
     gres = _apply_grid(sigs, c)
-    if c.get("grid") and gres["computed"] < gres["total"]:
-        import grid
-        await grid.ensure()
+    if gres["computed"] < gres["total"]:
+        await grid.ensure(c)
     rev = c.get("one_per_pair", True) and c.get("pair_mode") == "reverse"
     price = await _prices(sigs) if rev or mg["on"] else None
     r = replay(sigs, c, dep, price, mg)

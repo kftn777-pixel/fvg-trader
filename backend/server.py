@@ -10,7 +10,7 @@ from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from starlette.middleware.cors import CORSMiddleware
 
 from core import ROOT, PAIRS, STRATEGIES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso
@@ -37,6 +37,7 @@ import bo_rules as bor
 import prune
 import presets
 import money as money_mod
+import positions
 import sysstats
 import close_review
 import stopopt
@@ -207,8 +208,15 @@ async def list_trades(symbol: Optional[str] = None, strategy: Optional[str] = No
         q["status"] = status
     if source:
         q["source"] = source
-    rows = await db.trades.find(q, {"_id": 0}).sort("setup_time", -1).to_list(limit)
+    rows = [] if strategy == "BO" else await db.trades.find(q, {"_id": 0}).sort("setup_time", -1).to_list(limit)
+    if strategy in (None, "", "BO") and source in (None, "", "live"):
+        rows = sorted(rows + await positions.bo_rows(symbol, status, limit), key=lambda t: t.get("setup_time") or "", reverse=True)[:limit]
     return await money_mod.enrich(rows) if money else rows
+
+
+@api.get("/positions/open")
+async def positions_open():
+    return await positions.open_positions(live)
 
 
 @api.get("/server/stats")
@@ -1807,11 +1815,13 @@ async def _token_user(kind, token):
 async def ea_poll(token: str, account: str = "", balance: float = 0, equity: float = 0, open_oids: str = "", dd: int = 0,
                   ver: int = 0, mode: str = "", algo: int = -1, cur: str = "", server: str = "", company: str = "", lev: int = 0, err: str = "",
                   open_pos: Optional[str] = None, open_ord: Optional[str] = None, off: int = 0, ferr: str = "",
-                  mc: Optional[float] = None, so: Optional[float] = None, somode: int = -1, margin: Optional[float] = None, pm: str = ""):
+                  mc: Optional[float] = None, so: Optional[float] = None, somode: int = -1, margin: Optional[float] = None, pm: str = "", pp: str = ""):
     info = {"ver": ver, "mode": mode, "algo": algo, "currency": cur, "server": server, "company": company, "leverage": lev, "ea_error": err[:300], "off": off,
             "feed_err": ferr[:300], **({"mc_level": mc, "so_level": so, "so_mode": somode, "margin_used": margin} if mc is not None else {})}
     if ver >= 5:
         info["pm"] = {a: float(b) for a, _, b in (x.partition(":") for x in pm.split(",") if ":" in x) if b.replace(".", "", 1).isdigit()}
+    if ver >= 7:
+        info["pp"] = {a: float(b) for a, _, b in (x.partition(":") for x in pp.split(",") if ":" in x) if b.lstrip("-").replace(".", "", 1).isdigit()}
     await _token_user("ea", token)
     txt = await autotrade.poll(token, account, balance, equity, open_oids, dd, info, open_pos, open_ord)
     if txt is None:
@@ -1945,10 +1955,28 @@ async def ea_report(request: Request):
     return PlainTextResponse("OK")
 
 
+class GridCfg(BaseModel):
+    first_pct: float = Field(..., ge=5, le=100)
+    first_at: float = Field(..., ge=10, le=100)
+    steps: int = Field(..., ge=1, le=10)
+    far: float = Field(..., ge=10, le=300)
+    be: bool = True
+    trail: bool = False
+    trail_r: float = Field(1.0, ge=0.25, le=5)
+
+    @model_validator(mode="after")
+    def _far(self):
+        if self.far < self.first_at:
+            raise ValueError("дальняя цель должна быть не ближе первого уровня")
+        return self
+
+
 class AutoCfg(BaseModel):
     enabled: Optional[bool] = None
     grid: Optional[bool] = None
     grid_rec: Optional[bool] = None
+    grid_cfg: Optional[GridCfg] = None
+    grid_oos: Optional[bool] = None
     full_auto: Optional[bool] = None
     risk_pct: Optional[float] = Field(None, gt=0, le=5)
     max_open: Optional[int] = Field(None, ge=1, le=50)
@@ -1989,11 +2017,55 @@ async def autotrade_guard():
 @api.get("/autotrade/grid")
 async def autotrade_grid():
     import grid
-    await grid.ensure()
-    g, c = (await atsim.run())["grid"], await autotrade.config()
+    c = await autotrade.config()
+    await grid.ensure(c)
+    g = (await atsim.run())["grid"]
+    gc = grid.params(c)
     ver = int(((await db.ea_state.find_one({"_id": "ea"}, {"ver": 1})) or {}).get("ver") or 0)
+    default = grid.plan(gc) == grid.plan(grid.DEFAULT) and gc["be"] and not gc["trail"]
     return {**g, "on": bool(c.get("grid")), "rec_only": bool(c.get("grid_rec")), "job": grid.job(), "executor": c["executor"],
-            "ea_ver": ver, "ea_ok": ver >= autotrade.GRID_VER}
+            "cfg": gc, "plan": [{"at": round(f * 100, 2), "pct": round(w * 100, 2)} for f, w in grid.plan(gc)], "trails": grid.TRAILS,
+            "keys": c.get("grid_keys") or [], "trail_map": c.get("trail_map") or {},
+            "ea_ver": ver, "ea_ok": ver >= (autotrade.GRID_VER if default else autotrade.GRID2_VER), "ea_need": autotrade.GRID_VER if default else autotrade.GRID2_VER}
+
+
+class GridApply(BaseModel):
+    keys: list[str] = Field(..., max_length=2000)
+    on: bool = True
+
+
+@api.post("/autotrade/grid/apply")
+async def autotrade_grid_apply(body: GridApply):
+    """Chosen pair × strategy combos for «Только выбранные связки»; switching one on also applies its best trailing distance."""
+    c = await autotrade.config()
+    rows = {r["key"]: r for r in (await atsim.run())["grid"]["rows"]}
+    keys = [k for k in dict.fromkeys(body.keys) if k in rows or not body.on]
+    cur, tmap = list(c.get("grid_keys") or []), dict(c.get("trail_map") or {})
+    if body.on:
+        cur += [k for k in keys if k not in cur]
+        for k in keys:
+            if rows[k]["trail"]:
+                tmap[k] = rows[k]["trail"]
+            else:
+                tmap.pop(k, None)
+    else:
+        cur = [k for k in cur if k not in keys]
+    await autotrade.save({"grid_keys": cur, "trail_map": tmap})
+    return {"changed": len(keys), "keys": cur}
+
+
+@api.post("/autotrade/grid/oos-drop")
+async def autotrade_grid_oos_drop():
+    """Removes the grid from chosen combos where it lost R on the second half of the backtest."""
+    g = (await atsim.run())["grid"]
+    if not g.get("oos"):
+        raise HTTPException(409, "включите «Проверка на новых данных»")
+    bad = {r["key"] for r in g["rows"] if r.get("gain2_r") is not None and r["gain2_r"] < 0}
+    c = await autotrade.config()
+    cur = (c.get("grid_keys") or []) if c.get("grid_rec") else [r["key"] for r in g["rows"]]
+    keep = [k for k in cur if k not in bad]
+    await autotrade.save({"grid_keys": keep, "grid_rec": True})
+    return {"removed": [k for k in cur if k in bad], "keys": keep}
 
 
 @api.put("/autotrade/config")

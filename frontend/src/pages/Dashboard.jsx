@@ -6,6 +6,8 @@ import { api, errMsg, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtDate, 
 import { Panel, Metric, StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
 import { TradeDrawer } from "@/components/TradeDrawer";
+import { OpenPositions } from "@/components/OpenPositions";
+import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 import { useAuth } from "@/context/AuthContext";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -44,6 +46,8 @@ export default function Dashboard() {
   const [pairs, setPairs] = useState(["EURUSD"]);
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState(null);
+  const [boId, setBoId] = useState(null);
+  const openRow = (t) => (t.kind === "bo" ? setBoId(t.id) : setOpenId(t.id));
 
   const load = () => {
     api.get("/overview").then((r) => setOv(r.data));
@@ -120,14 +124,16 @@ export default function Dashboard() {
         </div>
       </div>
 
+      <OpenPositions testId="dash-open-positions" onOpen={openRow} />
+
       <Panel title="Последние сигналы" testId="recent-signals-panel" right={<Link to="/journal" className="text-xs text-[#3b82f6] hover:underline" data-testid="recent-to-journal">Весь журнал →</Link>}>
         {!recent.length && <div className="text-sm text-neutral-500">Пока нет сигналов. Подключите Pine-алерт или отправьте тестовый сигнал.</div>}
         <div className="divide-y divide-[#1a1a1a]">
           {recent.map((t) => (
-            <button key={t.id} data-testid={`recent-signal-${t.id}`} onClick={() => setOpenId(t.id)}
+            <button key={t.id} data-testid={`recent-signal-${t.id}`} onClick={() => openRow(t)}
               className="w-full grid grid-cols-[90px_1fr_90px_110px_110px_80px] items-center gap-3 py-2.5 text-left hover:bg-[#1a1a1a] px-2 transition-colors duration-150">
               <span className="font-mono text-sm font-bold">{t.symbol}</span>
-              <span className="text-sm text-neutral-300 truncate">{STRATEGY_NAMES[t.strategy]} · <span className={t.direction === "long" ? "text-emerald-400" : "text-red-400"}>{t.direction.toUpperCase()}</span> · {PHASE_RU[t.phase]}</span>
+              <span className="text-sm text-neutral-300 truncate">{STRATEGY_NAMES[t.strategy] || "Пробой W"} · <span className={t.direction === "long" ? "text-emerald-400" : "text-red-400"}>{t.direction.toUpperCase()}</span> · {PHASE_RU[t.phase]}</span>
               <span className="font-mono text-xs">{fmtPrice(t.entry, t.symbol)}</span>
               <StatusBadge status={t.status} label={STATUS_RU[t.status]} />
               <span className="font-mono text-xs text-neutral-500">{fmtDate(t.setup_time)}</span>
@@ -137,6 +143,7 @@ export default function Dashboard() {
         </div>
       </Panel>
       <TradeDrawer tradeId={openId} onClose={() => setOpenId(null)} onChange={load} />
+      {boId && <BreakoutCard id={boId} onClose={() => setBoId(null)} />}
     </div>
   );
 }

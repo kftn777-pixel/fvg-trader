@@ -1,20 +1,58 @@
 import { useCallback, useEffect, useState } from "react";
 import { Layers } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
 const usd = (v) => `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
+const FIELDS = [["first_pct", "Доля первой части, %", 5, 100], ["first_at", "Уровень первой части, % пути до тейка", 10, 100],
+  ["steps", "Шагов для остатка", 1, 10], ["far", "Дальняя цель, % пути до тейка", 10, 300]];
 
-const Rec = ({ g }) => (
-  <div className="flex flex-wrap gap-1.5" data-testid="at-grid-rec">
-    {g.rec.slice(0, 40).map((p) => (
-      <span key={p.pair} className="font-mono text-[11px] border border-emerald-500/30 text-emerald-300 px-2 py-0.5" title={`сетка сработала в ${p.hit} сделках`}>{p.pair} {sg(p.gain_r)}</span>
-    ))}
-    {!g.rec.length && <span className="text-xs text-neutral-500">Пока нет пар, где сетка дала прибавку.</span>}
+const Params = ({ g, onSave }) => {
+  const [f, setF] = useState(g.cfg);
+  useEffect(() => setF(g.cfg), [g.cfg]);
+  const dirty = FIELDS.some(([k]) => Number(f[k]) !== Number(g.cfg[k]));
+  return (
+    <div className="flex flex-wrap items-end gap-3" data-testid="at-grid-params">
+      {FIELDS.map(([k, label, mn, mx]) => (
+        <label key={k} className="text-[11px] text-neutral-500 flex flex-col gap-1">{label}
+          <input data-testid={`at-grid-${k}`} type="number" min={mn} max={mx} step={k === "steps" ? 1 : 0.5} value={f[k]}
+            onChange={(e) => setF({ ...f, [k]: e.target.value })}
+            className="w-28 h-8 bg-[#0a0a0a] border border-[#262626] px-2 font-mono text-xs text-white focus:border-sky-500 outline-none" />
+        </label>
+      ))}
+      <button data-testid="at-grid-params-save" disabled={!dirty} onClick={() => onSave({ ...g.cfg, ...Object.fromEntries(FIELDS.map(([k]) => [k, Number(f[k])])) })}
+        className="h-8 px-3 text-xs border border-sky-500/50 text-sky-300 hover:bg-sky-500/10 disabled:opacity-40 transition-colors duration-150">Сохранить уровни</button>
+    </div>
+  );
+};
+
+const Stops = ({ g, onSave }) => (
+  <div className="flex flex-wrap items-center gap-5">
+    <label className="flex items-center gap-2 text-xs text-neutral-300">
+      <Switch data-testid="at-grid-be-switch" checked={g.cfg.be} onCheckedChange={(v) => onSave({ ...g.cfg, be: v })} />Безубыток после первой части
+    </label>
+    <label className="flex items-center gap-2 text-xs text-neutral-300">
+      <Switch data-testid="at-grid-trail-switch" checked={g.cfg.trail} onCheckedChange={(v) => onSave({ ...g.cfg, trail: v })} />Трейлинг-стоп после первой части
+    </label>
+    {g.cfg.trail && (
+      <label className="flex items-center gap-2 text-xs text-neutral-500">дистанция по умолчанию
+        <Select value={String(g.cfg.trail_r)} onValueChange={(v) => onSave({ ...g.cfg, trail_r: Number(v) })}>
+          <SelectTrigger data-testid="at-grid-trail-r" className="w-24 h-8 text-xs font-mono"><SelectValue /></SelectTrigger>
+          <SelectContent className="bg-[#111111]">{g.trails.map((t) => <SelectItem key={t} value={String(t)} className="text-xs font-mono">{t}R</SelectItem>)}</SelectContent>
+        </Select>
+      </label>
+    )}
   </div>
 );
+
+const planText = (g) => {
+  const [first, ...rest] = g.plan;
+  return `На ${first.at}% пути до тейка закрывается ${first.pct}% позиции` + (rest.length ? `; остальное — ${rest.length} част. по ${rest[0].pct}% на ${rest.map((p) => `${p.at}%`).join(", ")} (последняя — новый тейк).` : " — это и есть новый тейк.");
+};
 
 export const GridPanel = () => {
   const [g, setG] = useState(null);
@@ -29,33 +67,36 @@ export const GridPanel = () => {
   const save = async (patch, msg) => {
     try { await api.put("/autotrade/config", patch); toast(msg); await load(); } catch (e) { toast.error(errMsg(e)); }
   };
+  const saveCfg = (cfg) => save({ grid_cfg: cfg }, "Настройки сетки сохранены — бэктест пересчитывается");
   return (
-    <div className="space-y-2 border border-[#1f1f1f] bg-[#0d0d0d] p-3" data-testid="at-grid">
+    <div className="space-y-3 border border-[#1f1f1f] bg-[#0d0d0d] p-3" data-testid="at-grid">
       <div className="flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-2 text-sm text-white">
           <Switch data-testid="at-grid-switch" checked={g.on} onCheckedChange={(v) => save({ grid: v }, v ? "Сетка закрытия включена" : "Сетка закрытия выключена")} />
           <Layers className="w-4 h-4 text-sky-400" />Сетка закрытия
         </label>
         <label className="flex items-center gap-2 text-xs text-neutral-300">
-          <Switch data-testid="at-grid-rec-switch" checked={g.rec_only} disabled={!g.on} onCheckedChange={(v) => save({ grid_rec: v }, v ? `Сетка только на рекомендуемых парах (${g.rec.length})` : "Сетка на всех парах")} />
-          Только рекомендуемые пары ({g.rec.length})
+          <Switch data-testid="at-grid-rec-switch" checked={g.rec_only} disabled={!g.on} onCheckedChange={(v) => save({ grid_rec: v }, v ? `Сетка только на выбранных связках (${g.keys.length})` : "Сетка на всех связках")} />
+          Только выбранные связки ({g.keys.length})
         </label>
+        <Link to="/stats" data-testid="at-grid-to-stats" className="text-xs text-sky-400 hover:underline">Рекомендации по связкам — в Статистике →</Link>
       </div>
-      <p className="text-[11px] text-neutral-500">На 70% пути до тейка закрывается 70% позиции и стоп переносится в безубыток; остальные 30% — четырьмя частями по 7,5% на 77,5%, 85%, 92,5% пути и на самом тейке.
-        Бэктест и «Как в автоторговле» учитывают сетку только при включённой кнопке. Рекомендуемые — пары, где сетка добавила R за весь бэктест (больше прибавка — левее).</p>
+      <Params g={g} onSave={saveCfg} />
+      <Stops g={g} onSave={saveCfg} />
+      <p className="text-[11px] text-neutral-500" data-testid="at-grid-plan">{planText(g)} {g.cfg.be ? "Стоп переносится в безубыток после первой части." : ""} {g.cfg.trail ? `Трейлинг-стоп после первой части: ${g.cfg.trail_r}R за ценой (для связок с применённой рекомендацией — их дистанция).` : ""}
+        {" "}Бэктест и «Как в автоторговле» учитывают сетку только при включённой кнопке.</p>
       <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-stats">
         {g.job.running ? <span className="text-amber-300">Пересчитываю сделки бэктеста по свечам: {g.job.done} из {g.job.total}…</span>
-          : <>По бэктесту: на всех парах {sg(g.all_gain_r)} · сработала в {g.rec.reduce((a, p) => a + p.hit, 0)} сделках на рекомендуемых{g.on ? ` · сейчас учтено ${sg(g.gain_r)}` : ""}</>}
+          : <>По бэктесту на всех связках (без трейлинга): {sg(g.all_gain_r)}{g.on ? ` · сейчас учтено ${sg(g.gain_r)} · сработала в ${g.hit} сделках` : ""}</>}
       </div>
       {g.on && g.final_off != null && (
         <div className="font-mono text-xs text-neutral-300" data-testid="at-grid-effect">
           «Как в автоторговле»: итог <span className={g.final >= g.final_off ? "text-emerald-400" : "text-red-400"}>{usd(g.final)}</span> против {usd(g.final_off)} без сетки
           · R взятых сделок {sg(g.taken_r)} против {sg(g.taken_r_off)}
-          {g.final < g.final_off && <span className="text-amber-300"> — сетка здесь уменьшает результат{g.rec_only ? "" : ", попробуйте «Только рекомендуемые пары»"}</span>}
+          {g.final < g.final_off && <span className="text-amber-300"> — сетка здесь уменьшает результат, попробуйте «Только выбранные связки»</span>}
         </div>
       )}
-      <Rec g={g} />
-      {g.on && g.executor === "mt5" && !g.ea_ok && <p className="text-xs text-amber-300" data-testid="at-grid-ea">Для частичного закрытия в MT5 нужен советник v6 — скачайте и скомпилируйте его заново. Старый советник закроет позицию целиком по тейку.</p>}
+      {g.on && g.executor === "mt5" && !g.ea_ok && <p className="text-xs text-amber-300" data-testid="at-grid-ea">Для этой сетки в MT5 нужен советник v{g.ea_need} — скачайте и скомпилируйте его заново. Старый советник закроет позицию целиком по тейку.</p>}
     </div>
   );
 };
