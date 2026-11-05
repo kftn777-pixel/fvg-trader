@@ -6,7 +6,12 @@ import { Panel } from "@/components/Primitives";
 import { Checkbox } from "@/components/ui/checkbox";
 
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
-const usd = (v) => `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
+const usd = (v) => {
+  const n = Number(v);
+  if (Math.abs(n) >= 1e9) return `${(n / 1e9).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} млрд $`;
+  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} млн $`;
+  return `${n.toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
+};
 const yes = (v) => (v ? "да" : "нет");
 const gridTxt = (g) => (g ? `${g.first_pct}% на ${g.first_at}%, ${g.steps} шаг. до ${g.far}%${g.be ? ", безубыток" : ""}${g.trail ? `, трейлинг ${g.trail_r}R` : ""}${g.rr_on ? `, R:R < ${g.rr_max}` : ""}${g.range_only ? ", только боковые" : ""}` : "—");
 const LBL = {
@@ -71,17 +76,19 @@ export const TunerPanel = () => {
           {s.running && <button data-testid="tuner-stop" onClick={() => act(() => api.post("/tuner/stop"), "Останавливаю — покажу лучшее найденное")}
             className="h-8 px-3 text-xs border border-red-500/40 text-red-300 hover:bg-red-500/10 flex items-center gap-1"><Square className="w-3 h-3" />Стоп</button>}
         </div>
-        <p className="text-[11px] text-neutral-500">Перебирает гипотезы: риск, лимиты, одна сделка на пару или разворот, источники, сетку, цель на W фрактал и какие связки торговать. Гипотеза принимается, только если улучшает результат на первой половине бэктеста{s.mid ? ` (до ${fmtDate(s.mid)})` : ""} и не ухудшает на второй. Ничего не меняется, пока вы не нажмёте «Применить».</p>
+        <p className="text-[11px] text-neutral-500">Перебирает гипотезы: риск, лимиты, одна сделка на пару или разворот, источники, сетку, цель на W фрактал и какие связки торговать. Гипотеза принимается, только если улучшает результат на первой половине бэктеста{s.mid ? ` (до ${fmtDate(s.mid)})` : ""} и не ухудшает на второй. Ничего не меняется, пока вы не нажмёте «Применить» (при этом режим «Авто» сетки выключается, чтобы не перезаписать найденное).</p>
         {s.running && <div className="text-xs text-amber-300 font-mono" data-testid="tuner-stage">{s.stage} · проверено гипотез: {s.tested || 0}</div>}
+        {s.interrupted && <div className="text-xs text-amber-300" data-testid="tuner-interrupted">Прошлый подбор прервался (перезапуск сервера) — запустите заново.</div>}
+        {s.stopped && !s.running && <div className="text-xs text-amber-300" data-testid="tuner-stopped">Подбор остановлен — результат частичный{(s.done_variants || []).length < 3 ? ": не все варианты успели посчитаться" : ""}.</div>}
         {s.error && <div className="text-xs text-red-400" data-testid="tuner-error">Ошибка подбора: {s.error}</div>}
         {s.base && (
           <div className="space-y-2">
-            <div className="text-xs text-neutral-400">Сейчас: <Nums m={s.base} testId="tuner-base" /></div>
+            <div className="text-xs text-neutral-400 max-w-xl">Сейчас: <Nums m={s.base} testId="tuner-base" /></div>
             <div className="grid md:grid-cols-3 gap-3">
               {(s.variants || []).map((v) => <Variant key={v.id} v={v} base={s.base} busy={s.running}
                 onApply={(x) => act(() => api.post(`/tuner/apply/${x.id}`), (r) => (r.engine_changed ? `«${x.title}» применён — параметры движка изменены, бэктест перезапущен` : `«${x.title}» применён`))} />)}
             </div>
-            {s.finished && <div className="text-[11px] text-neutral-500">Готово {fmtDate(s.finished)} · проверено гипотез: {s.tested} · {Math.round((s.secs || 0) / 60)} мин</div>}
+            {s.finished && !s.running && <div className="text-[11px] text-neutral-500">{s.stopped ? "Остановлено" : "Готово"} {fmtDate(s.finished)} · проверено гипотез: {s.tested} · {Math.round((s.secs || 0) / 60)} мин</div>}
           </div>
         )}
         {log.length > 0 && (

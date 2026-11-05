@@ -196,6 +196,7 @@ def _search(ev, kind, c, off, ref, budget, stage, logs):
             e = ev(c2, off2)
             o1, o2 = _obj(kind, e["h1"], ref), _obj(kind, e["h2"], ref)
             ok = o1 > best[0] + 1e-6 and o2 >= best[1] - abs(best[1]) * 0.05 - 1e-9
+            _job["tested"] = len(logs) + 1
             logs.append({"v": kind, "h": lbl, "r1": e["h1"]["r"], "r2": e["h2"]["r"], "f1": e["h1"]["final"], "f2": e["h2"]["final"], "ok": ok})
             if ok:
                 c, off, cur, best, improved = c2, off2, e, (o1, o2), True
@@ -337,8 +338,7 @@ async def _run(engine):
     t_start = time.time()
     stage = lambda s: _job.__setitem__("stage", s)  # noqa: E731
     logs = []
-    doc = {"_id": "last", "started": now_iso(), "engine": engine, "running": True}
-    await db.tuner.replace_one({"_id": "last"}, doc, upsert=True)
+    await db.tuner.update_one({"_id": "last"}, {"$set": {"started": now_iso(), "engine": engine, "running": True, "error": None, "stopped": False}}, upsert=True)
     try:
         c0 = {k: v for k, v in (await autotrade.config()).items() if k in AT_KEYS}
         c0["grid_cfg"] = grid.params(c0)
@@ -399,7 +399,7 @@ async def _save_progress(logs, res, base, ds, c0, off0, eng0, cmap, muted, t_sta
            "changes": _changes(c0, v["c"], off0, v["off"], eng0, v["eng"])} for k, v in res.items()]
     await db.tuner.update_one({"_id": "last"}, {"$set": {
         "running": running, "secs": round(time.time() - t_start), "base": _pub(base), "variants": vs, "log": logs[-LOGMAX:], "tested": len(logs),
-        "mid": atsim._iso(ds.mid) if ds.mid else None, "cmap": {k: list(v) for k, v in cmap.items()}, "muted0": sorted(muted),
+        "mid": atsim._iso(ds.mid) if ds.mid else None, "stopped": bool(_job["stop"]), "done_variants": list(res), "cmap": {k: list(v) for k, v in cmap.items()}, "muted0": sorted(muted),
         **({"finished": now_iso()} if not running else {})}})
 
 
@@ -409,7 +409,7 @@ def running():
 
 def start(engine=False):
     if not running():
-        _job.update(stop=False, stage="подготовка")
+        _job.update(stop=False, stage="подготовка", tested=0)
         _job["task"] = asyncio.create_task(_run(engine))
     return running()
 
@@ -420,7 +420,9 @@ def stop():
 
 async def state():
     d = await db.tuner.find_one({"_id": "last"}, {"_id": 0, "cmap": 0}) or {}
-    return {"running": running(), "stage": _job["stage"], **d}
+    live = running()
+    return {**d, "running": live, "stage": _job["stage"], "tested": _job.get("tested", 0) if live else d.get("tested", 0),
+            "interrupted": bool(d.get("running")) and not live}
 
 
 async def apply(vid):

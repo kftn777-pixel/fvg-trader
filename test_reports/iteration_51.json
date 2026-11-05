@@ -1,0 +1,48 @@
+{
+  "summary": "Tested the Автонастройщик (tuner) end to end on the admin tenant, through both the backend and the UI. I ran 4 real runs. Run 1 was a fast run that died because my own test-file write hot-reloaded the backend; this exposed a bug. Run 2 was a full fast run of 331 s with 469 hypotheses. Run 3 was a fast run that I stopped. Run 4 was an engine=true run that reached the engine stage and was then stopped. Fast run: the stage text moves through 'подготовка' → 'свечи и пути сделок n из 94' → 'Лучший по R/прибыли/Сбалансированный: круг N, гипотеза «…»'. The run finished with base{h1,h2}, variants r/usd/bal (m.h1/h2 {r,final,dd}, changes, cfg, off, engine) and log entries {v,h,r1,r2,f1,f2,ok}. Overfitting rules held in every result I checked: in run 2, r h1 2410 ≥ base 1374 and r h2 1188 ≥ 0.95×694; usd final h1 1.8e13 ≥ 1.6e8; bal improved both h1 R and final. Apply returns 409 while running and 422 for an unknown vid. Applying 'bal' copied every autotrade key from variant.cfg exactly and set grid_auto=false. On the earlier result, applying 'r' (99 off combos) wrote exactly 77 'SYMBOL|STRATEGY' entries to engine.blocked and muted 6 more breakout instruments. engine_changed was false. Stop: the fast stage stopped about 1 s after the call and the engine stage within about 10 s; running then became false and the best-so-far variants were kept. engine=true: after about 4.5 min it reached 'бэктест движка с новыми параметрами: n из 56 (SYM)', and an engine log entry 'движок: sl_buf_atr 0.1' was produced, rejected with ok=false. Each engine hypothesis takes about 2–2.5 min. UI: all testids are present and work. While running, tuner-run is disabled and shows 'Подбираю…', the engine checkbox is disabled, tuner-stop and tuner-stage are visible, and the stage updates on polling. When finished: base numbers are shown, the 3 cards show their changes lists, Apply is disabled when a card has no changes, the log details show 25 lines, and Apply shows the toast '«Лучший по R» применён'. Data: before testing I backed up settings.autotrade, settings.engine, settings.breakout and the bo_config_history ids. After each apply I restored them and verified autotrade, engine and breakout are SAME and history is 44 = 44; the extra bo_config_history rows created by apply were deleted by id. The original db.tuner 'last' result (17:30 run) was put back as well.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/tuner", "issue": "Stale 'running' after a backend restart. state() returns {'running': running(), 'stage': ..., **d}, and the DB doc d, saved with running=True at the start and after each variant, OVERRIDES the in-memory running(). If the process restarts mid-run (hot reload, deploy, crash), GET /api/tuner reports running=true with an empty stage forever. The UI then shows 'Подбираю…' with tuner-run and all Apply buttons disabled, and the user can never restart from the UI. Reproduced: run 1 was killed by a reload; afterwards running=true, stage=''. Fix: build the state as {**d, 'running': running(), 'stage': ...}, i.e. put running() last. Optionally, at startup, mark the doc running=false with error='прервано перезапуском'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/tuner", "issue": "'tested' only updates in _save_progress, once per finished variant, so during the whole first variant (about 2 min) the UI shows 'проверено гипотез: 0'. Write the progress count to _job, e.g. a live counter, and return it from state()."},
+      {"endpoint": "POST /api/tuner/stop", "issue": "A stopped run is saved exactly like a full finish: there is no 'stopped' flag, and the UI says 'Готово …'. Variants that were not reached show 'Лучше текущих настроек не нашлось', which is misleading. Store stopped=true and tell the user the result is partial."},
+      {"endpoint": "POST /api/tuner/run", "issue": "replace_one at the start wipes the previous result immediately. If the new run is stopped during dataset building, or fails, the previous good result is lost. Keep the previous variants until the first new variant is ready, or keep a 'prev' copy."},
+      {"endpoint": "POST /api/tuner/apply/{vid}", "issue": "Silently sets grid_auto=False. This is not listed in variant.changes, so the user does not see it in the card. Also, 'usd'/'bal' are chosen without any drawdown limit: the run-2 usd variant had h2 DD 73.76% and bal 62.28%, against base 48.45%. Consider a DD guard in the h2 check, or at least highlight DD growth in the card."},
+      {"endpoint": "tuner._run (engine stage)", "issue": "The current arm_bars=45 is not in ENGINE_DIMS [20,30,40], so cur_i falls back to 0 and only 20 and 30 are tried; 40, the closest value, is never tried. The re-search after engine changes accepts the result based on h1 only (>=); there is no second-half check against the previous variant."},
+      {"endpoint": "tuner._dataset_db / atsim", "issue": "Base metrics were not reproducible between consecutive runs with identical settings. Run 2 gave base h1 1374.22R with mid 2025-09-08. Runs 3 and 4 gave 1217.77R with mid 2025-09-02, after the first apply had called atsim._cache['key']=None. The likely cause is a stale or partial atsim/grid-W cache feeding the tuner; please verify."},
+      {"endpoint": "performance", "issue": "_search runs in asyncio.to_thread but is pure-Python and numpy CPU work under the GIL. During a run, API latency rose (one /api/health call took 2.9 s; one poll took about 50 s while the reload happened). Consider a ProcessPool or periodic yields."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TunerPanel", "issue": "Stays in 'Подбираю…' forever when the backend state is stale (see the backend critical issue); there is no way to recover from the UI.", "selector": "[data-testid='tuner-run']", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Autotrade → Автонастройщик", "issues": ["The 'Сейчас:' base Nums grid is laid out in 2 columns across the full panel width, so the values sit about 650 px from their labels. Constrain the width, e.g. max-w-md, or use an inline layout.", "Final $ values like '18 038 174 937 655 $' come from unbounded compounding over the backtest. They are hard to read; consider showing % growth or log scale, or capping."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_tuner_api.py", "/app/backend/tests/tuner_cli.py", "/app/backend/tests/tuner_backup.py", "/app/test_reports/pytest/tuner_iter51.xml"],
+  "action_items": [
+    "HIGH: in tuner.state() make in-memory running() and stage override the DB doc fields. Optionally mark a stale running doc as interrupted on startup.",
+    "Show a live hypothesis count during a run, not just per variant.",
+    "Mark stopped runs as partial (stopped flag plus UI text).",
+    "Do not wipe the previous result at run start until the new one has at least one variant.",
+    "Show grid_auto→off in the changes list; consider a drawdown guard for the usd/bal variants.",
+    "Engine stage: handle current values outside ENGINE_DIMS by trying the nearest values; apply an h2 check in the post-engine re-search.",
+    "Investigate why base metrics changed between runs with identical settings (atsim cache)."
+  ],
+  "critical_code_review_comments": [
+    "tuner.state(): the dict merge order lets DB 'running' override the real task state; this is the root cause of the stuck UI.",
+    "apply(): cmap maps ckey→single symbol, so if several symbols share a base (e.g. EURUSD and MT5:EURUSD) only one gets blocked. This did not occur in the current data: 0 of 99 off ckeys had more than 1 symbol.",
+    "_dataset_db does not check _job['stop'], so a stop during 'свечи и пути сделок' waits for the full dataset build (about 1–2 min).",
+    "Apply writes bo_config_history rows with the reason 'автонастройщик' (fine). Note that tests must delete these rows when restoring."
+  ],
+  "updated_files": ["/app/backend/tests/test_tuner_api.py (new)", "/app/backend/tests/tuner_cli.py (new)", "/app/backend/tests/tuner_backup.py (new)"],
+  "success_rate": {"backend": "90% (all requested flows work; 1 high-severity stale-state bug)", "frontend": "95%"},
+  "seed_data_creation": "None. Runs overwrote db.tuner 'last'; the original 17:30 result was restored afterwards. settings autotrade, engine and breakout were restored exactly and verified SAME. 3 bo_config_history rows created by apply were removed by id (count 44 = original).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "IMPORTANT: writing any file under /app/backend, tests included, triggers uvicorn hot reload and kills a running tuner job. Create test files BEFORE starting a run and poll from /tmp. Back up and restore with: python /app/backend/tests/tuner_backup.py backup|restore|verify (it pickles to /tmp/tuner_backup.pkl). CLI: tuner_cli.py state|run 0/1|stop|poll N secs. A fast run takes about 5.5 min; with engine=true the engine stage starts at about 4.5 min and each engine hypothesis takes about 2–2.5 min. pytest: python -m pytest tests/test_tuner_api.py -o addopts='' (set TUNER_EXPECT_RUNNING=1 during a run to check 409). test_state_running_matches_job fails until the stale-running bug is fixed, if the backend restarted mid-run. Guests (no cookie) can GET /api/tuner by design (read-only admin demo); POSTs return 401."
+}
