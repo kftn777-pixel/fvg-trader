@@ -60,7 +60,7 @@ def test_result_structure(s):
     for h in ("h1", "h2"):
         assert set(("r", "final", "dd", "n")) <= set(d["base"][h])
     ids = [v["id"] for v in d["variants"]]
-    assert ids == ["r", "usd", "bal"]
+    assert ids == ["r", "r67", "r33", "bal", "usd"]
     for v in d["variants"]:
         assert isinstance(v["changes"], list) and isinstance(v["off"], list) and isinstance(v["cfg"], dict) and isinstance(v["engine"], dict)
         for h in ("h1", "h2"):

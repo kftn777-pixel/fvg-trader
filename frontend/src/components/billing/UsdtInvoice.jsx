@@ -18,25 +18,25 @@ const CopyRow = ({ label, value, testId }) => {
   );
 };
 
-export const UsdtInvoice = ({ onClose }) => {
+export const UsdtInvoice = ({ onClose, product = "sub" }) => {
   const { check } = useAuth();
   const [inv, setInv] = useState(null);
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    api.post("/billing/usdt/invoice").then((r) => setInv(r.data)).catch((e) => { toast.error(errMsg(e)); onClose(); });
-  }, [onClose]);
+    api.post("/billing/usdt/invoice", null, { params: { product } }).then((r) => setInv(r.data)).catch((e) => { toast.error(errMsg(e)); onClose(); });
+  }, [onClose, product]);
   useEffect(() => {
     if (!inv || inv.status !== "pending") return undefined;
     const t = setInterval(() => api.get(`/billing/usdt/${inv.id}`).then((r) => {
       setInv(r.data);
-      if (r.data.status === "paid") { toast.success("Оплата получена — доступ продлён"); check(); }
+      if (r.data.status === "paid") { toast.success(product === "advisor" ? "Оплата получена — ИИ-советник подключён" : "Оплата получена — доступ продлён"); check(); }
     }).catch(() => {}), 15000);
     return () => clearInterval(t);
-  }, [inv, check]);
+  }, [inv, check, product]);
   if (!inv) return <div className="font-mono text-xs text-neutral-500 animate-pulse p-4">создаём счёт…</div>;
-  if (inv.status === "paid") return <div data-testid="usdt-paid" className="p-4 border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 text-sm">Оплата найдена в блокчейне. Доступ продлён до {fmtDate(inv.until)}.</div>;
+  if (inv.status === "paid") return <div data-testid="usdt-paid" className="p-4 border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 text-sm">Оплата найдена в блокчейне. {product === "advisor" ? "ИИ-советник подключён" : "Доступ продлён"} до {fmtDate(inv.until)}.</div>;
   return (
     <div data-testid="usdt-invoice" className="space-y-3 p-4 border border-[#262626] bg-[#0d0d0d]">
       <p className="text-sm text-neutral-300">Отправьте <b className="text-white">ровно эту сумму</b> USDT в сети <b className="text-white">TRON (TRC20)</b>. Копейки в сумме — ваш личный код платежа: по ним мы находим перевод.</p>

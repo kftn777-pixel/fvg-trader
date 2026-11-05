@@ -1,6 +1,6 @@
 crons:
   - name: daily-report
-    description: "Вечерняя сводка в Telegram: открытые сделки, риск по валютам, итог дня в R (Пн–Пт 21:00 МСК)"
+    description: "Вечерняя сводка в Telegram (Пн–Пт 21:00 МСК): сделки, риск, итог дня в R, точность советников ИИ и бесплатного"
     cron: "0 21 * * 1-5"
     timezone: "Europe/Moscow"
     endpoint: "{{BASE_URL}}/api/cron/daily-report"
@@ -8,7 +8,7 @@ crons:
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
   - name: bank-rates
-    description: "Ежечасный снимок курсов покупки/продажи коммерческих банков (MUFG, SMBC, Westpac)"
+    description: "Ежечасно: курсы банков (MUFG, SMBC, Westpac) + сводка советника по открытым сделкам MT5 и проверка прогнозов"
     cron: "15 * * * *"
     endpoint: "{{BASE_URL}}/api/cron/bank-rates"
     method: POST

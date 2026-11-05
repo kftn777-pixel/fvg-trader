@@ -21,6 +21,7 @@ import Billing from "@/pages/Billing";
 import PaymentResult from "@/pages/PaymentResult";
 import Admin from "@/pages/Admin";
 import Showcase from "@/pages/Showcase";
+import Advisor from "@/pages/Advisor";
 
 const Protected = ({ children, admin, strict = admin }) => {
   const { user } = useAuth();
@@ -47,6 +48,7 @@ function AppRouter() {
         <Route path="/presets" element={<Presets />} />
         <Route path="/breakouts" element={<Breakouts />} />
         <Route path="/autotrade" element={<Autotrade />} />
+        <Route path="/advisor" element={<Advisor />} />
         <Route path="/self" element={<SelfAnalysis />} />
         <Route path="/import" element={<ImportCsv />} />
         <Route path="/settings" element={<Settings />} />

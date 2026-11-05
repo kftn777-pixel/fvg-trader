@@ -16,8 +16,10 @@ from core import db, new_id, now_iso
 log = logging.getLogger("billing")
 router = APIRouter(prefix="/api")
 stripe.api_key = os.environ.get("STRIPE_SECRET_KEY")
-DEFAULT = {"price_usd": 29.0, "stars": 1500, "usdt_wallet": "", "trial_days": 7, "period_days": 30}
+DEFAULT = {"price_usd": 29.0, "stars": 1500, "usdt_wallet": "", "trial_days": 7, "period_days": 30,
+           "advisor_price_usd": 15.0, "advisor_stars": 750, "advisor_max_cost": 0.10}
 PRODUCT, LOOKUP = "fvg_trader_access", "fvg_trader_monthly"
+ADDON, ADDON_LOOKUP = "fvg_advisor_addon", "fvg_advisor_30d"
 USDT_TRC20 = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 TRONGRID = "https://api.trongrid.io"
 STARS_PERIOD = 2592000
@@ -38,26 +40,31 @@ async def save_cfg(patch):
     old = await cfg()
     await db.platform.update_one({"_id": "billing"}, {"$set": patch}, upsert=True)
     new = await cfg()
-    if new["price_usd"] != old["price_usd"]:
-        try:
-            await asyncio.to_thread(_ensure_price, new["price_usd"])
-        except Exception:  # noqa: BLE001
-            log.exception("stripe price update")
+    for key, fn in (("price_usd", _ensure_price), ("advisor_price_usd", _ensure_addon_price)):
+        if new[key] != old[key]:
+            try:
+                await asyncio.to_thread(fn, new[key])
+            except Exception:  # noqa: BLE001
+                log.exception("stripe price update")
     return new
 
 
-def _ensure_price(usd):
-    prod = next((p for p in stripe.Product.list(active=True).auto_paging_iter() if (p.metadata or {}).get("emergent_product_id") == PRODUCT), None)
+def _ensure_price(usd, product=PRODUCT, lookup=LOOKUP, name="FVG Trader — доступ на месяц", recurring=True):
+    prod = next((p for p in stripe.Product.list(active=True).auto_paging_iter() if (p.metadata or {}).get("emergent_product_id") == product), None)
     if not prod:
-        prod = stripe.Product.create(name="FVG Trader — доступ на месяц", tax_code="txcd_10103001",
-                                     metadata={"managed_by": "emergent", "emergent_product_id": PRODUCT})
+        prod = stripe.Product.create(name=name, tax_code="txcd_10103001",
+                                     metadata={"managed_by": "emergent", "emergent_product_id": product})
     cents = int(round(usd * 100))
-    cur = stripe.Price.list(lookup_keys=[LOOKUP], active=True, limit=1).data
+    cur = stripe.Price.list(lookup_keys=[lookup], active=True, limit=1).data
     if cur and (cur[0].unit_amount != cents or cur[0].product != prod.id):
         stripe.Price.modify(cur[0].id, active=False)
         cur = []
-    return cur[0] if cur else stripe.Price.create(product=prod.id, unit_amount=cents, currency="usd", recurring={"interval": "month"},
-                                                  lookup_key=LOOKUP, transfer_lookup_key=True)
+    return cur[0] if cur else stripe.Price.create(product=prod.id, unit_amount=cents, currency="usd", lookup_key=lookup, transfer_lookup_key=True,
+                                                  **({"recurring": {"interval": "month"}} if recurring else {}))
+
+
+def _ensure_addon_price(usd):
+    return _ensure_price(usd, ADDON, ADDON_LOOKUP, "FVG Trader — ИИ-советник на 30 дней", recurring=False)
 
 
 async def _tell(user_id, text):
@@ -69,17 +76,19 @@ async def _tell(user_id, text):
         await notify(text)
 
 
-async def extend(user_id, days, method, ref, amount=None, currency=None, pid=None, extra=None):
-    """Adds `days` of paid access after the later of now / paid_until / trial_until. Idempotent by `ref`."""
+async def extend(user_id, days, method, ref, amount=None, currency=None, pid=None, extra=None, product="sub"):
+    """Adds `days` of paid access (or of the AI advisor add-on) after the later of now / current end. Idempotent by `ref`."""
     if ref and await db.payments.find_one({"ref": ref, "status": "paid"}):
         return None
     u = await db.users.find_one({"user_id": user_id})
     if not u:
         return None
-    base = max(x for x in (now_iso(), u.get("paid_until"), u.get("trial_until")) if x)
+    adv = product == "advisor"
+    base = max(x for x in ((now_iso(), u.get("advisor_until")) if adv else (now_iso(), u.get("paid_until"), u.get("trial_until"))) if x)
     until = (datetime.fromisoformat(base) + timedelta(days=days)).isoformat()
-    await db.users.update_one({"user_id": user_id}, {"$set": {"paid_until": until, **({} if method in BONUS_METHODS else {"sub_method": method}), **(extra or {})}})
-    doc = {"status": "paid", "ref": ref, "paid_at": now_iso(), "days": days, "until": until}
+    upd = {"advisor_until": until} if adv else {"paid_until": until, **({} if method in BONUS_METHODS else {"sub_method": method}), **(extra or {})}
+    await db.users.update_one({"user_id": user_id}, {"$set": upd})
+    doc = {"status": "paid", "ref": ref, "paid_at": now_iso(), "days": days, "until": until, "product": product}
     if pid:
         await db.payments.update_one({"id": pid}, {"$set": doc})
     else:
@@ -87,6 +96,12 @@ async def extend(user_id, days, method, ref, amount=None, currency=None, pid=Non
                                       "created_at": now_iso(), **doc})
     import auth
     auth.invalidate(user_id)
+    if adv:
+        try:
+            await _tell(user_id, f"🧠 <b>FVG Trader</b>: ИИ-советник подключён до {until[:10]} ({METHOD_RU.get(method, method)}). Включите его на странице «Советник».")
+        except Exception:  # noqa: BLE001
+            log.warning("payment notify failed")
+        return until
     msg = {"referral": f"🎁 <b>FVG Trader</b>: ваш друг оплатил подписку по реферальной ссылке — +{days} дней. Доступ до {until[:10]}.",
            "referral_top": f"🏆 <b>FVG Trader</b>: вы заняли 1-е место в рейтинге пригласивших за месяц — +{days} дней. Доступ до {until[:10]}."}.get(
         method, f"✅ <b>FVG Trader</b>: оплата получена ({METHOD_RU.get(method, method)}). Доступ продлён до {until[:10]}.")
@@ -132,6 +147,9 @@ async def _stripe_paid(s):
     if not rec:
         return
     c = await cfg()
+    if rec.get("product") == "advisor":
+        await extend(rec["user_id"], c["period_days"], "stripe", s["id"], pid=rec["id"], product="advisor")
+        return
     await extend(rec["user_id"], c["period_days"], "stripe", s["id"], pid=rec["id"],
                  extra={"stripe_subscription_id": s.get("subscription"), "auto_renew": True})
 
@@ -170,7 +188,7 @@ async def stripe_webhook(request: Request):
         await _stripe_paid(obj)
     elif t == "checkout.session.expired":
         await db.payments.update_one({"session_id": obj["id"], "status": "pending"}, {"$set": {"status": "expired"}})
-    elif t in ("invoice.paid", "invoice.payment_succeeded") and obj.get("billing_reason") == "subscription_cycle":
+    elif t in ("invoice.paid", "invoice.payment_succeeded") and obj.get("billing_reason") == "subscription_cycle":  # add-on is one-time, never here
         sub, meta = _invoice_sub(obj)
         u = await db.users.find_one({"stripe_subscription_id": sub}) if sub else None
         uid = (u or {}).get("user_id") or meta.get("user_id")
@@ -197,6 +215,20 @@ async def stripe_cancel():
     return {"ok": True}
 
 
+@router.post("/billing/advisor/stripe/checkout")
+async def advisor_checkout(body: Origin):
+    u, c = tenant.me(), await cfg()
+    price = await asyncio.to_thread(_ensure_addon_price, c["advisor_price_usd"])
+    origin = body.origin_url.rstrip("/")
+    kwargs = dict(line_items=[{"price": price.id, "quantity": 1}], mode="payment", customer_email=u["email"], client_reference_id=u["user_id"],
+                  success_url=f"{origin}/payment/success?session_id={{CHECKOUT_SESSION_ID}}", cancel_url=f"{origin}/payment/cancel",
+                  metadata={"user_id": u["user_id"], "product": "advisor"})
+    s = await asyncio.to_thread(_create_session, kwargs)
+    await db.payments.insert_one({"id": new_id(), "session_id": s.id, "user_id": u["user_id"], "method": "stripe", "amount": c["advisor_price_usd"],
+                                  "currency": "USD", "status": "pending", "product": "advisor", "created_at": now_iso()})
+    return {"checkout_url": s.url, "session_id": s.id}
+
+
 def _platform_bot():
     return os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
@@ -206,6 +238,24 @@ async def _stars_invoice(user_id, stars):
     return await tg._call("createInvoiceLink", {"title": "FVG Trader — доступ на 30 дней", "description": "Подписка на платформу FVG Trader с автопродлением каждые 30 дней",
                                                 "payload": f"sub:{user_id}", "currency": "XTR", "prices": [{"label": "30 дней", "amount": int(stars)}],
                                                 "subscription_period": STARS_PERIOD}, token=_platform_bot())
+
+
+async def _stars_addon(user_id, stars):
+    import telegram_client as tg
+    return await tg._call("createInvoiceLink", {"title": "FVG Trader — ИИ-советник на 30 дней", "description": "Ежечасные ИИ-сводки по открытым сделкам MT5 со сценариями и новостями",
+                                                "payload": f"adv:{user_id}", "currency": "XTR", "prices": [{"label": "30 дней", "amount": int(stars)}]}, token=_platform_bot())
+
+
+@router.post("/billing/advisor/stars/link")
+async def advisor_stars_link():
+    if not _platform_bot():
+        raise HTTPException(409, "Оплата звёздами не настроена")
+    u, c = tenant.me(), await cfg()
+    try:
+        link = await _stars_addon(u["user_id"], c["advisor_stars"])
+    except RuntimeError as e:
+        raise HTTPException(502, f"Telegram: {e}")
+    return {"link": link, "stars": c["advisor_stars"]}
 
 
 @router.post("/billing/stars/link")
@@ -323,7 +373,7 @@ async def on_tg_update(upd):
     import telegram_client as tg
     pcq = upd.get("pre_checkout_query")
     if pcq:
-        uid = (pcq.get("invoice_payload") or "").removeprefix("sub:")
+        uid = (pcq.get("invoice_payload") or "").split(":", 1)[-1]
         ok = bool(await db.users.find_one({"user_id": uid}))
         await tg._call("answerPreCheckoutQuery", {"pre_checkout_query_id": pcq["id"], "ok": ok, **({} if ok else {"error_message": "Аккаунт не найден"})},
                        token=_platform_bot())
@@ -331,12 +381,15 @@ async def on_tg_update(upd):
     sp = (upd.get("message") or {}).get("successful_payment")
     if not sp:
         return False
-    uid = (sp.get("invoice_payload") or "").removeprefix("sub:")
+    payload = sp.get("invoice_payload") or ""
+    adv = payload.startswith("adv:")
+    uid = payload.split(":", 1)[-1]
     until = await extend(uid, (await cfg())["period_days"], "stars", sp["telegram_payment_charge_id"], sp.get("total_amount"), "XTR",
-                         extra={"auto_renew": bool(sp.get("subscription_expiration_date"))})
+                         extra=None if adv else {"auto_renew": bool(sp.get("subscription_expiration_date"))}, product="advisor" if adv else "sub")
     chat = upd["message"]["chat"]["id"]
+    what = "ИИ-советник FVG Trader подключён" if adv else "Доступ к FVG Trader продлён"
     try:
-        await tg._call("sendMessage", {"chat_id": chat, "text": f"Оплата получена. Доступ к FVG Trader продлён до {(until or '')[:10]}."}, token=_platform_bot())
+        await tg._call("sendMessage", {"chat_id": chat, "text": f"Оплата получена. {what} до {(until or '')[:10]}."}, token=_platform_bot())
     except RuntimeError:
         pass
     return True
@@ -346,23 +399,24 @@ _usdt_lock = tenant.UserLock()
 
 
 @router.post("/billing/usdt/invoice")
-async def usdt_invoice():
+async def usdt_invoice(product: str = "sub"):
     async with _usdt_lock:
-        return await _usdt_invoice()
+        return await _usdt_invoice("advisor" if product == "advisor" else "sub")
 
 
-async def _usdt_invoice():
+async def _usdt_invoice(product):
     u, c = tenant.me(), await cfg()
     if not c["usdt_wallet"]:
         raise HTTPException(409, "Оплата USDT пока не настроена администратором")
     now = now_iso()
     cur = await db.payments.find_one({"user_id": u["user_id"], "method": "usdt", "status": "pending", "expires_at": {"$gt": now},
-                                      "address": c["usdt_wallet"]}, {"_id": 0})
+                                      "address": c["usdt_wallet"], "product": product if product == "advisor" else {"$ne": "advisor"}}, {"_id": 0})
     if cur:
         return cur
     taken = {p["amount"] for p in await db.payments.find({"method": "usdt", "status": "pending"}, {"amount": 1}).to_list(5000)}
-    amount = next(a for a in (round(c["price_usd"] + random.randint(1, 9999) / 10000, 4) for _ in range(100)) if a not in taken)
-    doc = {"id": new_id(), "user_id": u["user_id"], "method": "usdt", "amount": amount, "currency": "USDT", "network": "TRC20",
+    price = c["advisor_price_usd"] if product == "advisor" else c["price_usd"]
+    amount = next(a for a in (round(price + random.randint(1, 9999) / 10000, 4) for _ in range(100)) if a not in taken)
+    doc = {"id": new_id(), "user_id": u["user_id"], "method": "usdt", "amount": amount, "currency": "USDT", "network": "TRC20", "product": product,
            "address": c["usdt_wallet"], "status": "pending", "created_at": now, "expires_at": (datetime.now(timezone.utc) + USDT_TTL).isoformat()}
     await db.payments.insert_one(dict(doc))
     return doc
@@ -378,7 +432,7 @@ async def check_usdt(doc):
                          params={"only_to": "true", "limit": 100, "contract_address": USDT_TRC20, "min_timestamp": since})
     for tx in (r.json().get("data") or []) if r.status_code == 200 else []:
         if int(tx.get("value") or 0) == want and tx.get("to") == doc["address"]:
-            await extend(doc["user_id"], (await cfg())["period_days"], "usdt", tx["transaction_id"], pid=doc["id"])
+            await extend(doc["user_id"], (await cfg())["period_days"], "usdt", tx["transaction_id"], pid=doc["id"], product=doc.get("product") or "sub")
             await db.payments.update_one({"id": doc["id"]}, {"$set": {"tx": tx["transaction_id"], "from": tx.get("from")}})
             break
     else:
@@ -418,5 +472,6 @@ async def plan():
     pays = await db.payments.find({"user_id": u["user_id"], "$or": [{"status": "paid"}, {"method": "usdt", "status": "pending", "expires_at": {"$gt": now}}]},
                                   {"_id": 0}).sort("created_at", -1).limit(20).to_list(20)
     return {"price_usd": c["price_usd"], "stars": c["stars"], "period_days": c["period_days"], "trial_days": c["trial_days"],
+            "advisor": {"price_usd": c["advisor_price_usd"], "stars": c["advisor_stars"], "until": u.get("advisor_until")},
             "methods": {"stripe": bool(stripe.api_key), "stars": bool(_platform_bot()), "usdt": bool(c["usdt_wallet"])},
             "user": auth.public(u), "payments": pays}

@@ -29,7 +29,7 @@ PUBLIC_PREFIX = ("/api/auth/", "/api/webhook/", "/api/telegram/update", "/api/cr
                  "/api/billing/status/", "/api/showcase")
 INACTIVE_WRITE_OK = ("/api/auth/", "/api/billing/")
 GUEST_DENY = ("/api/assistant/sessions", "/api/telegram/detect-chat", "/api/telegram/chats", "/api/sync/export", "/api/autotrade/ea.mq5", "/api/billing/",
-              "/api/admin/", "/api/pine")
+              "/api/admin/", "/api/pine", "/api/advisor")
 SECRET_KEY = re.compile(r"token|secret|api_?key|password|chat_id|proxy|sync_key|install_id|account|login|email|phone", re.I)
 GUEST_MSG = "Войдите или зарегистрируйтесь, чтобы вносить изменения — у вас будет свой кабинет"
 _cache = {}
@@ -93,7 +93,7 @@ async def resolve(req):
 def public(u):
     until = tenant._until(u)
     return {k: u.get(k) for k in ("user_id", "email", "name", "picture", "role", "created_at", "trial_until", "paid_until", "sub_method",
-                                  "auto_renew", "blocked", "tg_bot_username")} | {"active": tenant.is_active(u), "until": until,
+                                  "auto_renew", "blocked", "tg_bot_username", "advisor_until")} | {"active": tenant.is_active(u), "until": until,
                                                                                   "has_password": bool(u.get("has_password"))}
 
 

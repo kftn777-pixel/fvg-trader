@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UsersTable } from "@/components/admin/UsersTable";
 import { OrdersTable, PaymentsTable } from "@/components/admin/OrdersTable";
 import { StripeStatus } from "@/components/admin/StripeStatus";
+import { AdvisorSpend } from "@/components/admin/AdvisorSpend";
 
 const BillingSettings = () => {
   const [c, setC] = useState(null);
@@ -16,7 +17,8 @@ const BillingSettings = () => {
     className: "w-full h-9 bg-[#0a0a0a] border border-[#262626] px-3 font-mono text-sm outline-none focus:border-[#3b82f6]" });
   const save = async () => {
     try {
-      setC((await api.put("/admin/billing", { price_usd: Number(c.price_usd), stars: Number(c.stars), trial_days: Number(c.trial_days), usdt_wallet: c.usdt_wallet.trim() })).data);
+      setC((await api.put("/admin/billing", { price_usd: Number(c.price_usd), stars: Number(c.stars), trial_days: Number(c.trial_days), usdt_wallet: c.usdt_wallet.trim(),
+        advisor_price_usd: Number(c.advisor_price_usd), advisor_stars: Number(c.advisor_stars), advisor_max_cost: Number(c.advisor_max_cost) })).data);
       toast.success("Сохранено");
     } catch (e) { toast.error(errMsg(e)); }
   };
@@ -27,6 +29,9 @@ const BillingSettings = () => {
       <L t="Цена в Telegram Stars" hint="≈ 50 звёзд за $1 у покупателя"><input {...f("stars", "number")} /></L>
       <L t="Пробный период, дней"><input {...f("trial_days", "number")} /></L>
       <L t="Кошелёк USDT TRC20 (для приёма)" hint="Пусто — оплата USDT скрыта у пользователей"><input {...f("usdt_wallet")} placeholder="T…" /></L>
+      <L t="ИИ-советник: цена за 30 дней, $" hint="Отдельная доплата сверх подписки"><input {...f("advisor_price_usd", "number")} /></L>
+      <L t="ИИ-советник: цена в Stars"><input {...f("advisor_stars", "number")} /></L>
+      <L t="ИИ-советник: потолок стоимости прогноза, $" hint="Пользователь не может поставить лимит выше"><input {...f("advisor_max_cost", "number")} step="0.01" /></L>
       <button data-testid="admin-billing-save" onClick={save} className="h-9 px-4 bg-[#3b82f6] hover:bg-blue-500 text-white text-sm w-fit">Сохранить</button>
     </div>
   );
@@ -55,11 +60,13 @@ export default function Admin() {
           <TabsTrigger value="orders" data-testid="admin-tab-orders">Ордера</TabsTrigger>
           <TabsTrigger value="payments" data-testid="admin-tab-payments">Платежи</TabsTrigger>
           <TabsTrigger value="billing" data-testid="admin-tab-billing">Настройки оплаты</TabsTrigger>
+          <TabsTrigger value="advisor" data-testid="admin-tab-advisor">ИИ-советник</TabsTrigger>
         </TabsList>
         <TabsContent value="users"><Panel>{users ? <UsersTable users={users} reload={load} /> : <span className="font-mono text-xs text-neutral-500">загрузка…</span>}</Panel></TabsContent>
         <TabsContent value="orders"><Panel><OrdersTable users={users || []} /></Panel></TabsContent>
         <TabsContent value="payments"><Panel><PaymentsTable /></Panel></TabsContent>
         <TabsContent value="billing"><Panel><StripeStatus /><BillingSettings /></Panel></TabsContent>
+        <TabsContent value="advisor"><Panel><AdvisorSpend /></Panel></TabsContent>
       </Tabs>
     </div>
   );

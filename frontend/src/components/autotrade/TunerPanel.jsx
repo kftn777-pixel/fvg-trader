@@ -79,12 +79,12 @@ export const TunerPanel = () => {
         <p className="text-[11px] text-neutral-500">Перебирает гипотезы: риск, лимиты, одна сделка на пару или разворот, источники, сетку, цель на W фрактал и какие связки торговать. Гипотеза принимается, только если улучшает результат на первой половине бэктеста{s.mid ? ` (до ${fmtDate(s.mid)})` : ""} и не ухудшает на второй. Ничего не меняется, пока вы не нажмёте «Применить» (при этом режим «Авто» сетки выключается, чтобы не перезаписать найденное).</p>
         {s.running && <div className="text-xs text-amber-300 font-mono" data-testid="tuner-stage">{s.stage} · проверено гипотез: {s.tested || 0}</div>}
         {s.interrupted && <div className="text-xs text-amber-300" data-testid="tuner-interrupted">Прошлый подбор прервался (перезапуск сервера) — запустите заново.</div>}
-        {s.stopped && !s.running && <div className="text-xs text-amber-300" data-testid="tuner-stopped">Подбор остановлен — результат частичный{(s.done_variants || []).length < 3 ? ": не все варианты успели посчитаться" : ""}.</div>}
+        {s.stopped && !s.running && <div className="text-xs text-amber-300" data-testid="tuner-stopped">Подбор остановлен — результат частичный{(s.done_variants || []).length < 5 ? ": не все варианты успели посчитаться" : ""}.</div>}
         {s.error && <div className="text-xs text-red-400" data-testid="tuner-error">Ошибка подбора: {s.error}</div>}
         {s.base && (
           <div className="space-y-2">
             <div className="text-xs text-neutral-400 max-w-xl">Сейчас: <Nums m={s.base} testId="tuner-base" /></div>
-            <div className="grid md:grid-cols-3 gap-3">
+            <div className="grid md:grid-cols-3 xl:grid-cols-5 gap-3">
               {(s.variants || []).map((v) => <Variant key={v.id} v={v} base={s.base} busy={s.running}
                 onApply={(x) => act(() => api.post(`/tuner/apply/${x.id}`), (r) => (r.engine_changed ? `«${x.title}» применён — параметры движка изменены, бэктест перезапущен` : `«${x.title}» применён`))} />)}
             </div>

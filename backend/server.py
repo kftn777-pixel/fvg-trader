@@ -58,6 +58,7 @@ import etf_compare
 import bybit_diag
 import at_alerts
 import assistant
+import advisor
 import help_kb
 import tenant
 import auth
@@ -617,8 +618,16 @@ async def cron_daily_report(request: Request, bg: BackgroundTasks, authorization
         return {"status": "duplicate"}
     rid = run_id or new_id()
     await db.reports.insert_one({"run_id": rid, "queued_at": now_iso()})
-    _spawn(tenant.each(send_daily_report, rid))
+    _spawn(tenant.each(_daily_user, rid))
     return {"status": "accepted"}
+
+
+async def _daily_user(rid):
+    await send_daily_report(rid)
+    try:
+        await advisor.daily()
+    except Exception:  # noqa: BLE001
+        log.exception("advisor daily comparison")
 
 
 @api.post("/cron/bank-rates")
@@ -636,6 +645,7 @@ async def cron_bank_rates(request: Request, bg: BackgroundTasks, authorization: 
         return {"status": "duplicate"}
     await db.cron_runs.insert_one({"run_id": rid or new_id(), "job": "bank-rates", "at": now_iso()})
     bg.add_task(collect_bank_rates)
+    _spawn(tenant.each(advisor.hourly, rid))
     return {"status": "accepted"}
 
 
@@ -2353,6 +2363,7 @@ app.include_router(auth.router)
 app.include_router(billing.router)
 app.include_router(admin.router)
 app.include_router(showcase.router)
+app.include_router(advisor.router)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])

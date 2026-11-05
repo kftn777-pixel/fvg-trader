@@ -1,5 +1,5 @@
 """Admin cabinet: all users with subscription, balances and executors; orders and payments across users; billing settings."""
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -60,12 +60,13 @@ async def payments():
 
 class Extend(BaseModel):
     days: int = Field(ge=1, le=3650)
+    product: Literal["sub", "advisor"] = "sub"
 
 
 @router.post("/users/{uid}/extend")
 async def extend(uid: str, body: Extend):
     from core import new_id
-    until = await billing.extend(uid, body.days, "manual", f"manual-{new_id()}")
+    until = await billing.extend(uid, body.days, "manual", f"manual-{new_id()}", product=body.product)
     if not until:
         raise HTTPException(404, "Пользователь не найден")
     return {"until": until}
@@ -102,6 +103,9 @@ class BillingCfg(BaseModel):
     stars: Optional[int] = Field(None, ge=1, le=10000)
     usdt_wallet: Optional[str] = Field(None, max_length=60)
     trial_days: Optional[int] = Field(None, ge=0, le=90)
+    advisor_price_usd: Optional[float] = Field(None, ge=1, le=10000)
+    advisor_stars: Optional[int] = Field(None, ge=1, le=100000)
+    advisor_max_cost: Optional[float] = Field(None, ge=0.001, le=5)
 
 
 @router.get("/stripe")
@@ -123,3 +127,20 @@ async def billing_put(body: BillingCfg):
     if w and not (w.startswith("T") and len(w) == 34):
         raise HTTPException(422, "Адрес TRC20 должен начинаться с T и содержать 34 символа")
     return await billing.save_cfg(patch)
+
+
+@router.get("/advisor-spend")
+async def advisor_spend():
+    """AI advisor token spend per user (the platform key pays for everyone)."""
+    from datetime import datetime, timedelta, timezone
+    import advisor
+    today, d30 = advisor._day_start()[0], (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    out = []
+    for u in await tenant.users(active_only=False):
+        with tenant.as_user(u):
+            c = await advisor.config()
+            out.append({"user_id": u["user_id"], "email": u["email"], "role": u.get("role"), "advisor_until": u.get("advisor_until"),
+                        "free_on": c["free_on"], "paid_on": c["paid_on"], "model": advisor.MODELS.get(c["model"], ("", c["model"]))[1],
+                        "today": await advisor.spent(today), "d30": await advisor.spent(d30),
+                        "runs_30d": await db.advisor_runs.count_documents({"kind": "paid", "at": {"$gte": d30}})})
+    return sorted(out, key=lambda x: -x["d30"])

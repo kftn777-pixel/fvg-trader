@@ -8,6 +8,7 @@ import { subLabel } from "@/components/auth/UserMenu";
 import { UsdtInvoice } from "@/components/billing/UsdtInvoice";
 import { ReferralPanel } from "@/components/billing/ReferralPanel";
 import { LeaderboardPanel } from "@/components/billing/LeaderboardPanel";
+import { AdvisorAddon } from "@/components/billing/AdvisorAddon";
 
 const METHOD_RU = { stripe: "Карта / Stripe", stars: "Telegram Stars", usdt: "USDT TRC20", manual: "Вручную (админ)", referral: "Бонус за друга", referral_top: "Приз рейтинга", trial: "Пробный период" };
 
@@ -42,6 +43,7 @@ export default function Billing() {
   const [usdt, setUsdt] = useState(false);
   const load = useCallback(() => api.get("/billing/plan").then((r) => setP(r.data)), []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (p && window.location.hash === "#advisor") document.getElementById("advisor")?.scrollIntoView({ behavior: "smooth" }); }, [p]);
   const closeUsdt = useCallback(() => setUsdt(false), []);
   if (!p) return <div className="font-mono text-xs text-neutral-500 animate-pulse">загрузка…</div>;
   const run = async (id, fn) => { setBusy(id); try { await fn(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(null); } };
@@ -65,6 +67,7 @@ export default function Billing() {
           desc="Перевод с любой биржи или кошелька в сети TRON. Оплата находится в блокчейне автоматически за 1–3 минуты. Продление — вручную раз в месяц." />
       </div>
       {usdt && <UsdtInvoice onClose={closeUsdt} />}
+      <AdvisorAddon p={p} />
       <ReferralPanel />
       <LeaderboardPanel />
       <Panel title="История платежей" testId="billing-history">
@@ -72,7 +75,7 @@ export default function Billing() {
           <table className="w-full text-sm font-mono">
             <tbody>{p.payments.map((x) => (
               <tr key={x.id} className="border-b border-[#1a1a1a]" data-testid={`billing-payment-${x.id}`}>
-                <td className="py-2 text-neutral-500">{fmtDate(x.created_at)}</td><td>{METHOD_RU[x.method] || x.method}</td>
+                <td className="py-2 text-neutral-500">{fmtDate(x.created_at)}</td><td>{METHOD_RU[x.method] || x.method}{x.product === "advisor" ? " · ИИ-советник" : ""}</td>
                 <td>{x.amount} {x.currency}</td><td className={x.status === "paid" ? "text-emerald-400" : "text-amber-300"}>{x.status === "paid" ? `оплачено · до ${fmtDate(x.until)}` : "ожидает"}</td>
               </tr>
             ))}</tbody>

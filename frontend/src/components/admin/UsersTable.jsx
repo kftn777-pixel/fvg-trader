@@ -26,6 +26,7 @@ const Actions = ({ u, reload }) => {
     <div className="flex items-center gap-1.5">
       <input data-testid={`admin-days-${u.user_id}`} type="number" min={1} value={days} onChange={(e) => setDays(e.target.value)} className="w-14 h-7 bg-[#0a0a0a] border border-[#262626] px-1.5 text-xs" />
       <button data-testid={`admin-extend-${u.user_id}`} onClick={() => act(() => api.post(`/admin/users/${u.user_id}/extend`, { days: Number(days) }), "Доступ продлён")} className="h-7 px-2 text-xs border border-[#262626] hover:border-emerald-500">+ дни</button>
+      <button data-testid={`admin-extend-advisor-${u.user_id}`} title={u.advisor_until ? `ИИ-советник до ${u.advisor_until.slice(0, 10)}` : "ИИ-советник не подключён"} onClick={() => act(() => api.post(`/admin/users/${u.user_id}/extend`, { days: Number(days), product: "advisor" }), "ИИ-советник подключён")} className="h-7 px-2 text-xs border border-[#262626] hover:border-[#eab308]">+ ИИ</button>
       <button data-testid={`admin-block-${u.user_id}`} onClick={() => act(() => api.post(`/admin/users/${u.user_id}/block`, { on: !u.blocked }), u.blocked ? "Разблокирован" : "Заблокирован")} className={`h-7 px-2 text-xs border ${u.blocked ? "border-red-500 text-red-300" : "border-[#262626] hover:border-red-500"}`}>{u.blocked ? "разблок." : "блок"}</button>
       <button data-testid={`admin-pw-${u.user_id}`} onClick={pw} className="h-7 px-2 text-xs border border-[#262626] hover:border-neutral-500">пароль</button>
     </div>

@@ -1,7 +1,7 @@
 """Автонастройщик: hypotheses → backtest check → keep the better → next, until nothing improves. Tunes autotrade rules (risk, limits,
 one trade per pair / reversal, signal sources), the take-profit grid, the W fractal target, which pair × strategy combos trade and,
 optionally, engine strategy parameters (each such hypothesis is a full in-memory backtest). Every hypothesis is chosen on the first half
-of the backtest and must not get worse on the second half. Three results: best by R, best by profit, balanced (both grow)."""
+of the backtest and must not get worse on the second half. Five results: best by R, two blends between R and balanced, balanced (both grow), best by profit."""
 import asyncio
 import logging
 import math
@@ -20,7 +20,8 @@ AT_KEYS = ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "pair_mode"
            "trail_map", "wtp", "wtp_strats")
 ENGINE_DIMS = {"sl_buf_atr": [0.05, 0.1, 0.15, 0.2, 0.3], "be_at_r": [0.5, 0.75, 1.0, 1.5, 2.0, 99.0], "min_fvg_atr": [0.05, 0.1, 0.2, 0.3],
                "dev_atr": [0.1, 0.15, 0.2, 0.3], "arm_bars": [20, 30, 40], "range_len": [20, 30, 40]}
-VARIANTS = {"r": "Лучший по R", "usd": "Лучший по прибыли", "bal": "Сбалансированный"}
+VARIANTS = {"r": "Лучший по R", "r67": "R + баланс (ближе к R)", "r33": "R + баланс (ближе к балансу)", "bal": "Сбалансированный", "usd": "Лучший по прибыли"}
+R_WEIGHT = {"r67": 2 / 3, "r33": 1 / 3}
 LOGMAX = 300
 
 
@@ -113,7 +114,10 @@ def _obj(kind, m, ref):
         return m["r"]
     if kind == "usd":
         return m["lp"]
-    return min(m["r"] / max(abs(ref["r"]), 1.0), m["lp"] / max(abs(ref["lp"]), 0.05))
+    rn = m["r"] / max(abs(ref["r"]), 1.0)
+    bal = min(rn, m["lp"] / max(abs(ref["lp"]), 0.05))
+    w = R_WEIGHT.get(kind, 0.0)
+    return w * rn + (1 - w) * bal
 
 
 def _hyps(c, off, ev_last, ds):
