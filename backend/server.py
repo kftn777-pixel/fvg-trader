@@ -2037,6 +2037,41 @@ async def autotrade_grid():
             "ea_ver": ver, "ea_ok": ver >= (autotrade.GRID_VER if default else autotrade.GRID2_VER), "ea_need": autotrade.GRID_VER if default else autotrade.GRID2_VER}
 
 
+@api.get("/tuner")
+async def tuner_state():
+    import tuner
+    return await tuner.state()
+
+
+class TunerRun(BaseModel):
+    engine: bool = False
+
+
+@api.post("/tuner/run")
+async def tuner_run(body: TunerRun):
+    """Автонастройщик: hypotheses checked on the backtest (first half chosen, second half must hold)."""
+    import tuner
+    return {"started": tuner.start(body.engine)}
+
+
+@api.post("/tuner/stop")
+async def tuner_stop():
+    import tuner
+    tuner.stop()
+    return {"ok": True}
+
+
+@api.post("/tuner/apply/{vid}")
+async def tuner_apply(vid: Literal["r", "usd", "bal"]):
+    import tuner
+    if tuner.running():
+        raise HTTPException(409, "дождитесь окончания подбора")
+    r = await tuner.apply(vid)
+    if not r:
+        raise HTTPException(404, "результата подбора нет")
+    return r
+
+
 @api.get("/autotrade/grid/auto")
 async def autotrade_grid_auto():
     import gridopt

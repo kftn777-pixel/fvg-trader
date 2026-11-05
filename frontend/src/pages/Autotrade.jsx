@@ -5,6 +5,7 @@ import { BybitPanel, ConfirmBanner } from "@/components/autotrade/BybitPanel";
 import { LiveGuard } from "@/components/autotrade/LiveGuard";
 import { GridPanel } from "@/components/autotrade/GridPanel";
 import { WTarget } from "@/components/autotrade/WTarget";
+import { TunerPanel } from "@/components/autotrade/TunerPanel";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
@@ -115,6 +116,7 @@ export default function Autotrade() {
           : <button data-testid="at-halt-button" onClick={() => act(() => api.post("/autotrade/halt", { on: true }), bb ? "Стоп всё: очередь очищена, сервер закроет все позиции и снимет ордера на Bybit" : "Стоп всё: очередь очищена, EA закроет все позиции и снимет ордера")} className="flex items-center gap-2 h-10 px-4 bg-red-600 hover:bg-red-500 text-white font-semibold"><OctagonX className="w-4 h-4" />Стоп всё</button>}
       </div>
       <ConfirmBanner orders={d.orders} reload={load} />
+      <TunerPanel />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="border border-[#262626] p-4" data-testid="at-summary">
           <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Сейчас</div>
