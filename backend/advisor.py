@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 import advisor_facts as facts
 import advisor_free as free
@@ -440,7 +440,7 @@ class Cfg(BaseModel):
     paid_on: Optional[bool] = None
     model: Optional[str] = None
     every_h: Optional[Literal[1, 2, 3, 4, 6, 8, 12, 24]] = None
-    max_cost: Optional[float] = Field(None, ge=0.001, le=5)
+    max_cost: Optional[float] = None
     tg: Optional[bool] = None
     calendar: Optional[bool] = None
     headlines: Optional[bool] = None
@@ -471,6 +471,8 @@ async def put_config(body: Cfg):
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
     if "model" in patch and patch["model"] not in MODELS:
         raise HTTPException(422, "Неизвестная модель")
+    if "max_cost" in patch and not 0.001 <= patch["max_cost"] <= 5:
+        raise HTTPException(422, "Лимит стоимости прогноза — от $0.001 до $5")
     if patch.get("paid_on") and not (await access())["paid"]:
         raise HTTPException(409, "ИИ-советник не подключён — оформите его на странице «Подписка»")
     await save_settings({"advisor": {**await config(), **patch}})
@@ -490,12 +492,16 @@ async def _bg(kinds):
 async def run_now(body: RunBody):
     if _state["running"]:
         raise HTTPException(409, "Сводка уже готовится")
-    kinds = ("free", "paid") if body.kind == "both" else (body.kind,)
-    if "paid" in kinds and not (await access())["paid"]:
-        raise HTTPException(409, "ИИ-советник не подключён — оформите его на странице «Подписка»")
-    if not await facts.positions():
-        raise HTTPException(409, "Нет открытых сделок MT5 — сводка строится по открытым позициям")
     _state["running"] = True
+    kinds = ("free", "paid") if body.kind == "both" else (body.kind,)
+    try:
+        if "paid" in kinds and not (await access())["paid"]:
+            raise HTTPException(409, "ИИ-советник не подключён — оформите его на странице «Подписка»")
+        if not await facts.positions():
+            raise HTTPException(409, "Нет открытых сделок MT5 — сводка строится по открытым позициям")
+    except HTTPException:
+        _state["running"] = False
+        raise
     ctx = tenant.current.get()
 
     async def go():

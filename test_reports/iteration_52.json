@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the MT5 Advisor (free rule-based + paid AI), advisor add-on billing, admin advisor spend/extend, and Auto-Tuner with 5 variants. Backend: 18/18 pytest pass. Covered: guests get 401; GET state (6 models, price, stars, positions=2, cost for admin); PUT config validation returns 422 (bad model, every_h=5, max_cost=0) and changes persist; free run returns started, a parallel run gets 409, the run has EURUSD+XAUUSD items with 3 scenarios each, probabilities sum to ~100 and check=pending; paid run with max_cost=0.001 is stored as skipped with cost 0; 1 real paid run (gemini-3-flash-preview) cost $0.00985 with 2932/2794 tokens, an overview and 2 items; accuracy, daily and news work. With a new TEST_ user (registered, on trial): paid_on and paid run return 409; a free run with no orders returns 409 'Нет открытых сделок'; after a seeded order, the free run works and cost/tokens are hidden; tenants are isolated; admin extend with product=advisor sets advisor_until and leaves paid_until unchanged; the user can then enable paid_on; the admin advisor-spend list includes the user. Billing: plan.advisor is present; Stripe checkout returns a checkout.stripe.com URL; admin billing advisor fields persist and are validated; the USDT invoice returns 409 because no wallet is set (accepted). Tuner: VARIANTS order is r,r67,r33,bal,usd; _obj blend checked numerically; /api/tuner returns 200. Frontend: every requested data-testid is present on /advisor. Toggles, model/every selects, max-cost blur, the headlines switch, Run free (spinner, then the feed refreshes with a new card), the feed filters (all 9 / paid 7 / free 2), news panel, Compare now, the non-admin buy block with link to /billing#advisor, and the billing-advisor panel (Stripe redirect to checkout works) were all checked. Admin advisor tab, billing fields and the +ИИ extend button were also checked. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/advisor/config", "issue": "A 422 for max_cost < 0.001 returns the raw English pydantic message ('max_cost: Input should be greater than or equal to 0.001'), and the toast shows it in a Russian UI"},
+      {"endpoint": "POST /api/advisor/run", "issue": "Small race: the _state['running'] check and the set are separated by awaits (access(), positions()), so two near-simultaneous requests can both start a run (two paid LLM calls)"},
+      {"endpoint": "advisor.DEFAULT", "issue": "tg defaults to True for new users; that is by design, but every new user with open trades gets hourly Telegram messages as soon as they enable an advisor"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AdvisorAccuracy", "issue": "After 'Сравнить сейчас' the toast always says 'сохранено и отправлено в Telegram', even when advisor tg=false and nothing was sent", "selector": "[data-testid=advisor-daily-send]", "priority": "LOW"},
+      {"component": "AdvisorControls PaidSettings", "issue": "When saving max_cost is rejected (e.g. 0), the input keeps the invalid value instead of going back to the saved config.max_cost. The local 'cap' state is also never re-synced from st.config", "selector": "[data-testid=advisor-max-cost]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/advisor", "issues": ["The free card stretches to the paid card's height, leaving a large empty area under 'Сводка сейчас'", "Some XAUUSD headlines are TradingView chart-idea spam ('OANDA:XAUUSD Chart Image by Trade_With_Leo - TradingView'). These are not news; consider filtering RSS items from tradingview.com ideas"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_advisor_iter52.py", "/app/test_reports/pytest/pytest_iter52.xml"],
+  "action_items": [
+    "AdvisorAccuracy toast: only mention Telegram when config.tg is true",
+    "advisor-max-cost: on save error, reset the input to st.config.max_cost; show a Russian validation message",
+    "Optional: filter TradingView 'Chart Image by' items out of advisor_news headlines",
+    "Optional: set _state['running']=True before the awaits in run_now (and reset it on 409) to prevent duplicate runs",
+    "Note: the admin's live advisor config is currently paid_on=true, model gpt-5.6-terra, every 1h (this was its state before testing and was restored), so the hourly cron will spend real money on admin paid runs while the seeded advisor_test orders stay open. Remove the 2 seeded advisor_test ea_orders or turn paid_on off when done"
+  ],
+  "critical_code_review_comments": [
+    "advisor.py is 542 lines, which is fine; the budget cap (_budget) correctly skips the LLM when the estimate is above the cap and falls back to no headlines first",
+    "admin.py advisor_spend reads all tenants in a loop with as_user. That is fine for now but O(users) DB calls per request",
+    "Hourly cron runs the free advisor every hour regardless of every_h; only paid respects every_h. That matches the spec, just confirming",
+    "Existing advisor_fc docs in the admin tenant have manipulated ts (from main agent testing), so today's accuracy shows free dir 0% / hit 100%. These are test artifacts, not a bug"
+  ],
+  "updated_files": ["/app/backend/tests/test_advisor_iter52.py"],
+  "success_rate": {"backend": "100%", "frontend": "95%"},
+  "seed_data_creation": "Created temporary TEST_ users (test_adv_*, test_advui_*) via register, plus 1 seeded filled order in that user's tenant ea_orders; all deleted afterwards (user, tenant collections, payments). Admin advisor config was restored to its original values (tg=false). Admin billing advisor values were restored to 15/750/0.1. Runs created in the admin tenant: 3 free, 1 skipped paid, 1 real paid (gemini flash, $0.00985), plus 1 daily doc upsert.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the suite with: pytest tests/test_advisor_iter52.py -n 0 (serial; it shares the admin advisor running state). It makes 1 real paid LLM call per run (gemini-3-flash-preview, about $0.01). The tuner endpoint is GET /api/tuner (there is no /tuner/state). The tuner state still holds the old 3-variant result (r, usd, bal) because no new tuner run was done. The system clock is Nov 2026. The trial of the test user trader.test1 has expired (inactive, writes are blocked), so use freshly registered TEST_ users for non-admin flows."
+}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Compass, Sparkles, Play, Loader2 } from "lucide-react";
@@ -32,6 +32,8 @@ const RunBtn = ({ kind, busy, onRun, testId }) => (
 const PaidSettings = ({ st, save }) => {
   const c = st.config;
   const [cap, setCap] = useState(c.max_cost);
+  useEffect(() => { setCap(c.max_cost); }, [c.max_cost]);
+  const saveCap = async () => { if (Number(cap) !== c.max_cost && !(await save({ max_cost: Number(cap) }))) setCap(c.max_cost); };
   const m = st.models.find((x) => x.id === c.model);
   return (
     <div className="grid sm:grid-cols-2 gap-3 text-xs">
@@ -48,7 +50,7 @@ const PaidSettings = ({ st, save }) => {
       </label>
       <label className="space-y-1"><span className="text-neutral-400">Макс. стоимость одного прогноза, $</span>
         <input data-testid="advisor-max-cost" type="number" step="0.01" min="0.001" value={cap} onChange={(e) => setCap(e.target.value)}
-          onBlur={() => Number(cap) !== c.max_cost && save({ max_cost: Number(cap) })} className={inp} />
+          onBlur={saveCap} className={inp} />
         <span className="text-[11px] text-neutral-600">Дороже — ИИ-сводка пропускается{st.platform_cap != null ? ` · потолок платформы $${st.platform_cap}` : ""}</span>
       </label>
       <div className="space-y-2 pt-5">
@@ -70,7 +72,7 @@ const Buy = ({ st }) => (
 export const AdvisorControls = ({ st, setSt }) => {
   const c = st.config;
   const save = async (patch) => {
-    try { setSt((await api.put("/advisor/config", patch)).data); } catch (e) { toast.error(errMsg(e)); }
+    try { setSt((await api.put("/advisor/config", patch)).data); return true; } catch (e) { toast.error(errMsg(e)); return false; }
   };
   const runNow = async (kind) => {
     try {
@@ -81,7 +83,7 @@ export const AdvisorControls = ({ st, setSt }) => {
   };
   const paidOk = st.access.paid;
   return (
-    <div className="grid lg:grid-cols-2 gap-4">
+    <div className="grid lg:grid-cols-2 gap-4 items-start">
       <Card testId="advisor-free" icon={Compass} title="Советник · бесплатный" on={c.free_on} onToggle={(v) => save({ free_on: v })} accent="border-[#3b82f6]/60"
         sub="Алгоритм без ИИ: структура W/D/H4 (фракталы, FVG), импульс, история пары и стратегии, экономический календарь. Каждый час при открытых сделках MT5.">
         <div className="flex items-center gap-3"><RunBtn kind="free" busy={st.running} onRun={runNow} testId="advisor-run-free" /><span className="text-[11px] text-neutral-600">бесплатно, без расхода ключа</span></div>

@@ -119,7 +119,7 @@ async def headlines(sym, n=6):
     since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     words = [w for k in topics(sym) for w in WORDS.get(k, [])]
     rss = [x for x in await _cached("rss", _rss_all) if any(w in x["title"].lower() for w in words)]
-    goog = await _cached(f"g:{sym}", lambda: _google(_query(sym)))
+    goog = [x for x in await _cached(f"g:{sym}", lambda: _google(_query(sym))) if not re.search(r"tradingview|chart image", x["title"], re.I)]
     seen, out = set(), []
     for x in sorted(rss + goog, key=lambda x: x["at"], reverse=True):
         k = x["title"][:60].lower()

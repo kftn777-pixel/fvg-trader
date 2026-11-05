@@ -24,14 +24,14 @@ const Duel = ({ title, a, testId }) => {
   );
 };
 
-export const AdvisorAccuracy = ({ tick }) => {
+export const AdvisorAccuracy = ({ tick, tg }) => {
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(false);
   const load = () => api.get("/advisor/accuracy").then((r) => setD(r.data));
   useEffect(() => { load(); }, [tick]);
   const send = async () => {
     setBusy(true);
-    try { await api.post("/advisor/daily"); toast.success("Сравнение за сегодня сохранено и отправлено в Telegram"); load(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    try { await api.post("/advisor/daily"); toast.success(tg ? "Сравнение за сегодня сохранено и отправлено в Telegram" : "Сравнение за сегодня сохранено"); load(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
   return (
     <Panel title="Точность прогнозов: ИИ против бесплатного" testId="advisor-accuracy"

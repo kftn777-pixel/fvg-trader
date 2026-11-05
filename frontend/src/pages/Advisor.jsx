@@ -36,7 +36,7 @@ export default function Advisor() {
         </div>
       </div>
       <AdvisorControls st={st} setSt={setSt} />
-      <AdvisorAccuracy tick={tick} />
+      <AdvisorAccuracy tick={tick} tg={st.config.tg} />
       <AdvisorNews />
       <AdvisorFeed tick={tick} />
     </div>
