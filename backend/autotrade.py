@@ -296,7 +296,10 @@ async def manual_close(oid, share):
     if await db.ea_commands.find_one({"oid": oid, "status": {"$in": ["new", "sent"]}}, {"_id": 1}):
         return "команда по этой позиции уже отправлена — ждём ответа советника"
     if share == 100:
-        await app_exit(o["source"], o["ref"], "close", "закрыто вручную из приложения")
+        if o["status"] in ("queued", "confirm"):
+            await _set(oid, "cancelled", "снято вручную из приложения")
+        else:
+            await db.ea_commands.insert_one({"id": new_id(), "oid": oid, "action": "close", "status": "new", "note": "закрыто вручную из приложения", "at": now_iso()})
         return None
     if o["status"] != "filled":
         return "частично можно закрыть только открытую позицию"
@@ -536,7 +539,9 @@ async def state():
     ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0}) or {}
     online = bool(ea.get("at")) and (datetime.now(timezone.utc) - datetime.fromisoformat(ea["at"])).total_seconds() < 60
     orders = await db.ea_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    busy = {x["oid"] for x in await db.ea_commands.find({"status": {"$in": ["new", "sent"]}}, {"_id": 0, "oid": 1}).to_list(500)}
     for o in orders:
+        o["cmd_pending"] = o.get("oid") in busy
         if "digits" not in o and o.get("app_symbol"):
             o["digits"] = digits(o["app_symbol"])
     own = [o for o in orders if not o.get("foreign")]

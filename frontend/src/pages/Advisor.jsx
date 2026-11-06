@@ -31,7 +31,7 @@ export default function Advisor() {
         <h1 className="font-display font-black text-4xl sm:text-5xl tracking-tight">Советник</h1>
         <p className="text-sm text-neutral-400 mt-2 max-w-3xl">Каждый час, пока в MT5 есть открытые сделки, советник разбирает каждую пару: что делать с позицией и какие сценарии наиболее вероятны в ближайшие 4 часа — с учётом поведения цены сейчас, истории пары и новостей.</p>
         <div className="flex flex-wrap gap-4 mt-3 text-xs font-mono" data-testid="advisor-status">
-          <span className="text-neutral-400">Открытых сделок MT5: <b className="text-white" data-testid="advisor-positions">{st.positions}</b></span>
+          <span className="text-neutral-400">Открытых сделок MT5: <b className="text-white" data-testid="advisor-positions-count">{st.positions}</b></span>
           {st.market_closed && <span className="text-amber-300">рынок закрыт — сводки по расписанию на паузе</span>}
           {st.running && <span className="text-[#3b82f6] flex items-center gap-1" data-testid="advisor-running"><Loader2 className="w-3.5 h-3.5 animate-spin" />готовим сводку…</span>}
         </div>

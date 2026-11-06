@@ -9,7 +9,7 @@ export const ShareTable = ({ title, rows, testId }) => (
   <div data-testid={testId} className="space-y-2">
     <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">{title}</div>
     {rows.map((r) => (
-      <div key={r.key} data-testid={`${testId}-${r.key}`} className="grid grid-cols-[minmax(110px,1fr)_56px_74px_60px_80px] items-center gap-3 text-sm">
+      <div key={r.key} data-testid={`${testId}-${r.key}`} className="grid grid-cols-[minmax(90px,1fr)_48px_56px_76px] sm:grid-cols-[minmax(110px,1fr)_56px_74px_60px_80px] items-center gap-2 sm:gap-3 text-sm">
         <div>
           <div className="text-neutral-200 truncate">{r.name}</div>
           <div className="h-1 bg-[#1a1a1a] mt-1 relative">
@@ -18,7 +18,7 @@ export const ShareTable = ({ title, rows, testId }) => (
           </div>
         </div>
         <span className="font-mono text-xs text-white text-right">{r.pct}%</span>
-        <span className="font-mono text-[11px] text-neutral-500 text-right">все: {r.pct_all}%</span>
+        <span className="hidden sm:inline font-mono text-[11px] text-neutral-500 text-right">все: {r.pct_all}%</span>
         <span className={`font-mono text-[11px] text-right ${r.lift >= 1.2 ? "text-amber-300" : r.lift <= 0.8 ? "text-sky-300" : "text-neutral-500"}`}>{r.lift != null ? `×${r.lift}` : "—"}</span>
         <span className="text-right text-xs"><RValue r={r.total_r} /> <span className="font-mono text-[10px] text-neutral-600">{r.n}</span></span>
       </div>

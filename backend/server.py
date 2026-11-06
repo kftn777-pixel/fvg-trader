@@ -2080,8 +2080,10 @@ async def tuner_stop():
 
 
 @api.post("/tuner/apply/{vid}")
-async def tuner_apply(vid: Literal["r", "usd", "bal"]):
+async def tuner_apply(vid: str):
     import tuner
+    if vid not in tuner.VARIANTS:
+        raise HTTPException(422, "неизвестный вариант — запустите подбор заново")
     if tuner.running():
         raise HTTPException(409, "дождитесь окончания подбора")
     r = await tuner.apply(vid)

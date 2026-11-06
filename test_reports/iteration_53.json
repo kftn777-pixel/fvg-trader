@@ -1,0 +1,43 @@
+{
+  "summary": "Tested iteration-53 features end to end. Backend: 29 of 30 checks passed across the new test file plus test_tuner_api.py. The one failure is the stale tuner result in the DB; test_tuner_api::test_result_structure needs a new tuner run. Tuner VARIANTS is now 7 (r, r80, r60, r40, r20, bal, usd) and the _obj blend is monotonic (bal < r20 < r40 < r60 < r80). /api/self/tag/{tag} works for all 8 real tags, the unknown tag gives 404 and a bad source gives 422. kinds/strategies pct add up to 100 and the chart n_ counts add up. /api/trade-groups totals match the /api/overview counters for all 6 statuses, and the group n values add up to shown. Manual close works: share 50 queues the command, a repeat gives 409, the v8 poll sends CMD|id|oid|partial50, and the cmd_done report adds the 'ручное частичное закрытие 50%' event while the order stays filled. The ver=7 poll marks the partial command as error and does not send it, and then new partial requests give 409. share 33 gives 422 and an unknown oid gives 409. Frontend: the dashboard counter sheets, the self-analysis tag drill, advisor manual close and the autotrade PositionActions all work. Found 2 real bugs: the stacked chart in the tag drill draws wrongly, and POST /api/tuner/apply rejects the 4 new variants.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/tuner/apply/{vid}", "issue": "The path param is still Literal['r','usd','bal'] (server.py:2083). Applying any new variant (r80/r60/r40/r20) returns 422, confirmed live with r80. The 'Применить' button in TunerPanel for those 4 variants will fail. Fix: Literal['r','r80','r60','r40','r20','bal','usd'] or validate against tuner.VARIANTS.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/tuner (stored result)", "issue": "The DB still holds the old 5-variant result (r, r67, r33, bal, usd), so test_tuner_api::test_result_structure fails until a new tuner run. Old r67/r33 cards in the UI can't be applied either."},
+      {"endpoint": "manual_close share=100", "issue": "Calls app_exit(source, ref), which looks the order up by source+ref, not by the clicked oid. If two active orders share a ref (reverse/grid cases), the wrong order could be closed. Better to queue the close command by oid directly."},
+      {"endpoint": "GET /api/autotrade/state orders", "issue": "No cmd_pending flag. On the Autotrade page the buttons stay enabled after a command is sent, and a second click only shows the 409 toast. The Advisor page does disable them."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TagDrillParts.jsx DrillChart (stacked BarChart, stackOffset='sign', recharts 3.6.0)", "issue": "The stacked segments overlap instead of adding up. Measured for stop_hunt Forex: R-A spans 0 to -224 and R-C -224 to -422, but S2 is drawn from -196 to -258 and S3 from -62 to -108, both inside the R-A/R-C segments. The bar total is wrong (shows about -422R instead of -532R) and labels collide (e.g. 'S3 -46R' over 'R-A -224R', 'S3 -338R' garbled). This matches a known recharts 3.6 offsetSign bug with 3 or more same-sign series, fixed in 3.7.0. Fix: upgrade recharts to >=3.7.0 with yarn, or precompute the stack and render with stackOffset='none' (all values in one column usually have the same sign) / a custom stack.", "selector": "[data-testid='tag-drill-chart']", "priority": "HIGH"},
+      {"component": "Advisor page", "issue": "Duplicate data-testid='advisor-positions' on the status count badge <b> and on the positions <section>; the strict locator fails. Rename the badge to e.g. advisor-positions-count.", "selector": "[data-testid='advisor-positions']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tag drill sheet on mobile (390px)", "issues": ["The content scrolls sideways (scrollWidth 452 vs clientWidth 389) and the total_r column of the kinds/strategies rows is cut off."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter53_drill_groups_close.py", "/app/backend/tests/test_tuner_api.py", "/app/test_reports/pytest/iter53.xml"],
+  "action_items": [
+    "Fix POST /api/tuner/apply/{vid} so it accepts r80/r60/r40/r20 (server.py:2083).",
+    "Fix the tag drill stacked chart: upgrade recharts to >=3.7.0 (yarn) or compute stacks manually; segments currently overlap and totals are wrong.",
+    "Rename the duplicate data-testid advisor-positions on the Advisor status badge.",
+    "Optional: add cmd_pending to the /api/autotrade/state orders so the Autotrade PositionActions disable after sending; close by oid in manual_close(share=100); fix the tag drill horizontal overflow on mobile."
+  ],
+  "critical_code_review_comments": [
+    "server.py tuner_apply Literal was not updated for the new VARIANTS. Deriving it from tuner.VARIANTS would stop this drift.",
+    "tagdrill._advice: close_earlier/raise_stake are computed on the whole type×strategy population, so every tag shows the same advice lists (only n_in_tag differs). This is by spec, but users may read it as tag-specific; consider ranking by n_in_tag or saying so in the UI.",
+    "tagdrill._gain assumes the trade would have closed at +kR whenever analysis.mfe >= k. Check that mfe is limited to the trade's lifetime (up to the exit), not post-exit movement, or the gains are inflated (e.g. +1287R on 1855 Forex R-C trades).",
+    "manual_close share=100 goes through app_exit(source, ref) instead of the oid.",
+    "server.py is 2461 lines; consider splitting the routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter53_drill_groups_close.py"],
+  "success_rate": {"backend": "97% (29/30; the only failure is the stale tuner result) plus 1 code bug found (tuner apply Literal)", "frontend": "90% (all flows work; the stacked chart renders wrongly)"},
+  "seed_data_creation": "No new seed data. Used the existing advisor_test orders 2a4e164d3b (EURUSD) and a9612f5e91 (XAUUSD). Test ea_commands were deleted afterwards, ea_state ver is back to 8, and settings.autotrade.enabled was turned off only for the moment of each simulated poll, then restored to True. The seeded orders now carry extra 'cmd'/'partial' events from testing.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest tests/test_iter53_drill_groups_close.py -q. The EA poll helper in that file turns settings.autotrade.enabled off for each poll so that the 20 real queued admin orders are not dispatched/marked sent; keep doing this. Always pass open_oids with the seeded oids. Real tag keys: stop_hunt, be_cut, near_miss, early_tp, instant_loss, plain_loss, be_saved, clean_win, other ('be' is not a tag). Guests can read GET /api/self/tag (admin demo mode, by design)."
+}
