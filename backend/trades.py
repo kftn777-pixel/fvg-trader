@@ -186,6 +186,8 @@ async def process_event(p: dict):
     tr = await db.trades.find_one({"key": tkey}, {"_id": 0})
     if not tr:
         return {"status": "orphan", "key": tkey}
+    if tr.get("manual"):
+        return {"status": "manual", "trade_id": tr["id"], "event": ev}
     upd = {}
     price = p.get("price")
     if ev == "fill" and tr["status"] == "pending":

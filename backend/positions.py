@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from core import db
 
-BO_STATUS = {"open": "open", "pending": "pending", "tp": "closed", "sl": "closed", "timeout": "closed", "no_fill": "cancelled", "cancelled": "cancelled"}
+BO_STATUS = {"open": "open", "pending": "pending", "tp": "closed", "sl": "closed", "timeout": "closed", "manual": "closed", "no_fill": "cancelled", "cancelled": "cancelled"}
 
 
 def _iso(t):
@@ -17,7 +17,8 @@ def bo_row(e):
     return {"id": e["id"], "kind": "bo", "symbol": autotrade._base(e["symbol"]), "feed_symbol": e["symbol"], "name": e.get("name"), "strategy": "BO", "direction": tr["direction"],
             "phase": (e.get("phase") or {}).get("phase"), "entry": tr.get("entry"), "sl": tr.get("sl"), "tp": tr.get("tp"), "rr": tr.get("rr"),
             "target_type": None, "tp_label": tr.get("tp_label"), "status": BO_STATUS.get(tr.get("status"), tr.get("status")),
-            "outcome": tr.get("status") if tr.get("status") in ("tp", "sl", "timeout") else None, "result_r": tr.get("result_r"),
+            "outcome": tr.get("status") if tr.get("status") in ("tp", "sl", "timeout", "manual") else None, "result_r": tr.get("result_r"),
+            "manual": bool(tr.get("manual")), "manual_r": tr.get("manual_r"),
             "setup_time": _iso(tr.get("order_t") or e.get("bar_t")), "closed_time": _iso(tr.get("exit_t")), "source": "live", "user_decision": {"entered": "took", "skipped": "skipped"}.get(e.get("user"))}
 
 
@@ -46,6 +47,58 @@ async def _price(live, sym):
         pass
     doc = await db.candle_cache.find_one({"_id": {"$regex": f"^[a-z0-9]+:(?:[A-Z]+:)?{re.escape(sym)}:H4$"}}, {"candles": {"$slice": -1}})
     return ((doc or {}).get("candles") or [{}])[-1].get("c")
+
+
+async def pending_positions(live):
+    """Live limit orders (engine + W breakouts) with current price and whether the broker holds the order."""
+    main = await db.trades.find({"source": "live", "status": "pending"}, {"_id": 0, "events": 0, "checklist": 0, "analysis": 0}).to_list(200)
+    rows = [{**t, "kind": "main"} for t in main] + await bo_rows(status="pending", limit=200)
+    import autotrade
+    held = {o["ref"] async for o in db.ea_orders.find({"ref": {"$in": [r["id"] for r in rows]}, "status": {"$in": autotrade.ACTIVE}, "foreign": {"$ne": True}}, {"_id": 0, "ref": 1})}
+    syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
+    px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
+    out = [{"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
+            "sl": r.get("sl"), "tp": r.get("tp"), "price": px.get(r.get("feed_symbol", r["symbol"])), "in_broker": r["id"] in held, "setup_time": r.get("setup_time")}
+           for r in rows]
+    out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
+    return {"rows": out, "n": len(out)}
+
+
+async def manual_close(kind, tid, live):
+    """User closed a live trade from the terminal: broker position/order (if any) gets a close command, the journal trade is closed
+    at the current price (limit → cancelled). Manual results are kept in manual_r, outside result_r, so strategy statistics ignore them."""
+    import autotrade
+    from core import now_iso
+    from trades import notify, result_r
+    if kind == "bo":
+        e = await db.breakouts.find_one({"id": tid}, {"_id": 0, "id": 1, "symbol": 1, "trade": 1})
+        tr = e and {**e["trade"], "symbol": e["symbol"], "status": BO_STATUS.get(e["trade"].get("status"))}
+    else:
+        tr = await db.trades.find_one({"id": tid}, {"_id": 0, "events": 0, "checklist": 0, "analysis": 0})
+    if not tr or tr["status"] not in ("open", "pending"):
+        raise ValueError("сделка уже закрыта или не найдена")
+    o = await db.ea_orders.find_one({"ref": tid, "status": {"$in": autotrade.ACTIVE}, "foreign": {"$ne": True}}, {"_id": 0, "oid": 1})
+    broker = (await autotrade.manual_close(o["oid"], 100) or "команда закрытия отправлена брокеру") if o else None
+    now, pending = now_iso(), tr["status"] == "pending"
+    price = None if pending else await _price(live, tr["symbol"])
+    r = result_r(tr, price) if price is not None else None
+    if kind == "bo":
+        upd = {"trade.status": "cancelled" if pending else "manual", "trade.manual": True, "trade.exit_t": int(datetime.now(timezone.utc).timestamp())}
+        if not pending:
+            upd.update({"trade.manual_r": r, "trade.exit_price": price})
+        await db.breakouts.update_one({"id": tid}, {"$set": upd})
+    else:
+        upd = ({"status": "cancelled", "cancel_reason": "снято вручную", "closed_time": now, "manual": True} if pending else
+               {"status": "closed", "outcome": "manual", "manual": True, "manual_r": r, "result_r": None, "exit_price": price, "closed_time": now})
+        await db.trades.update_one({"id": tid}, {"$set": upd, "$push": {"events": {"event": "manual_cancel" if pending else "manual_close", "time": now, "price": price}}})
+    sym = tr["symbol"].split(":")[-1]
+    head = f"✋ <b>{'Лимит снят' if pending else 'Закрыто вручную'}</b> · <b>{sym}</b> {tr.get('strategy') or 'Пробой W'}"
+    body = "" if pending or r is None else f"\nРезультат: <b>{r:+.2f}R</b> по {price} — в статистику стратегий не входит"
+    try:
+        await notify(head + body + (f"\nMT5/Bybit: {broker}" if broker else ""), tr.get("tg_message_id"))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "status": "cancelled" if pending else "closed", "manual_r": r, "price": price, "broker": broker}
 
 
 async def open_positions(live):

@@ -28,6 +28,10 @@ async def build_daily_report():
     if s["paused"]:
         lines.append("⛔ Аварийная пауза включена")
     for t in closed:
+        if t.get("result_r") is None:
+            if t.get("manual_r") is not None:
+                lines.append(f"  ✋ {t['symbol']} {t['strategy']} {t['manual_r']:+.2f}R (вручную)")
+            continue
         lines.append(f"  {'✓' if t['result_r'] > 0 else '✗'} {t['symbol']} {t['strategy']} {t['result_r']:+.2f}R")
     lines += ["", f"<b>Открытые сделки ({len(active)}):</b>"]
     if not active:

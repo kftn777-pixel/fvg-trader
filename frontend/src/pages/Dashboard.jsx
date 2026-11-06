@@ -7,6 +7,7 @@ import { Panel, Metric, StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
 import { TradeDrawer } from "@/components/TradeDrawer";
 import { OpenPositions } from "@/components/OpenPositions";
+import { PendingLimits } from "@/components/PendingLimits";
 import { StatusGroups } from "@/components/dashboard/StatusGroups";
 import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 import { useAuth } from "@/context/AuthContext";
@@ -127,7 +128,8 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <OpenPositions testId="dash-open-positions" onOpen={openRow} />
+      <OpenPositions testId="dash-open-positions" onOpen={openRow} onChange={load} />
+      <PendingLimits testId="dash-pending-limits" onOpen={openRow} onChange={load} />
 
       <Panel title="Последние сигналы" testId="recent-signals-panel" right={<Link to="/journal" className="text-xs text-[#3b82f6] hover:underline" data-testid="recent-to-journal">Весь журнал →</Link>}>
         {!recent.length && <div className="text-sm text-neutral-500">Пока нет сигналов. Подключите Pine-алерт или отправьте тестовый сигнал.</div>}

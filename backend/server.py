@@ -220,6 +220,19 @@ async def positions_open():
     return await positions.open_positions(live)
 
 
+@api.get("/positions/pending")
+async def positions_pending():
+    return await positions.pending_positions(live)
+
+
+@api.post("/positions/{kind}/{tid}/close")
+async def positions_close(kind: Literal["main", "bo"], tid: str):
+    try:
+        return await positions.manual_close(kind, tid, live)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 @api.get("/server/stats")
 async def server_stats():
     return await sysstats.stats()

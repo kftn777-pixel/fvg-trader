@@ -70,7 +70,7 @@ export default function Journal() {
                   <td className="px-3 py-2 font-mono text-xs">{t.rr ? `1:${Number(t.rr).toFixed(1)}` : "—"}</td>
                   <td className="px-3 py-2 text-xs">{t.kind === "bo" ? t.tp_label || "—" : t.target_type === "fractal" ? "фрактал" : "фикс."}{t.tight ? " ·близко" : ""}</td>
                   <td className="px-3 py-2"><StatusBadge status={t.status} label={STATUS_RU[t.status]} /></td>
-                  <td className="px-3 py-2"><RValue r={t.result_r} /></td>
+                  <td className="px-3 py-2"><RValue r={t.result_r ?? t.manual_r} />{t.manual && <span className="block text-[10px] text-amber-300/80" data-testid={`journal-manual-${i}`}>вручную</span>}</td>
                   <MoneyCells m={t.money} i={i} />
                   <td className="px-3 py-2 font-mono text-xs text-neutral-400">{t.user_decision === "took" ? "взял" : t.user_decision === "skipped" ? "пропуск" : "—"}</td>
                 </tr>
