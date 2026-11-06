@@ -10,8 +10,9 @@ export const Panel = ({ title, right, children, className = "", testId }) => (
   </section>
 );
 
-export const Metric = ({ label, value, sub, tone = "text-white", testId }) => (
-  <div data-testid={testId} className="bg-[#111111] border border-[#262626] p-4 fade-up hover:border-neutral-600 transition-colors duration-200">
+export const Metric = ({ label, value, sub, tone = "text-white", testId, onClick }) => (
+  <div data-testid={testId} onClick={onClick} role={onClick ? "button" : undefined}
+    className={`bg-[#111111] border border-[#262626] p-4 fade-up hover:border-neutral-600 transition-colors duration-200 ${onClick ? "cursor-pointer active:scale-[0.99]" : ""}`}>
     <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-2">{label}</div>
     <div className={`font-mono text-2xl font-bold ${tone}`}>{value}</div>
     {sub && <div className="text-xs text-neutral-500 mt-1 font-mono">{sub}</div>}

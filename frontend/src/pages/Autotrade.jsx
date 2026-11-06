@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, OctagonX, Play, X } from "lucide-react";
+import { Download, OctagonX, Play } from "lucide-react";
+import { PositionActions } from "@/components/autotrade/PositionActions";
 import { EaConnect } from "@/components/autotrade/EaConnect";
 import { BybitPanel, ConfirmBanner } from "@/components/autotrade/BybitPanel";
 import { LiveGuard } from "@/components/autotrade/LiveGuard";
@@ -47,7 +48,7 @@ const Toggle = ({ label, hint, checked, onChange, testId }) => (
   </label>
 );
 
-const Orders = ({ orders: all, onCancel }) => {
+const Orders = ({ orders: all, partialOk, onDone }) => {
   const [showSkipped, setShowSkipped] = useState(false);
   const skipped = all.filter((o) => o.status === "skipped").length;
   const orders = showSkipped ? all : all.filter((o) => o.status !== "skipped");
@@ -80,7 +81,7 @@ const Orders = ({ orders: all, onCancel }) => {
             <td className="font-mono text-xs">{o.lots || "—"}</td>
             <td className="font-mono text-xs" data-testid={`at-result-${o.oid || o.id}`}><Result o={o} /></td>
             <td className={`text-xs ${c}`} title={last?.note}>{l}{last?.note && last.note !== o.status ? <span className="block text-[10px] text-neutral-500">{last.note}</span> : null}</td>
-            <td>{["sent", "placed", "filled"].includes(o.status) && <button data-testid={`at-close-${o.oid}`} onClick={() => onCancel(o.oid)} className="text-neutral-500 hover:text-red-400" title="Закрыть / снять"><X className="w-4 h-4" /></button>}</td>
+            <td>{["sent", "placed", "filled"].includes(o.status) && <PositionActions o={o} partialOk={partialOk} onDone={onDone} compact={o.status !== "filled" || o.bybit} />}</td>
           </tr>
         );
       })}</tbody>
@@ -215,7 +216,7 @@ export default function Autotrade() {
           <li>Нажмите «Тестовый ордер» — в терминале появится лимитка BUY на 3% ниже цены; снимите её кнопкой «Снять из приложения» в пункте 4 или крестиком ✕ в таблице «Ордера» ниже (не в самом MT5). Когда все шаги чек-листа зелёные, включайте полуавтомат.</li>
         </ol>
       </Panel>}
-      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} onCancel={cancel} /></Panel>
+      <Panel title={`Ордера · ${d.orders.filter((o) => o.status !== "skipped").length}`} testId="at-orders-panel"><Orders orders={d.orders} partialOk={!bb && Number(d.ea?.ver || 0) >= 8} onDone={load} /></Panel>
     </div>
   );
 }

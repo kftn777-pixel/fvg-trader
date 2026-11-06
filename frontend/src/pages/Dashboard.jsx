@@ -7,6 +7,7 @@ import { Panel, Metric, StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
 import { TradeDrawer } from "@/components/TradeDrawer";
 import { OpenPositions } from "@/components/OpenPositions";
+import { StatusGroups } from "@/components/dashboard/StatusGroups";
 import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 import { useAuth } from "@/context/AuthContext";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -47,6 +48,7 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [boId, setBoId] = useState(null);
+  const [grp, setGrp] = useState(null);
   const openRow = (t) => (t.kind === "bo" ? setBoId(t.id) : setOpenId(t.id));
 
   const load = () => {
@@ -86,13 +88,14 @@ export default function Dashboard() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <Metric testId="metric-open" label="В позиции" value={c.open || 0} tone="text-emerald-400" />
-        <Metric testId="metric-pending" label="Лимиты" value={c.pending || 0} tone="text-blue-400" />
-        <Metric testId="metric-closed" label="Закрыто" value={c.closed || 0} />
-        <Metric testId="metric-cancelled" label="Отменено" value={c.cancelled || 0} tone="text-neutral-400" />
-        <Metric testId="metric-skipped" label="Пропущено по риску" value={c.skipped_risk || 0} tone="text-amber-400" />
-        <Metric testId="metric-pending-charts" label="Графики в очереди" value={ov?.pending_charts || 0} tone="text-purple-400" />
+        <Metric testId="metric-open" label="В позиции" value={c.open || 0} tone="text-emerald-400" onClick={() => setGrp("open")} />
+        <Metric testId="metric-pending" label="Лимиты" value={c.pending || 0} tone="text-blue-400" onClick={() => setGrp("pending")} />
+        <Metric testId="metric-closed" label="Закрыто" value={c.closed || 0} onClick={() => setGrp("closed")} />
+        <Metric testId="metric-cancelled" label="Отменено" value={c.cancelled || 0} tone="text-neutral-400" onClick={() => setGrp("cancelled")} />
+        <Metric testId="metric-skipped" label="Пропущено по риску" value={c.skipped_risk || 0} tone="text-amber-400" onClick={() => setGrp("skipped_risk")} />
+        <Metric testId="metric-pending-charts" label="Графики в очереди" value={ov?.pending_charts || 0} tone="text-purple-400" onClick={() => setGrp("charts")} />
       </div>
+      <StatusGroups status={grp} onClose={() => setGrp(null)} onOpen={(t) => { setGrp(null); openRow(t); }} />
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <Panel title="Рынок" className="lg:col-span-3" testId="dashboard-chart-panel"

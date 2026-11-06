@@ -749,6 +749,14 @@ async def self_status():
     return {"analysis_running": sa.running(), "optimizer": si.status(), "last": last}
 
 
+@api.get("/self/tag/{tag}")
+async def self_tag(tag: str, source: Literal["all", "live", "backtest"] = "all"):
+    import tagdrill
+    if tag not in sa.TAGS:
+        raise HTTPException(404, "нет такого диагноза")
+    return await tagdrill.drill(tag, source)
+
+
 @api.get("/self/history")
 async def self_history(limit: int = Query(30, le=200)):
     return await db.self_analysis.find({}, {"_id": 0, "id": 1, "at": 1, "source": 1, "total": 1, "avg_mae": 1, "avg_mfe": 1}) \
@@ -2200,6 +2208,44 @@ async def autotrade_cancel(oid: str):
         raise HTTPException(404, "нет ордера")
     await autotrade.app_exit(o["source"], o["ref"], "close", "закрыто вручную из приложения")
     return {"ok": True}
+
+
+class CloseBody(BaseModel):
+    share: Literal[25, 50, 75, 100] = 100
+
+
+@api.post("/autotrade/close/{oid}")
+async def autotrade_close(oid: str, body: CloseBody):
+    err = await autotrade.manual_close(oid, body.share)
+    if err:
+        raise HTTPException(409, err)
+    return {"ok": True, "share": body.share}
+
+
+TRADE_GROUP_Q = {"open": {"status": "open"}, "pending": {"status": "pending"}, "closed": {"status": "closed"}, "cancelled": {"status": "cancelled"},
+                 "skipped_risk": {"status": "skipped_risk"}}
+
+
+@api.get("/trade-groups")
+async def trades_groups(status: Literal["open", "pending", "closed", "cancelled", "skipped_risk", "charts"], limit: int = Query(1500, le=5000)):
+    """Live trades of one dashboard counter grouped by instrument type, with strategies inside each group."""
+    import tagdrill
+    q = {"charts_status": "pending"} if status == "charts" else {**TRADE_GROUP_Q[status], "source": {"$ne": "backtest"}}
+    total = await db.trades.count_documents(q)
+    rows = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0, "analysis": 0, "charts": 0, "close_review": 0}).sort("setup_time", -1).to_list(limit)
+    by = {}
+    for t in rows:
+        by.setdefault(tagdrill.kind_of(t["symbol"]), []).append(t)
+    out = []
+    for k, ts in sorted(by.items(), key=lambda x: -len(x[1])):
+        st = {}
+        for t in ts:
+            st.setdefault(t["strategy"], []).append(t.get("result_r"))
+        rs = [t["result_r"] for t in ts if t.get("result_r") is not None]
+        out.append({"key": k, "name": tagdrill.KIND[k], "n": len(ts), "pct": round(len(ts) / len(rows) * 100, 1), "total_r": round(sum(rs), 2) if rs else None,
+                    "strategies": [{"key": s, "name": tagdrill.STRATEGY_NAMES.get(s, s), "n": len(v), "total_r": round(sum(x for x in v if x is not None), 2)}
+                                   for s, v in sorted(st.items(), key=lambda x: -len(x[1]))], "trades": ts})
+    return {"status": status, "total": total, "shown": len(rows), "groups": out}
 
 
 class TestOrder(BaseModel):

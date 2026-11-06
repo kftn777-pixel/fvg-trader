@@ -1,7 +1,7 @@
 """Автонастройщик: hypotheses → backtest check → keep the better → next, until nothing improves. Tunes autotrade rules (risk, limits,
 one trade per pair / reversal, signal sources), the take-profit grid, the W fractal target, which pair × strategy combos trade and,
 optionally, engine strategy parameters (each such hypothesis is a full in-memory backtest). Every hypothesis is chosen on the first half
-of the backtest and must not get worse on the second half. Five results: best by R, two blends between R and balanced, balanced (both grow), best by profit."""
+of the backtest and must not get worse on the second half. Seven results: best by R, four blends between R and balanced (R weight 80/60/40/20%), balanced (both grow), best by profit."""
 import asyncio
 import logging
 import math
@@ -20,8 +20,9 @@ AT_KEYS = ("risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "pair_mode"
            "trail_map", "wtp", "wtp_strats")
 ENGINE_DIMS = {"sl_buf_atr": [0.05, 0.1, 0.15, 0.2, 0.3], "be_at_r": [0.5, 0.75, 1.0, 1.5, 2.0, 99.0], "min_fvg_atr": [0.05, 0.1, 0.2, 0.3],
                "dev_atr": [0.1, 0.15, 0.2, 0.3], "arm_bars": [20, 30, 40], "range_len": [20, 30, 40]}
-VARIANTS = {"r": "Лучший по R", "r67": "R + баланс (ближе к R)", "r33": "R + баланс (ближе к балансу)", "bal": "Сбалансированный", "usd": "Лучший по прибыли"}
-R_WEIGHT = {"r67": 2 / 3, "r33": 1 / 3}
+VARIANTS = {"r": "Лучший по R", "r80": "R + баланс (R 80%)", "r60": "R + баланс (R 60%)", "r40": "R + баланс (R 40%)", "r20": "R + баланс (R 20%)",
+            "bal": "Сбалансированный", "usd": "Лучший по прибыли"}
+R_WEIGHT = {"r80": 0.8, "r60": 0.6, "r40": 0.4, "r20": 0.2}
 LOGMAX = 300
 
 
@@ -356,7 +357,7 @@ async def _run(engine):
         eng0 = {k: P0[k] for k in ENGINE_DIMS}
         res = {}
         for kind in VARIANTS:
-            c, off, cur = await asyncio.to_thread(_search, ev, kind, dict(c0), set(off0), ref, time.time() + 420, stage, logs)
+            c, off, cur = await asyncio.to_thread(_search, ev, kind, dict(c0), set(off0), ref, time.time() + (300 if kind in R_WEIGHT else 420), stage, logs)
             res[kind] = {"c": c, "off": off, "m": cur, "eng": dict(eng0)}
             await _save_progress(logs, res, base, ds, c0, off0, eng0, cmap, muted, t_start, True)
         if engine and not _job["stop"]:
@@ -383,7 +384,7 @@ async def _run(engine):
             if best_ds is not None:
                 ev2 = Eval(best_ds, c0, dep, price, mg)
                 for kind in VARIANTS:
-                    c, off, cur = await asyncio.to_thread(_search, ev2, kind, dict(res[kind]["c"]), set(res[kind]["off"]), ref, time.time() + 600, stage, logs)
+                    c, off, cur = await asyncio.to_thread(_search, ev2, kind, dict(res[kind]["c"]), set(res[kind]["off"]), ref, time.time() + (400 if kind in R_WEIGHT else 600), stage, logs)
                     if _obj(kind, cur["h1"], ref) >= _obj(kind, res[kind]["m"]["h1"], ref):
                         res[kind] = {"c": c, "off": off, "m": cur, "eng": dict(eng)}
         await _save_progress(logs, res, base, ds, c0, off0, eng0, cmap, muted, t_start, False)

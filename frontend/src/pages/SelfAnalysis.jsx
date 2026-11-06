@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { SummaryMetrics, Recommendations, TagBreakdown, DimTable, TargetCompare } from "@/components/self/SelfAnalysisPanels";
 import { PackagesPanel } from "@/components/self/PackagesPanel";
+import { TagDrill } from "@/components/self/TagDrill";
 
 const SOURCES = [["all", "Все"], ["live", "Живые"], ["backtest", "Бэктест"]];
 
@@ -11,6 +12,7 @@ export default function SelfAnalysis() {
   const [st, setSt] = useState(null);
   const [pkgs, setPkgs] = useState([]);
   const [source, setSource] = useState("all");
+  const [tag, setTag] = useState(null);
   const timer = useRef(null);
   const load = useCallback(() => Promise.all([api.get("/self/status"), api.get("/self/packages")]).then(([a, b]) => {
     setSt(a.data); setPkgs(b.data);
@@ -66,8 +68,9 @@ export default function SelfAnalysis() {
           <SummaryMetrics d={d} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Recommendations items={d.recommendations} />
-            <TagBreakdown tags={d.tags} n={d.total.n} />
+            <TagBreakdown tags={d.tags} n={d.total.n} onPick={setTag} />
           </div>
+          <TagDrill tag={tag} source={d.source || "all"} onClose={() => setTag(null)} />
           <TargetCompare tc={d.target_compare} variants={d.variants} />
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             <DimTable title={`Утечки результата · группы от ${d.leak_min} сделок`} rows={d.leaks} testId="self-leaks" minSample={d.min_sample} />

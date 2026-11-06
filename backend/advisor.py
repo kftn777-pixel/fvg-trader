@@ -540,6 +540,18 @@ async def daily_now():
     return await daily(force=True)
 
 
+@router.get("/positions")
+async def open_positions():
+    """Open MT5 positions / limits for manual closing on the advisor page."""
+    ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0, "ver": 1}) or {}
+    q = {"status": {"$in": ["sent", "placed", "filled"]}, "bybit": {"$ne": True}, "foreign": {"$ne": True}}
+    rows = await db.ea_orders.find(q, {"_id": 0, "events": {"$slice": -3}}).sort("created_at", -1).to_list(100)
+    busy = {c["oid"] for c in await db.ea_commands.find({"status": {"$in": ["new", "sent"]}}, {"_id": 0, "oid": 1}).to_list(500)}
+    for o in rows:
+        o["cmd_pending"] = o["oid"] in busy
+    return {"ea_ver": int(ea.get("ver") or 0), "partial_ok": int(ea.get("ver") or 0) >= 8, "positions": rows}
+
+
 @router.get("/news")
 async def news_view():
     import advisor_news as news

@@ -26,10 +26,11 @@ export const Recommendations = ({ items }) => (
   </Panel>
 );
 
-export const TagBreakdown = ({ tags, n }) => (
-  <Panel title="Диагноз сделок" testId="self-tags">
-    <div className="space-y-2">{Object.entries(tags).filter(([, v]) => v.n > 0).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => (
-      <div key={k} data-testid={`self-tag-${k}`} className="grid grid-cols-[1fr_60px_70px] items-center gap-3 text-sm">
+export const TagBreakdown = ({ tags, n, onPick }) => (
+  <Panel title="Диагноз сделок" testId="self-tags" right={onPick && <span className="text-[11px] text-neutral-500">нажмите на группу — структура и выводы</span>}>
+    <div className="space-y-1">{Object.entries(tags).filter(([, v]) => v.n > 0).sort((a, b) => b[1].n - a[1].n).map(([k, v]) => (
+      <div key={k} data-testid={`self-tag-${k}`} onClick={onPick && (() => onPick(k))} role={onPick ? "button" : undefined}
+        className={`grid grid-cols-[1fr_60px_70px] items-center gap-3 text-sm py-1 px-1 -mx-1 ${onPick ? "cursor-pointer hover:bg-[#1a1a1a] transition-colors duration-150" : ""}`}>
         <div>
           <div className="text-neutral-300">{v.label}</div>
           <div className="h-1 bg-[#1a1a1a] mt-1"><div className="h-1 bg-[#a855f7]" style={{ width: `${(v.n / Math.max(n, 1)) * 100}%` }} /></div>

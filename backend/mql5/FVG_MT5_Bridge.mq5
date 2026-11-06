@@ -17,11 +17,13 @@
 //|     of the lot closed by level k), stop to breakeven and/or       |
 //|     trailing stop after the first part; floating profit of every  |
 //|     position (pp=) for the open-positions view.                   |
+//| v8: manual partial close from the app — CMD|id|oid|partialNN      |
+//|     closes NN% of the position's current lot.                     |
 //| Сервис > Настройки > Советники > Разрешить WebRequest для:        |
 //|   {{HOST}}                                                         |
 //+------------------------------------------------------------------+
 #property strict
-#property version "7.00"
+#property version "8.00"
 #include <Trade/Trade.mqh>
 
 input string InpUrl      = "{{URL}}";
@@ -47,7 +49,7 @@ int OnInit()
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpSlippage);
    EventSetTimer(MathMax(2, InpPollSec));
-   Print("FVG MT5 bridge v7 started: ", InpUrl);
+   Print("FVG MT5 bridge v8 started: ", InpUrl);
    ShowStatus();
    return(INIT_SUCCEEDED);
 }
@@ -82,7 +84,7 @@ bool AlgoAllowed()
 void ShowStatus()
 {
    string kind = AccountKind() == "demo" ? "ДЕМО" : (AccountKind() == "real" ? "РЕАЛЬНЫЙ" : "конкурс");
-   Comment("FVG MT5 Bridge v7 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
+   Comment("FVG MT5 Bridge v8 · ", AccountInfoString(ACCOUNT_COMPANY), " · счёт ", AccountInfoInteger(ACCOUNT_LOGIN), " (", kind, ")\n",
            "Связь с приложением: ", gConn, " · последний опрос ", gLastPoll, "\n",
            "Алготорговля: ", (AlgoAllowed() ? "включена" : "ВЫКЛЮЧЕНА — нажмите «Алготорговля» на панели"), "\n",
            "Стоп всё: ", (gHalted ? "ДА" : "нет"), " · риск ", DoubleToString(gRisk, 2), "% · макс. сделок ", gMaxOpen, "\n",
@@ -346,6 +348,24 @@ void Grid2(string &f[])
    }
 }
 
+string PartialOid(string oid, double share)
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic || PositionGetString(POSITION_COMMENT) != oid) continue;
+      string sym = PositionGetString(POSITION_SYMBOL);
+      double vol = PositionGetDouble(POSITION_VOLUME);
+      double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP), vmin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+      if(step <= 0) return "partial fail: шаг лота 0";
+      double q = MathFloor(vol * share / step + 1e-9) * step;
+      if(q < vmin || vol - q < vmin - 1e-9) return "partial fail: лот " + DoubleToString(vol, 2) + " нельзя разделить (мин. " + DoubleToString(vmin, 2) + ")";
+      if(!trade.PositionClosePartial(t, NormalizeDouble(q, 8))) return "partial fail: " + IntegerToString((int)trade.ResultRetcode());
+      return "partial ok " + DoubleToString(q, 2) + " из " + DoubleToString(vol, 2);
+   }
+   return "partial fail: позиция не найдена";
+}
+
 void CloseOid(string oid, bool all)
 {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -585,7 +605,7 @@ void OnTimer()
    bool dd = DailyLossHit();
    string url = InpUrl + "/api/ea/poll?token=" + UrlEncode(InpToken) + "&account=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) +
                 "&balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "&equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) +
-                "&dd=" + (dd ? "1" : "0") + "&ver=7&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
+                "&dd=" + (dd ? "1" : "0") + "&ver=8&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
                 "&mc=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 1) + "&so=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 1) +
@@ -611,8 +631,10 @@ void OnTimer()
       else if(f[0] == "MANAGE" && k >= 3) Manage(f[1], StringToDouble(f[2]));
       else if(f[0] == "CMD" && k >= 4)
       {
-         CloseOid(f[2], f[3] == "closeall");
-         Report(f[1], "cmd_done", "", 0, 0, f[3]);
+         string res = f[3];
+         if(StringFind(f[3], "partial") == 0) res = PartialOid(f[2], StringToDouble(StringSubstr(f[3], 7)) / 100.0);
+         else CloseOid(f[2], f[3] == "closeall");
+         Report(f[1], "cmd_done", "", 0, 0, res);
       }
       else if(f[0] == "NEED" && k >= 5) { int m = ArraySize(need); ArrayResize(need, m + 1); need[m] = lines[i]; }
       else if(f[0] == "SYMS") syms = true;

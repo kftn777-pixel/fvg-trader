@@ -245,16 +245,16 @@ def test_tuner_variants():
     import sys
     sys.path.insert(0, "/app/backend")
     import tuner
-    assert list(tuner.VARIANTS) == ["r", "r67", "r33", "bal", "usd"]
+    assert list(tuner.VARIANTS) == ["r", "r80", "r60", "r40", "r20", "bal", "usd"]
     ref = {"r": 10.0, "lp": 1.0}
     m = {"r": 20.0, "lp": 0.5}
     rn, bal = 2.0, min(2.0, 0.5)
     assert tuner._obj("r", m, ref) == 20.0
     assert tuner._obj("usd", m, ref) == 0.5
     assert tuner._obj("bal", m, ref) == pytest.approx(bal)
-    assert tuner._obj("r67", m, ref) == pytest.approx(2 / 3 * rn + 1 / 3 * bal)
-    assert tuner._obj("r33", m, ref) == pytest.approx(1 / 3 * rn + 2 / 3 * bal)
-    assert tuner._obj("bal", m, ref) < tuner._obj("r33", m, ref) < tuner._obj("r67", m, ref)
+    assert tuner._obj("r80", m, ref) == pytest.approx(0.8 * rn + 0.2 * bal)
+    assert tuner._obj("r20", m, ref) == pytest.approx(0.2 * rn + 0.8 * bal)
+    assert tuner._obj("bal", m, ref) < tuner._obj("r20", m, ref) < tuner._obj("r40", m, ref) < tuner._obj("r60", m, ref) < tuner._obj("r80", m, ref)
 
 
 def test_tuner_state(admin):

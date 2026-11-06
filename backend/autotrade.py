@@ -20,8 +20,9 @@ DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5,
            "wtp": False, "wtp_strats": ["S1", "S2", "S3", "R-A", "R-C", "BO"]}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 7
+EA_VERSION = 8
 GRID_VER = 6
+PARTIAL_VER = 8
 GRID2_VER = 7
 REVERSE_WAIT_S = 15 * 60
 SKIP = {"disabled": "автоторговля выключена", "halted": "«Стоп всё»", "source_off": "источник сигналов выключен", "max_open": "лимит открытых сделок",
@@ -287,6 +288,28 @@ async def app_exit(source, ref, action, note):
     await db.ea_commands.insert_one({"id": new_id(), "oid": o["oid"], "action": action, "status": "new", "note": note, "at": now_iso()})
 
 
+async def manual_close(oid, share):
+    """Close the whole position / cancel the order (share 100) or close a part of an open MT5 position (EA v8+)."""
+    o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0, "events": 0})
+    if not o or o["status"] not in ACTIVE:
+        return "позиция не найдена или уже закрыта"
+    if await db.ea_commands.find_one({"oid": oid, "status": {"$in": ["new", "sent"]}}, {"_id": 1}):
+        return "команда по этой позиции уже отправлена — ждём ответа советника"
+    if share == 100:
+        await app_exit(o["source"], o["ref"], "close", "закрыто вручную из приложения")
+        return None
+    if o["status"] != "filled":
+        return "частично можно закрыть только открытую позицию"
+    if o.get("bybit"):
+        return "частичное закрытие пока доступно только для MT5"
+    ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0, "ver": 1}) or {}
+    if int(ea.get("ver") or 0) < PARTIAL_VER:
+        return f"для частичного закрытия обновите советник MT5 до v{PARTIAL_VER} (страница «Автоторговля» → скачать советник)"
+    await db.ea_commands.insert_one({"id": new_id(), "oid": oid, "action": f"partial{share}", "status": "new", "note": f"закрыть {share}% вручную", "at": now_iso()})
+    await db.ea_orders.update_one({"oid": oid}, {"$push": {"events": {"at": now_iso(), "status": "cmd", "note": f"команда: закрыть {share}% позиции вручную"}}})
+    return None
+
+
 async def _set(oid, status, note, **extra):
     await db.ea_orders.update_one({"oid": oid}, {"$set": {"status": status, **extra}, "$push": {"events": {"at": now_iso(), "status": status, "note": note}}})
 
@@ -368,6 +391,9 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     async for cmd in db.ea_commands.find({"status": "new"}, {"_id": 0}):
         if cmd["oid"] != "*" and await db.ea_orders.find_one({"oid": cmd["oid"], "bybit": True}, {"_id": 1}):
             continue
+        if cmd["action"].startswith("partial") and ver < PARTIAL_VER:
+            await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": f"советник MT5 v{ver} не умеет частичное закрытие — обновите до v{PARTIAL_VER}"}})
+            continue
         lines.append(f"CMD|{cmd['id']}|{cmd['oid']}|{cmd['action']}")
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
     return "\n".join(lines) + "\n"
@@ -385,8 +411,13 @@ def grid_line(o, ver):
 
 async def _cmd_done(cid, note, who="EA"):
     await db.ea_commands.update_one({"id": cid}, {"$set": {"status": "done", "note": note}})
-    cmd = await db.ea_commands.find_one({"id": cid}, {"_id": 0, "oid": 1})
+    cmd = await db.ea_commands.find_one({"id": cid}, {"_id": 0, "oid": 1, "action": 1})
     if not cmd:
+        return
+    if (cmd.get("action") or "").startswith("partial"):
+        ok = (note or "").startswith("partial ok")
+        await db.ea_orders.update_one({"oid": cmd["oid"]}, {"$push": {"events": {"at": now_iso(), "status": "partial" if ok else "error",
+                                                                                 "note": f"ручное частичное закрытие {cmd['action'][7:]}%: {(note or '').removeprefix('partial ').removeprefix('ok ').removeprefix('fail: ')}"}}})
         return
     if cmd["oid"] == "*":
         own = {"bybit": True} if who == "Bybit" else {"bybit": {"$ne": True}}
