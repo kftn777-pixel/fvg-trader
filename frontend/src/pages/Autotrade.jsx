@@ -81,7 +81,7 @@ const Orders = ({ orders: all, partialOk, onDone }) => {
             <td className="font-mono text-xs">{o.lots || "—"}</td>
             <td className="font-mono text-xs" data-testid={`at-result-${o.oid || o.id}`}><Result o={o} /></td>
             <td className={`text-xs ${c}`} title={last?.note}>{l}{last?.note && last.note !== o.status ? <span className="block text-[10px] text-neutral-500">{last.note}</span> : null}</td>
-            <td>{["sent", "placed", "filled"].includes(o.status) && <PositionActions o={o} partialOk={partialOk} onDone={onDone} compact={o.status !== "filled" || o.bybit} />}</td>
+            <td>{["queued", "confirm", "sent", "placed", "filled"].includes(o.status) && <PositionActions o={o} partialOk={partialOk} onDone={onDone} compact={o.status !== "filled" || o.bybit} />}</td>
           </tr>
         );
       })}</tbody>

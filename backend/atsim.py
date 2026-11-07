@@ -415,7 +415,7 @@ async def run():
     r = replay(sigs, c, dep, price, mg)
     gres["final"], gres["taken_r"] = round(r["final"], 2), metrics([x["r"] for x in r["taken"]])["total_r"]
     if gres["on"]:
-        off = replay([{**x, "r": x.get("r0", x["r"])} for x in sigs], c, dep, price, mg)
+        off = replay([{**x, "r": x["r"] if x.get("cgd") else x.get("r0", x["r"])} for x in sigs], c, dep, price, mg)
         gres["final_off"], gres["taken_r_off"] = round(off["final"], 2), metrics([x["r"] for x in off["taken"]])["total_r"]
     if no_cg is not None:
         _apply_grid(no_cg, c)

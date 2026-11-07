@@ -274,10 +274,10 @@ async def ensure(c=None, force=False):
     busy = _job["task"] and not _job["task"].done()
     if busy and _job["sig"] == s and not force:
         return False
-    if not force and not await _missing(s):
-        return False
     if busy:
         _job["task"].cancel()
+    if not force and not await _missing(s):
+        return False
     _job["sig"] = s
     _job["task"] = asyncio.create_task(_run(params(c)))
     return True
@@ -300,7 +300,7 @@ async def rec_keys():
 async def _hist_live(ck, kd, st, s):
     hp, hk = Hist(), Hist()
     coll, pre = (db.breakouts, "trade.cgrid") if st == "BO" else (db.trades, "cgrid")
-    async for d in coll.find({f"{pre}.v": s, f"{pre}.kd": kd, f"{pre}.st": st}, {"_id": 0, pre: 1}):
+    async for d in coll.find({f"{pre}.mfe": {"$ne": None}, f"{pre}.kd": kd, f"{pre}.st": st}, {"_id": 0, pre: 1}):
         x = d["trade"]["cgrid"] if st == "BO" else d["cgrid"]
         hk.add(x.get("mfe"), x.get("vr"), x.get("ph"))
         if x.get("ck") == ck:
@@ -427,7 +427,7 @@ async def apply_open(oid, price):
     if live and o.get("bybit"):
         if o["status"] != "filled":
             raise ValueError("на Bybit «По графику» для лимитки — после её исполнения")
-        if o.get("grid_set"):
+        if o.get("grid_set") or o.get("tp_move"):
             raise ValueError("на Bybit по этой позиции уже выставлена сетка закрытия")
         f["tp_move"] = f["tp"]
     elif live:

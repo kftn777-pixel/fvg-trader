@@ -1,0 +1,41 @@
+{
+  "summary": "Tested «Торговать по графику» (backend /api/cgrid*, atsim cgrid block, preview/apply on seeded ea_orders tstcg*), Self-analysis cgrid panel UI, /autotrade «По графику» dialog, «Наборы» → «Таблица настроек» sheet with live 5 s polling, plus regressions. Backend 16/16 pytest passed. UI flows work except: the «По графику» button is never rendered for queued orders on /autotrade, and a race in chartgrid.ensure() lets a stale recompute overwrite results after levels are switched back. State restored (on:false, levels 5, be true, only_gain true; sig 1:5:1 fresh), seeded tstcg* orders/commands deleted.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/cgrid/config (chartgrid.ensure)", "issue": "Race/stale job: when levels go 5→4→5 quickly (UI click 4 then 5), ensure() for sig 5 returns early because _missing('1:5:1') is False (stored data is still sig 5), so the running levels=4 job is NOT cancelled. It then finishes and overwrites db.cgrid.last + every trade's cgrid with sig 1:4:1 while cfg says levels=5. Until the next GET /api/cgrid triggers another 2-min recompute, /api/cgrid/preview|apply and order_fields() for new trades fail with 'мало истории…' (reproduced: preview tstcg0001 returned 409 'мало истории' right after). During the stale run the UI shows progress while fresh=true. Fix: in ensure(), if busy and _job['sig'] != s, always cancel the task (even when _missing(s) is False).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "chartgrid._hist_live / plan_now", "issue": "Live levels read only trades whose cgrid.v equals the current sig (includes levels and be). During any recompute after changing levels/be (~2 min) all trade docs still carry the old sig, so live «По графику» (new orders + open positions) is unavailable ('мало истории'). MFE/vr/phase history does not depend on levels/be — consider a sig-independent history key or falling back to the previous sig."},
+      {"endpoint": "GET /api/presets (n_vs_current) vs GET /api/presets/{pid}/table (n_diff)", "issue": "Counts disagree for old releases: n_vs_current=21 but table n_diff=14/13. _common() only drops unsaved autotrade.* keys; unsaved bt_margin.* keys (mc, lev, guard_pct, guard, manual, guard_mode, on) still count as differences in listing/compare, while the table marks them saved=false / diff=false. New autotrade keys (grid, wtp, cgrid…) are correctly excluded."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "pages/Autotrade.jsx orders table (line ~84)", "issue": "PositionActions is rendered only for status in ['sent','placed','filled'], so the «По графику» button pos-cgrid-<oid> never appears for queued/confirm orders, although PositionActions/ChartGridButton and backend /api/cgrid/apply support queued/confirm. Seeded queued tstcg0003 row at-order-tstcg0003 had no button. Fix: render ChartGridButton for queued/confirm too (without the close button if closing queued isn't supported).", "selector": "[data-testid='pos-cgrid-<oid>']", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/autotrade orders", "issues": ["After a successful «По графику» apply, the button stays enabled on the same position; and for MT5 placed/filled with EA < v9 the button opens the plan, and the error only shows after confirm. Disabling it or adding a hint upfront would be clearer."]},
+      {"screen": "/self cgrid panel", "issues": ["When a recompute is running, summary tiles and the table still show the previous calculation; only the footnote says 'устарел'. Consider dimming or labelling the tiles."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_cgrid_iter54.py", "/app/backend/tests/seed_cgrid_ui.py", "/app/test_reports/pytest/pytest_cgrid_iter54.xml"],
+  "action_items": [
+    "chartgrid.ensure(): cancel a running job whose sig differs from the target sig even if _missing(target) is False (stale levels=4 job overwrote levels=5 data)",
+    "Autotrade.jsx: show the «По графику» (pos-cgrid-<oid>) button for queued/confirm orders",
+    "Optional: make live plan history independent of levels/be sig so «По графику» keeps working during a recompute",
+    "Optional: make n_vs_current/compare ignore keys missing from the release (bt_margin.*) to match the table's n_diff"
+  ],
+  "critical_code_review_comments": [
+    "chartgrid.ensure busy/sig branch: `if busy and _job['sig']==s and not force: return False; if not force and not await _missing(s): return False` → when the user switches back to a sig whose data is still stored, the other running task is never cancelled",
+    "atsim.run: with grid on, gres final_off replays x.get('r0') which now also strips the cgrid effect (r0 set by _apply_cgrid). Check that is intended for the grid 'off' comparison",
+    "apply_open for Bybit sets tp_move but nothing prevents applying again before grid_set is written; repeated applies keep tp0 (OK) but push duplicate events"
+  ],
+  "updated_files": ["/app/backend/tests/test_cgrid_iter54.py", "/app/backend/tests/seed_cgrid_ui.py"],
+  "success_rate": {"backend": "100% (16/16 pytest); 1 race bug found during UI testing", "frontend": "~90% (all cgrid/presets flows OK; queued-order button missing)"},
+  "seed_data_creation": "Temporary ea_orders tstcg0001..0003 (queued / filled MT5 / filled Bybit / placed MT5) were seeded and then deleted along with their ea_commands. cgrid config restored to {on:false, levels:5, be:true, only_gain:true}; final db.cgrid.last sig 1:5:1, fresh, no running job.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin kftn777@gmail.com. Run pytest tests/test_cgrid_iter54.py -n 0 (~2 min; it changes levels to 4 and restores 5, which takes another ~2 min to recompute; wait until GET /api/cgrid job.running=false and fresh=true). ea_state is missing (ea_ver 0) → MT5 filled/placed apply → 409 'нужен советник MT5 v9'. For filled orders set entry ≈ live price (GET /api/live-bar/USDCAD), otherwise 409 'цена уже прошла зону'. Autotrade UI button only exists for sent/placed/filled (bug). Presets cur cell for autotrade.cgrid_cfg.levels updated in 3 s after PUT.",
+  "rca of the issue": "Stale recompute: UI click levels-4 → PUT → ensure starts task(sig 1:4:1). Click levels-5 → PUT → ensure(sig 1:5:1): busy=True and _job.sig != s, but `not force and not await _missing(s)` → stored last.sig is still 1:5:1 and all trades have cgrid.v=1:5:1 → returns False before the `if busy: cancel` line. Task 4 keeps running and _write() overwrites with 1:4:1. Next GET /api/cgrid sees missing and starts another recompute. Mitigation: move the cancel/restart decision so a busy task with a different sig is always cancelled (and return False only when nothing is running)."
+}
