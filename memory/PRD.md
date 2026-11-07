@@ -422,3 +422,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Backlog
 - P1: transition to live payments (on request); Journal $ display confusion
 - P2: tuner ignores «По графику»; per-instrument history adjustments by session/weekday
+
+## 2026-11 — Витрина = Статистика «Как в автоторговле» (self-tested curl + screenshots)
+- showcase.py: admin cabinet atsim.run(): backtest engine trades minus excluded_main, R from grid_r/guard_r (= /api/stats?source=backtest&as_auto=true), cut at first live setup; then live (forward) trades. Curve keys r_bt / r_fwd; basis {fwd_start, n_fwd, n_bt, fwd_r}.
+- New balance block: atsim compounding $ curve (deposit, risk %, incl. W breakouts) up to forward start, then forward trades compounded at risk %; log-scale chart (components/showcase/BalanceChart.jsx), ReferenceLine «форвард».

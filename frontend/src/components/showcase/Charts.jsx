@@ -1,4 +1,5 @@
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { fwdTs } from "./BalanceChart";
 
 const num = (v, d = 1) => Number(v).toLocaleString("ru-RU", { maximumFractionDigits: d, minimumFractionDigits: d });
 export const signed = (v, d = 1, suf = "") => `${v > 0 ? "+" : ""}${num(v, d)}${suf}`;
@@ -36,7 +37,7 @@ export const EquityChart = ({ d }) => (
   <div className="lg:col-span-2 bg-[#111111] border border-[#262626] p-5 flex flex-col" data-testid="showcase-equity">
     <div className="flex flex-wrap items-baseline gap-x-3 mb-4">
       <h3 className="font-display font-bold text-lg">Кривая капитала</h3>
-      <span className="text-xs text-neutral-500 font-mono">накопленный результат в R (1R = риск одной сделки)</span>
+      <span className="text-xs text-neutral-500 font-mono">накопленный результат в R (1R = риск одной сделки){d.basis?.fwd_start ? " · жёлтым — форвард" : ""}</span>
     </div>
     <div className="flex-1 min-h-[260px]" aria-label="Кривая капитала в R">
       <ResponsiveContainer>
@@ -45,8 +46,10 @@ export const EquityChart = ({ d }) => (
           <CartesianGrid stroke="#1f1f1f" vertical={false} />
           <XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} ticks={yearTicks(d.curve)} tickFormatter={yearOf} tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" />
           <YAxis tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" width={56} domain={[0, "auto"]} allowDataOverflow tickFormatter={(v) => `${v}R`} />
-          <Tooltip {...tip} labelFormatter={(ts) => new Date(ts).toISOString().slice(0, 10)} formatter={(v) => [`${num(v)}R`, "капитал"]} />
-          <Area type="monotone" dataKey="r" stroke="#10b981" strokeWidth={2} fill="url(#eqFill)" />
+          <Tooltip {...tip} labelFormatter={(ts) => new Date(ts).toISOString().slice(0, 10)} formatter={(v, k) => [`${num(v)}R`, k === "r_fwd" ? "капитал · форвард" : "капитал"]} />
+          {fwdTs(d) && <ReferenceLine x={fwdTs(d)} stroke="#eab308" strokeDasharray="4 4" label={{ value: "форвард", fill: "#eab308", fontSize: 11, position: "left" }} />}
+          <Area type="monotone" dataKey={d.curve[0]?.r_bt !== undefined ? "r_bt" : "r"} stroke="#10b981" strokeWidth={2} fill="url(#eqFill)" connectNulls={false} />
+          {d.basis?.fwd_start && <Area type="monotone" dataKey="r_fwd" stroke="#eab308" strokeWidth={2} fill="#eab308" fillOpacity={0.15} connectNulls={false} />}
         </AreaChart>
       </ResponsiveContainer>
     </div>

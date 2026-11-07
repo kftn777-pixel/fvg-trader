@@ -4,6 +4,7 @@ import { ArrowRight, Info } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { HeroKpis, EquityChart, YearlyBars } from "@/components/showcase/Charts";
+import { BalanceChart } from "@/components/showcase/BalanceChart";
 import { Explainer, StrategyCards, AssetBreakdown, BestTrades } from "@/components/showcase/Sections";
 
 const H2 = ({ children, sub }) => (
@@ -35,13 +36,14 @@ export default function Showcase() {
     <div className="space-y-16 md:space-y-20 pb-12" data-testid="showcase-page">
       <section className="space-y-8 fade-up">
         <div className="max-w-3xl">
-          <div className="text-[11px] uppercase tracking-[0.25em] text-[#eab308] font-mono">Бэктест · {d.period[0].slice(0, 4)}–{d.period[1].slice(0, 4)} · {d.pairs} инструментов</div>
+          <div className="text-[11px] uppercase tracking-[0.25em] text-[#eab308] font-mono">Бэктест{d.basis?.fwd_start ? " + форвард" : ""} · {d.period[0].slice(0, 4)}–{d.period[1].slice(0, 4)} · {d.pairs} инструментов</div>
           <h1 className="font-display font-black text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.02] mt-4">Результаты стратегий FVG Trader</h1>
-          <p className="text-neutral-400 mt-4 leading-relaxed">Проверка на истории: {d.total.n.toLocaleString("ru-RU")} сделок по FVG и фракталам Вильямса на W/D/H4 — форекс, индексы, акции и товары. Доходность считается при риске {d.risk_pct}% депозита на сделку, без реинвестирования.</p>
+          <p className="text-neutral-400 mt-4 leading-relaxed" data-testid="showcase-basis">{d.total.n.toLocaleString("ru-RU")} сделок по FVG и фракталам Вильямса на W/D/H4 — форекс, индексы, акции и товары. Только сделки, которые взяла бы автоторговля по текущим правилам (как «Как в автоторговле» в Статистике){d.basis?.fwd_start ? `; с ${d.basis.fwd_start.split("-").reverse().join(".")} — живые сигналы форварда (${d.basis.n_fwd} сделок)` : ""}. Доходность в % — при риске {d.risk_pct}% на сделку без реинвестирования; со сложным процентом — ниже.</p>
         </div>
         <HeroKpis d={d} />
       </section>
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-6"><EquityChart d={d} /><YearlyBars d={d} /></section>
+      <section><BalanceChart d={d} /></section>
       <section><Explainer d={d} /></section>
       <section><H2 sub="Каждая стратегия — отдельный набор правил входа, стопа и цели">Стратегии</H2><StrategyCards d={d} /></section>
       <section><H2 sub="Одни и те же правила на разных рынках">По классам активов</H2><AssetBreakdown d={d} /></section>
