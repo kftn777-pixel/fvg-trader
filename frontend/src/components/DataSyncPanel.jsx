@@ -7,6 +7,7 @@ import { Fingerprint } from "@/components/sync/Fingerprint";
 import { SectionList, fmtTotals, toggleIn } from "@/components/sync/SectionList";
 import { SyncKey } from "@/components/sync/SyncKey";
 import { SyncPull } from "@/components/sync/SyncPull";
+import { SiteCompare } from "@/components/sync/SiteCompare";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -100,6 +101,7 @@ export const DataSyncPanel = () => {
         <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500 mb-1">Отпечаток этой установки</div>
         <Fingerprint fp={st.fingerprint} testId="sync-fingerprint" />
       </div>
+      <div className="mb-4"><SiteCompare onDone={load} /></div>
       <div className="grid lg:grid-cols-2 gap-4">
         <SyncKey st={st} onChange={setSt} />
         <SyncPull onDone={setSt} />

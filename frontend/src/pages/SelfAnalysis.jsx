@@ -5,6 +5,7 @@ import { api, errMsg, fmtDate } from "@/lib/api";
 import { SummaryMetrics, Recommendations, TagBreakdown, DimTable, TargetCompare } from "@/components/self/SelfAnalysisPanels";
 import { PackagesPanel } from "@/components/self/PackagesPanel";
 import { TagDrill } from "@/components/self/TagDrill";
+import { ChartGrid } from "@/components/self/ChartGrid";
 
 const SOURCES = [["all", "Все"], ["live", "Живые"], ["backtest", "Бэктест"]];
 
@@ -78,6 +79,7 @@ export default function SelfAnalysis() {
           </div>
         </>
       )}
+      <ChartGrid />
       <PackagesPanel items={pkgs} onDone={load} />
     </div>
   );

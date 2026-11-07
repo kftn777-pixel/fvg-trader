@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, fmtPrice, fmtDate } from "@/lib/api";
+import { api, fmtPrice, fmtDate, stratLabel } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { CloseTradeButton } from "@/components/CloseTradeButton";
 
@@ -24,7 +24,7 @@ export const PendingLimits = ({ testId = "pending-limits", onOpen, tick, onChang
               <tr key={p.id} data-testid={`${testId}-row-${i}`} onClick={() => onOpen?.(p)} className={`border-b border-[#1a1a1a] ${onOpen ? "cursor-pointer hover:bg-[#1a1a1a]" : ""}`}>
                 <td className="px-2 py-1.5 font-mono text-xs text-neutral-400 whitespace-nowrap">{fmtDate(p.setup_time)}</td>
                 <td className="px-2 py-1.5 font-mono text-xs font-bold">{p.symbol}</td>
-                <td className="px-2 py-1.5 font-mono text-xs">{p.strategy === "BO" ? "Пробой W" : p.strategy}</td>
+                <td className="px-2 py-1.5 font-mono text-xs">{stratLabel(p.strategy)}</td>
                 <td className={`px-2 py-1.5 font-mono text-xs ${p.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{p.direction === "long" ? "L" : "S"}</td>
                 <td className="px-2 py-1.5 font-mono text-xs">{fmtPrice(p.entry, p.symbol)}</td>
                 <td className="px-2 py-1.5 font-mono text-xs text-neutral-300">{fmtPrice(p.price, p.symbol)}</td>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, STRATEGIES, STRATEGY_NAMES, fmtDate } from "@/lib/api";
+import { api, errMsg, STRATEGIES, STRATEGY_NAMES, fmtDate, stratLabel } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { Switch } from "@/components/ui/switch";
 
@@ -68,7 +68,7 @@ export const EnginePanel = ({ signalSource, onSource }) => {
         <button data-testid="engine-save-button" onClick={save} className="h-9 px-4 text-sm bg-[#3b82f6] hover:bg-blue-500 text-white rounded-sm">Сохранить</button>
         <div data-testid="engine-last-run" className="font-mono text-[11px] text-neutral-500">
           {run ? `Последний скан: ${fmtDate(run.at)} · пар ${run.pairs} · сетапов ${run.setups.length} · ошибок ${run.errors.length}` : "Сканов ещё не было"}
-          {run?.setups?.length > 0 && <span className="text-neutral-300"> — {run.setups.map((x) => `${x.symbol} ${x.strategy}: ${x.status}`).join(", ")}</span>}
+          {run?.setups?.length > 0 && <span className="text-neutral-300"> — {run.setups.map((x) => `${x.symbol} ${stratLabel(x.strategy)}: ${x.status}`).join(", ")}</span>}
         </div>
       </div>
       <p className="text-[11px] text-neutral-600 mt-3">Автоскан каждые 15 минут (после публикации). Новые сетапы ищутся только на только что закрытой свече H4; открытые сделки и лимиты сопровождаются по каждой новой свече.</p>

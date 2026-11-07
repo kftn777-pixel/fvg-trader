@@ -11,6 +11,7 @@ KIND = {"forex": "Форекс", "metals": "Металлы", "commodities": "Т�
 CRYPTO = ("BTC", "ETH", "SOL", "XRP", "LTC", "ADA", "DOGE", "BNB")
 LEVELS = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
 PARTS = (1.0, 0.5)
+EDGES = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]
 
 
 def kind_of(sym):
@@ -90,6 +91,25 @@ def _text(kinds, strats, tag):
     return out
 
 
+def _mfe_hist(rows):
+    """Trades by how far they went in profit (MFE, in R of risk); each bucket split by strategy and by asset type."""
+    out = [{"lo": lo, "hi": hi, "label": f"{lo:g}–{hi:g}R" if hi else f"{lo:g}R+", "n": 0, "by_strategy": defaultdict(int), "by_kind": defaultdict(int)}
+           for lo, hi in zip(EDGES, EDGES[1:] + [None])]
+    xs = [t for t in rows if t["mfe"] is not None]
+    for t in xs:
+        b = out[max(i for i, e in enumerate(EDGES) if t["mfe"] >= e or i == 0)]
+        b["n"] += 1
+        b["by_strategy"][t["strategy"]] += 1
+        b["by_kind"][t["kind"]] += 1
+    while out and not out[-1]["n"]:
+        out.pop()
+    for b in out:
+        b["pct"] = round(b["n"] / len(xs) * 100, 1) if xs else 0
+        b["by_strategy"] = [{"key": k, "name": STRATEGY_NAMES.get(k, k), "n": v, "pct": round(v / b["n"] * 100)} for k, v in sorted(b["by_strategy"].items(), key=lambda x: -x[1])]
+        b["by_kind"] = [{"key": k, "name": KIND[k], "n": v, "pct": round(v / b["n"] * 100)} for k, v in sorted(b["by_kind"].items(), key=lambda x: -x[1])]
+    return {"buckets": out, "n": len(xs), "missing": len(rows) - len(xs)}
+
+
 async def drill(tag, source="all"):
     q = {"status": "closed", "result_r": {"$ne": None}, "source": {"$in": SOURCES[source]}, "analysis.tag": {"$exists": True}}
     base = await db.trades.find(q, {"_id": 0, "symbol": 1, "strategy": 1, "result_r": 1, "setup_time": 1, "analysis.tag": 1, "analysis.mfe": 1}).to_list(60000)
@@ -108,5 +128,5 @@ async def drill(tag, source="all"):
     early, stake = _advice(base, {k: len(v) for k, v in cells.items()})
     return {"tag": tag, "label": TAGS.get(tag, tag), "source": source, "n": len(rows), "n_all": len(base), "total": metrics([t["result_r"] for t in rows]),
             "kinds": [{**x, "name": KIND[x["key"]]} for x in kinds], "strategies": [{**x, "name": STRATEGY_NAMES.get(x["key"], x["key"])} for x in strats],
-            "chart": chart, "chart_keys": [{"key": s, "name": STRATEGY_NAMES.get(s, s)} for s in order],
+            "chart": chart, "chart_keys": [{"key": s, "name": STRATEGY_NAMES.get(s, s)} for s in order], "mfe_hist": _mfe_hist(rows),
             "insights": _text(kinds, strats, tag), "close_earlier": early, "raise_stake": stake, "min_sample": MIN_SAMPLE, "levels": LEVELS}

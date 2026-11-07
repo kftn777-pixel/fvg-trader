@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, GitCompare, Pencil, RefreshCw, Trash2, Zap } from "lucide-react";
+import { Check, GitCompare, Pencil, RefreshCw, Table2, Trash2, Zap } from "lucide-react";
 import { fmtDate } from "@/lib/api";
 import { DiffList } from "@/components/presets/DiffList";
 import { ReleaseMetrics } from "@/components/presets/ReleaseMetrics";
@@ -24,7 +24,7 @@ const Name = ({ p, onRename }) => {
 
 const btn = "flex items-center gap-1.5 h-8 px-3 text-xs border rounded-sm transition-colors duration-150 disabled:opacity-40";
 
-const Actions = ({ p, busy, onApply, onOverwrite, onCompare, onDelete }) => (
+const Actions = ({ p, busy, onApply, onOverwrite, onCompare, onDelete, onTable }) => (
   <div className="flex flex-wrap gap-2">
     <button data-testid={`preset-card-apply-${p.id}`} disabled={busy || p.active} onClick={() => onApply(p)} className={`${btn} border-[#3b82f6]/60 text-blue-200 hover:bg-[#3b82f6]/15`}>
       <Zap className="w-3.5 h-3.5" />Применить</button>
@@ -32,12 +32,14 @@ const Actions = ({ p, busy, onApply, onOverwrite, onCompare, onDelete }) => (
       className={`${btn} border-[#262626] text-neutral-300 hover:border-neutral-500`}><RefreshCw className="w-3.5 h-3.5" />Перезаписать текущими</button>
     <button data-testid={`preset-compare-${p.id}`} onClick={() => onCompare(p)} className={`${btn} border-[#262626] text-neutral-300 hover:border-neutral-500`}>
       <GitCompare className="w-3.5 h-3.5" />Сравнить</button>
+    <button data-testid={`preset-table-${p.id}`} onClick={() => onTable(p)} className={`${btn} border-amber-500/40 text-amber-200 hover:bg-amber-500/10`}>
+      <Table2 className="w-3.5 h-3.5" />Таблица настроек</button>
     <button data-testid={`preset-delete-${p.id}`} disabled={busy} onClick={() => onDelete(p)} className={`${btn} border-[#262626] text-neutral-500 hover:border-red-500/60 hover:text-red-300`}>
       <Trash2 className="w-3.5 h-3.5" /></button>
   </div>
 );
 
-export const ReleaseCard = ({ p, busy, onApply, onOverwrite, onCompare, onDelete, onRename }) => {
+export const ReleaseCard = ({ p, busy, onApply, onOverwrite, onCompare, onDelete, onRename, onTable }) => {
   const [all, setAll] = useState(false);
   return (
     <article data-testid={`preset-card-${p.id}`} className={`bg-[#111111] border p-4 space-y-4 fade-up ${p.active ? "border-emerald-500/50" : "border-[#262626]"}`}>
@@ -59,7 +61,7 @@ export const ReleaseCard = ({ p, busy, onApply, onOverwrite, onCompare, onDelete
         </div>
         {p.prev_name && <DiffList rows={p.diff_prev} limit={all ? 0 : 6} testId={`preset-diff-${p.id}`} />}
       </div>
-      <Actions p={p} busy={busy} onApply={onApply} onOverwrite={onOverwrite} onCompare={onCompare} onDelete={onDelete} />
+      <Actions p={p} busy={busy} onApply={onApply} onOverwrite={onOverwrite} onCompare={onCompare} onDelete={onDelete} onTable={onTable} />
     </article>
   );
 };

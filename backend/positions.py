@@ -108,7 +108,8 @@ async def open_positions(live):
     rows = [{**t, "kind": "main"} for t in main] + await bo_rows(status="open", limit=200)
     refs = [r["id"] for r in rows]
     orders = {o["ref"]: o async for o in db.ea_orders.find({"ref": {"$in": refs}, "status": "filled", "foreign": {"$ne": True}},
-                                                             {"_id": 0, "ref": 1, "float_pnl": 1, "float_at": 1, "bybit": 1, "lots": 1, "partial": 1, "profit": 1})}
+                                                             {"_id": 0, "ref": 1, "oid": 1, "float_pnl": 1, "float_at": 1, "bybit": 1, "lots": 1, "partial": 1, "profit": 1,
+                                                              "cgrid": 1})}
     syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
     px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
     risk_usd = await money.current_risk()
@@ -121,7 +122,8 @@ async def open_positions(live):
         usd = round(o["float_pnl"], 2) if broker else (round(fr * risk_usd, 2) if fr is not None else None)
         out.append({"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
                     "sl": r.get("sl"), "tp": r.get("tp"), "price": p, "float_r": fr, "float_usd": usd,
-                    "usd_src": ("bybit" if o.get("bybit") else "mt5") if broker else "calc", "in_broker": o is not None,
+                    "usd_src": ("bybit" if o.get("bybit") else "mt5") if broker else "calc", "in_broker": o is not None, "oid": o and o["oid"],
+                    "cgrid": bool(o and o.get("cgrid")),
                     "realized_usd": o.get("profit") if o and o.get("partial") else None, "setup_time": r.get("setup_time")})
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     rs, us = [x["float_r"] for x in out if x["float_r"] is not None], [x["float_usd"] for x in out if x["float_usd"] is not None]

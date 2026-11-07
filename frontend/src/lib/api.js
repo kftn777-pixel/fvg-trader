@@ -31,6 +31,7 @@ export const STRATEGY_NAMES = {
   S1: "S1 Коррекция W→H4", S2: "S2 Тренд (этап 2)", S3: "S3 Тренд (этап 3)",
   "R-C": "R-C Боковик консерв.", "R-A": "R-A Боковик агрес.", MAN: "Ручная позиция",
 };
+export const stratLabel = (k) => STRATEGY_NAMES[k] || (k === "BO" ? "BO Пробой W" : k || "—");
 export const PHASE_RU = { trend: "Тренд", correction: "Коррекция", range: "Боковик", undefined: "Не определена" };
 export const STATUS_RU = {
   pending: "Лимит", open: "В позиции", closed: "Закрыта", cancelled: "Отменена",

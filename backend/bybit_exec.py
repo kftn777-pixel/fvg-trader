@@ -415,6 +415,8 @@ async def reconcile(cfg):
             if not o.get("fill_price"):
                 await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"fill_price": float(p["avgPrice"])}})
             await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"float_pnl": float(p.get("unrealisedPnl") or 0), "float_at": now_iso()}})
+            if o.get("tp_move"):
+                await _tp_move(cfg, o)
             if o.get("grid"):
                 await _grid(cfg, o, p)
             if not o.get("b_be") or o.get("be_done"):
@@ -466,6 +468,20 @@ async def commands(cfg, pos):
             continue
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
         await at._cmd_done(cmd["id"], cmd["action"], who="Bybit")
+
+
+async def _tp_move(cfg, o):
+    """«По графику» for an open position: the take moves to the last level of the chart grid."""
+    px = _px(o["tp_move"] * (o.get("ratio") or 1.0), o["b_tick"])
+    try:
+        await call(cfg, "POST", "/v5/position/trading-stop", body={"category": "linear", "symbol": o["bybit_symbol"], "tpslMode": "Full", "takeProfit": px, "positionIdx": 0})
+        txt, st = f"тейк по графику перенесён на {px} на Bybit", "filled"
+    except Exception as ex:  # noqa: BLE001
+        txt, st = f"тейк по графику не перенесён на Bybit: {ex}", "error"
+    upd = {"$unset": {"tp_move": ""}, "$push": {"events": {"at": now_iso(), "status": st, "note": txt}}}
+    if st == "filled":
+        upd["$set"] = {"b_tp": float(px)}
+    await db.ea_orders.update_one({"oid": o["oid"]}, upd)
 
 
 async def _grid(cfg, o, p):

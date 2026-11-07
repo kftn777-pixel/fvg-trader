@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from core import db, get_settings
+from core import STRATEGY_NAMES, db, get_settings
 from trades import exposure, notify, fmt
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -30,16 +30,16 @@ async def build_daily_report():
     for t in closed:
         if t.get("result_r") is None:
             if t.get("manual_r") is not None:
-                lines.append(f"  ✋ {t['symbol']} {t['strategy']} {t['manual_r']:+.2f}R (вручную)")
+                lines.append(f"  ✋ {t['symbol']} {STRATEGY_NAMES.get(t['strategy'], t['strategy'])} {t['manual_r']:+.2f}R (вручную)")
             continue
-        lines.append(f"  {'✓' if t['result_r'] > 0 else '✗'} {t['symbol']} {t['strategy']} {t['result_r']:+.2f}R")
+        lines.append(f"  {'✓' if t['result_r'] > 0 else '✗'} {t['symbol']} {STRATEGY_NAMES.get(t['strategy'], t['strategy'])} {t['result_r']:+.2f}R")
     lines += ["", f"<b>Открытые сделки ({len(active)}):</b>"]
     if not active:
         lines.append("  нет")
     for t in active:
         st = "в позиции" if t["status"] == "open" else "лимит"
         be = " · БУ" if t.get("be") else ""
-        lines.append(f"  {t['symbol']} {t['strategy']} {t['direction'].upper()} @ {fmt(t['entry'], t['symbol'])} · {st}{be}")
+        lines.append(f"  {t['symbol']} {STRATEGY_NAMES.get(t['strategy'], t['strategy'])} {t['direction'].upper()} @ {fmt(t['entry'], t['symbol'])} · {st}{be}")
     lines += ["", f"<b>Риск по валютам (лимит {s['risk_limit_pct']}%):</b>"]
     if not exp:
         lines.append("  нет открытого риска")

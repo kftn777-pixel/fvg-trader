@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate } from "@/lib/api";
+import { api, STRATEGIES, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice, fmtDate, stratLabel } from "@/lib/api";
 import { Panel, StatusBadge, RValue } from "@/components/Primitives";
 import { TradeDrawer } from "@/components/TradeDrawer";
 import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
@@ -61,7 +61,7 @@ export default function Journal() {
                 <tr key={t.id} data-testid={`journal-row-${i}`} onClick={() => (t.kind === "bo" ? setBoId(t.id) : setOpenId(t.id))} className="border-b border-[#1a1a1a] hover:bg-[#1a1a1a] cursor-pointer transition-colors duration-100">
                   <td className="px-3 py-2 font-mono text-xs text-neutral-400 whitespace-nowrap">{fmtDate(t.setup_time)}</td>
                   <td className="px-3 py-2 font-mono font-bold">{t.symbol}</td>
-                  <td className="px-3 py-2 font-mono text-xs" data-testid={`journal-strategy-${i}`}>{t.kind === "bo" ? "Пробой W" : t.strategy}</td>
+                  <td className="px-3 py-2 font-mono text-xs" data-testid={`journal-strategy-${i}`}>{t.kind === "bo" ? "BO Пробой W" : stratLabel(t.strategy)}</td>
                   <td className={`px-3 py-2 font-mono text-xs ${t.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{t.direction === "long" ? "L" : "S"}</td>
                   <td className="px-3 py-2 text-xs">{PHASE_RU[t.phase] || t.phase}</td>
                   <td className="px-3 py-2 font-mono text-xs">{fmtPrice(t.entry, t.symbol)}</td>

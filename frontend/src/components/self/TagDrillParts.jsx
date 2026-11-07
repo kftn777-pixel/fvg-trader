@@ -26,11 +26,11 @@ export const ShareTable = ({ title, rows, testId }) => (
   </div>
 );
 
-const SegLabel = (k) => (p) => {
+const SegLabel = (k, name) => (p) => {
   const { x, y, width, height, value } = p;
   const v = Array.isArray(value) ? value[1] - value[0] : value;
   if (!v || Math.abs(height) < 16 || width < 30) return null;
-  const txt = `${k} ${v > 0 ? "+" : ""}${Math.round(v)}R`;
+  const txt = `${width >= 150 ? name : k} ${v > 0 ? "+" : ""}${Math.round(v)}R`;
   return <text x={x + width / 2} y={y + height / 2} fill="#0a0a0a" fontSize={10} fontWeight={700} textAnchor="middle" dominantBaseline="middle">{txt}</text>;
 };
 
@@ -57,7 +57,7 @@ export const DrillChart = ({ chart, keys }) => (
         <Legend wrapperStyle={{ fontSize: 11 }} />
         {keys.map((k) => (
           <Bar key={k.key} dataKey={k.key} name={k.name} stackId="s" fill={col(k.key)} isAnimationActive={false}>
-            <LabelList dataKey={k.key} content={SegLabel(k.key)} />
+            <LabelList dataKey={k.key} content={SegLabel(k.key, k.name)} />
           </Bar>
         ))}
       </BarChart>
@@ -74,7 +74,7 @@ export const AdviceLists = ({ early, stake }) => (
       {!early.length && <p className="text-xs text-neutral-500">Для типов и стратегий этой группы раннее закрытие не даёт устойчивого выигрыша на новых данных.</p>}
       {early.map((x, i) => (
         <div key={i} data-testid={`tag-drill-early-${i}`} className="text-xs space-y-0.5 border-l-2 border-amber-500/50 pl-3">
-          <div className="text-neutral-200"><b>{x.kind_name} · {x.strategy}</b> — закрывать {part(x)} на <b className="text-amber-200">+{x.level}R</b></div>
+          <div className="text-neutral-200"><b>{x.kind_name} · {x.strategy_name}</b> — закрывать {part(x)} на <b className="text-amber-200">+{x.level}R</b></div>
           <div className="font-mono text-neutral-500">+{x.gain_r}R на {x.n} сделках ({x.per_trade > 0 ? "+" : ""}{x.per_trade}R/сд.) · на 2-й половине +{x.gain_oos}R · в этой группе {x.n_in_tag}</div>
         </div>
       ))}
@@ -84,7 +84,7 @@ export const AdviceLists = ({ early, stake }) => (
       {!stake.length && <p className="text-xs text-neutral-500">Нет связок тип × стратегия с устойчиво высоким матожиданием на обеих половинах истории.</p>}
       {stake.map((x, i) => (
         <div key={i} data-testid={`tag-drill-stake-${i}`} className="text-xs space-y-0.5 border-l-2 border-emerald-500/50 pl-3">
-          <div className="text-neutral-200"><b>{x.kind_name} · {x.strategy}</b> — риск <b className="text-emerald-300">×{x.mult}</b></div>
+          <div className="text-neutral-200"><b>{x.kind_name} · {x.strategy_name}</b> — риск <b className="text-emerald-300">×{x.mult}</b></div>
           <div className="font-mono text-neutral-500">матожидание {x.expectancy}R против {x.exp_all}R в среднем · 1-я половина {x.exp_first}R · 2-я {x.exp_oos}R · {x.n} сд. (в группе {x.n_in_tag})</div>
         </div>
       ))}

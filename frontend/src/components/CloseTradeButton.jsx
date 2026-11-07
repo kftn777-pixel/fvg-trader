@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { X } from "lucide-react";
-import { api, errMsg } from "@/lib/api";
+import { api, errMsg, stratLabel } from "@/lib/api";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 export const CloseTradeButton = ({ p, pending, onDone, testId }) => {
@@ -25,7 +25,7 @@ export const CloseTradeButton = ({ p, pending, onDone, testId }) => {
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent className="bg-[#111111] border-[#262626]" data-testid={`${testId}-dialog`}>
           <AlertDialogHeader>
-            <AlertDialogTitle>{what} {p.symbol} · {p.strategy === "BO" ? "Пробой W" : p.strategy}?</AlertDialogTitle>
+            <AlertDialogTitle>{what} {p.symbol} · {stratLabel(p.strategy)}?</AlertDialogTitle>
             <AlertDialogDescription>
               {p.in_broker ? (pending ? "Ордер будет снят у брокера, а в журнале лимит отменится." : "Позиция закроется у брокера по рынку, а в журнале сделка закроется по текущей цене.")
                 : (pending ? "У брокера ордера нет — лимит отменится в журнале." : "У брокера позиции нет — сделка закроется в журнале по текущей цене.")}

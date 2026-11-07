@@ -6,9 +6,11 @@ import execcost
 from core import db, get_settings, new_id, now_iso, save_settings, STRATEGY_NAMES
 from engine import engine_params
 from stats import metrics
+import preset_hints as ph
 
 KEYS = ["engine", "disabled_pairs", "pruned_blocked", "groups", "pairs", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct", "exec_costs", "bt_deposit", "bt_vision", "bt_margin"]
-AT_KEYS = ["risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "pair_mode", "sources", "broker_only"]
+AT_KEYS = ["risk_pct", "max_open", "daily_loss_pct", "one_per_pair", "pair_mode", "sources", "broker_only",
+           "grid", "grid_rec", "grid_cfg", "grid_keys", "wtp", "wtp_strats", "cgrid", "cgrid_cfg"]
 ORDER = ["engine", "autotrade", "pairs", "groups", "disabled_pairs", "pruned_blocked", "limit_cancel_bars", "risk_limit_pct", "default_risk_pct",
          "bt_deposit", "bt_vision", "bt_margin", "exec_costs"]
 MAX = 100
@@ -33,8 +35,8 @@ LABELS = {
 
 
 def label(k):
-    if k in LABELS:
-        return LABELS[k]
+    if k in LABELS or k in ph.LABELS:
+        return LABELS.get(k) or ph.LABELS[k]
     p = k.split(".")
     if k.startswith("engine.enabled.") and len(p) == 3:
         return f"Стратегия {STRATEGY_NAMES.get(p[2], p[2])}"
@@ -63,6 +65,13 @@ def _flat(d, pre=""):
         else:
             out[f"{pre}{k}"] = v
     return out
+
+
+def _common(a, b):
+    """Autotrade keys saved by only one side (releases from before a key was added) are left out of the comparison."""
+    ka, kb = set((a or {}).get("autotrade") or {}), set((b or {}).get("autotrade") or {})
+    cut = lambda x, keep: {**x, "autotrade": {k: v for k, v in (x.get("autotrade") or {}).items() if k in keep}} if x else x  # noqa: E731
+    return cut(a, kb), cut(b, ka)
 
 
 def diff(a, b):
@@ -148,8 +157,8 @@ async def listing():
     out, prev = [], None
     for p in docs:
         out.append({k: p.get(k) for k in ("id", "name", "created_at", "updated_at", "applied_at", "metrics")} |
-                   {"diff_prev": diff(prev["settings"], p["settings"]) if prev else [], "prev_name": prev and prev["name"],
-                    "n_vs_current": len(diff(p["settings"], cur))})
+                   {"diff_prev": diff(*_common(prev["settings"], p["settings"])) if prev else [], "prev_name": prev and prev["name"],
+                    "n_vs_current": len(diff(*_common(p["settings"], cur)))})
         prev = p
     for x in out:
         x["active"] = x["n_vs_current"] == 0
@@ -198,7 +207,7 @@ async def remove(pid):
 async def apply(pid):
     p = await _get(pid)
     cfg, cur = p["settings"], await snapshot()
-    changes = diff(cur, cfg)
+    changes = diff(*_common(cur, cfg))
     raw = await db.settings.find_one({"_id": "main"}, {"_id": 0, "autotrade": 1}) or {}
     await save_settings({**{k: cfg[k] for k in KEYS if k in cfg}, "autotrade": {**(raw.get("autotrade") or {}), **cfg.get("autotrade", {})}})
     await db.presets.update_one({"id": pid}, {"$set": {"applied_at": now_iso()}})
@@ -215,4 +224,27 @@ async def _side(x):
 async def compare(a, b):
     A, B = await _side(a), await _side(b)
     return {"a": {k: A.get(k) for k in ("id", "name", "created_at", "metrics")}, "b": {k: B.get(k) for k in ("id", "name", "created_at", "metrics")},
-            "diff": diff(A["settings"], B["settings"])}
+            "diff": diff(*_common(A["settings"], B["settings"]))}
+
+
+def _row(k, fr, fc):
+    saved, x, y = k in fr, fr.get(k), fc.get(k)
+    row = {"key": k, "label": label(k), "saved": saved, "hint": ph.hint(k)}
+    if isinstance(x, list) or isinstance(y, list):
+        sx, sy = set(x or []), set(y or [])
+        return {**row, "list": True, "rel": sorted(sx), "cur": sorted(sy), "n_rel": len(sx), "n_cur": len(sy), "diff": saved and sx != sy,
+                "added": sorted(sy - sx), "removed": sorted(sx - sy)}
+    return {**row, "rel": x, "cur": y, "diff": saved and x != y}
+
+
+async def table(pid):
+    """Every setting of the release by section next to the value in force now (polled by the page), with what raising it does to R and $."""
+    p = await _get(pid)
+    fr, fc = _flat(p["settings"]), _flat(await snapshot())
+    keys = sorted(set(fr) | set(fc), key=lambda k: (ORDER.index(k.split(".")[0]) if k.split(".")[0] in ORDER else 99, k))
+    by = {}
+    for k in keys:
+        by.setdefault(ph.section(k), []).append(_row(k, fr, fc))
+    sections = [{"key": sk, "name": name, "rows": by[sk], "n_diff": sum(1 for r in by[sk] if r["diff"])} for sk, name in ph.SECTIONS if sk in by]
+    return {"id": p["id"], "name": p["name"], "created_at": p.get("created_at"), "updated_at": p.get("updated_at"), "at": now_iso(),
+            "sections": sections, "n_diff": sum(s["n_diff"] for s in sections), "n": len(keys)}

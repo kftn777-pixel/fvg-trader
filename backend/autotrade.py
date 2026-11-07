@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from core import db, new_id, now_iso, get_settings, save_settings, pip_size
 import tenant
 import grid as grid_mod
+import chartgrid
 import wtarget
 
 log = logging.getLogger(__name__)
@@ -17,10 +18,11 @@ DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5,
            "executor": "mt5", "alerts": True, "one_per_pair": True, "broker_only": False,
            "pair_mode": "block", "skip_alerts": True, "grid": False, "grid_rec": False,
            "grid_cfg": dict(grid_mod.DEFAULT), "grid_keys": [], "trail_map": {}, "grid_oos": False, "grid_auto": False,
-           "wtp": False, "wtp_strats": ["S1", "S2", "S3", "R-A", "R-C", "BO"]}
+           "wtp": False, "wtp_strats": ["S1", "S2", "S3", "R-A", "R-C", "BO"], "cgrid": False, "cgrid_cfg": dict(chartgrid.DEFAULT)}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 8
+EA_VERSION = 9
+TP_VER = 9
 GRID_VER = 6
 PARTIAL_VER = 8
 GRID2_VER = 7
@@ -178,11 +180,14 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
             tp, wnote = w, f"цель — W фрактал {w:g} (вместо {tp:g})"
     dg = digits(app_sym)
     entry, sl, tp, be_at = (round(x, dg) if x else x for x in (entry, sl, tp, be_at))
+    cg = await chartgrid.order_fields(c, app_sym, source, kind_key, ref, entry, sl, tp, direction, dg)
+    cg_note = cg.pop("cg_note", None)
     o = {"id": new_id(), "oid": secrets.token_hex(5), "source": source, "ref": ref, "app_symbol": app_sym, "name": name, "symbol": await mt5_symbol(c, app_sym),
          "direction": direction, "type": kind, "entry": entry, "sl": sl, "tp": tp, "be_at": be_at, "digits": dg, "via": via, "status": "queued",
          "created_at": now_iso(), "after": after, "kind": kind_key,
-         **grid_fields(c, app_sym, source, kind_key, entry, sl, tp, dg),
-         "events": [{"at": now_iso(), "status": "queued", "note": ("в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди") + (f" · {wnote}" if wnote else "")}]}
+         **(cg or grid_fields(c, app_sym, source, kind_key, entry, sl, tp, dg)),
+         "events": [{"at": now_iso(), "status": "queued", "note": ("в очереди — ждёт закрытия прежних сделок (разворот / защита маржи)" if after else "в очереди") +
+                     "".join(f" · {x}" for x in (wnote, cg_note) if x)}]}
     await db.ea_orders.insert_one(dict(o))
     return o
 
@@ -397,6 +402,9 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
         if cmd["action"].startswith("partial") and ver < PARTIAL_VER:
             await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": f"советник MT5 v{ver} не умеет частичное закрытие — обновите до v{PARTIAL_VER}"}})
             continue
+        if cmd["action"].startswith("tp:") and ver < TP_VER:
+            await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": f"советник MT5 v{ver} не умеет переносить тейк — обновите до v{TP_VER}"}})
+            continue
         lines.append(f"CMD|{cmd['id']}|{cmd['oid']}|{cmd['action']}")
         await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "sent"}})
     return "\n".join(lines) + "\n"
@@ -416,6 +424,11 @@ async def _cmd_done(cid, note, who="EA"):
     await db.ea_commands.update_one({"id": cid}, {"$set": {"status": "done", "note": note}})
     cmd = await db.ea_commands.find_one({"id": cid}, {"_id": 0, "oid": 1, "action": 1})
     if not cmd:
+        return
+    if (cmd.get("action") or "").startswith("tp:"):
+        ok = (note or "").startswith("tp ok")
+        await db.ea_orders.update_one({"oid": cmd["oid"]}, {"$push": {"events": {"at": now_iso(), "status": "cmd" if ok else "error",
+                                                                                 "note": f"тейк по графику перенесён на {cmd['action'][3:]}" if ok else f"тейк не перенесён: {(note or '').removeprefix('tp fail: ')}"}}})
         return
     if (cmd.get("action") or "").startswith("partial"):
         ok = (note or "").startswith("partial ok")

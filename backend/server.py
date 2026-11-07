@@ -13,7 +13,7 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.middleware.cors import CORSMiddleware
 
-from core import ROOT, PAIRS, STRATEGIES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso
+from core import ROOT, PAIRS, STRATEGIES, STRATEGY_NAMES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso
 from candles import market_context, CandlesUnavailable
 from charts import render_h4, render_w1
 import hmac
@@ -138,7 +138,7 @@ async def _me_doc():
 
 async def _public_settings(s):
     token, acct, env = oanda_creds(s)
-    out = {k: v for k, v in s.items() if k not in ("oanda_token", "sync_key")}
+    out = {k: v for k, v in s.items() if k not in ("oanda_token", "sync_key", "sync_remote")}
     out["oanda_configured"] = bool(token)
     out["oanda_token_masked"] = (token[:4] + "…" + token[-4:]) if token else ""
     out["telegram_bot_configured"] = bool(tenant.tg_token())
@@ -229,6 +229,74 @@ async def positions_pending():
 async def positions_close(kind: Literal["main", "bo"], tid: str):
     try:
         return await positions.manual_close(kind, tid, live)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+class CGridPatch(BaseModel):
+    on: Optional[bool] = None
+    levels: Optional[int] = Field(None, ge=4, le=5)
+    be: Optional[bool] = None
+    only_gain: Optional[bool] = None
+
+
+@api.get("/cgrid")
+async def cgrid_state():
+    """«Торговать по графику»: settings, walk-forward replay per pair × strategy and the effect in the «как в автоторговле» backtest."""
+    import chartgrid as cgm
+    c = await autotrade.config()
+    await cgm.ensure(c)
+    d = await cgm.last()
+    g = cgm.params(c)
+    ea = await db.ea_state.find_one({"_id": "ea"}, {"_id": 0, "ver": 1}) or {}
+    return {"on": bool(c.get("cgrid")), "cfg": g, "job": cgm.job(), "fresh": d.get("sig") == cgm.sig(g), "at": d.get("at"), "mid": d.get("mid"),
+            "totals": d.get("totals"), "rows": d.get("rows") or [], "sim": (await atsim.run())["cgrid"], "executor": c["executor"],
+            "ea_ver": int(ea.get("ver") or 0), "tp_ver": autotrade.TP_VER, "grid_on": bool(c.get("grid")),
+            "rules": {"min_n": cgm.MIN_N, "floor": cgm.FLOOR, "cap": cgm.CAP}}
+
+
+@api.put("/cgrid/config")
+async def cgrid_config(body: CGridPatch):
+    import chartgrid as cgm
+    c = await autotrade.config()
+    patch = {k: v for k, v in body.model_dump().items() if v is not None and k != "on"}
+    upd = {"cgrid_cfg": {**cgm.params(c), **patch}}
+    if body.on is not None:
+        upd["cgrid"] = body.on
+    c = await autotrade.save(upd)
+    await cgm.ensure(c)
+    return {"on": bool(c.get("cgrid")), "cfg": cgm.params(c)}
+
+
+@api.post("/cgrid/run")
+async def cgrid_run():
+    import chartgrid as cgm
+    return {"started": await cgm.ensure(await autotrade.config(), force=True)}
+
+
+async def _order_price(oid):
+    o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0, "app_symbol": 1, "status": 1})
+    return await positions._price(live, o["app_symbol"]) if o and o.get("status") == "filled" and o.get("app_symbol") else None
+
+
+@api.get("/cgrid/preview/{oid}")
+async def cgrid_preview(oid: str):
+    import chartgrid as cgm
+    try:
+        return await cgm.preview(oid, await _order_price(oid))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@api.post("/cgrid/apply/{oid}")
+async def cgrid_apply(oid: str):
+    import chartgrid as cgm
+    try:
+        return await cgm.apply_open(oid, await _order_price(oid))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(409, str(e))
 
@@ -324,7 +392,7 @@ async def delete_trade(tid: str):
 async def notify_levels(tid: str):
     t = await get_trade(tid)
     s = t["symbol"]
-    mid = await notify(f"🔔 <b>{s} · {t['strategy']} {t['direction'].upper()}</b>\nВход <code>{fmt(t['entry'], s)}</code> · Стоп <code>{fmt(t['sl'], s)}</code> · Тейк <code>{fmt(t['tp'], s)}</code>",
+    mid = await notify(f"🔔 <b>{s} · {STRATEGY_NAMES.get(t['strategy'], t['strategy'])} {t['direction'].upper()}</b>\nВход <code>{fmt(t['entry'], s)}</code> · Стоп <code>{fmt(t['sl'], s)}</code> · Тейк <code>{fmt(t['tp'], s)}</code>",
                        t.get("tg_message_id"))
     if not mid:
         raise HTTPException(400, "Telegram не настроен или выключен")
@@ -1210,6 +1278,36 @@ async def sync_pull_finish(body: PullFinish):
     return await datasync.pull_finish(body.url, body.sections, body.totals)
 
 
+class SiteSrc(BaseModel):
+    url: Optional[str] = None
+    key: Optional[str] = None
+
+
+@api.get("/sync/site")
+async def sync_site():
+    import sitecompare
+    url, key = await sitecompare.saved()
+    return {"url": url, "has_key": bool(key)}
+
+
+@api.post("/sync/site/compare")
+async def sync_site_compare(body: SiteSrc):
+    import sitecompare
+    try:
+        return await sitecompare.compare(body.url, body.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/sync/site/copy")
+async def sync_site_copy(body: SiteSrc):
+    import sitecompare
+    try:
+        return await sitecompare.copy_from_site(body.url, body.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @api.get("/tpcap")
 async def tpcap_overview():
     return await tpcap.overview()
@@ -1312,6 +1410,14 @@ async def presets_create(body: PresetName):
 async def presets_compare(a: str, b: str):
     try:
         return await presets.compare(a, b)
+    except LookupError as e:
+        raise _preset_err(e)
+
+
+@api.get("/presets/{pid}/table")
+async def presets_table(pid: str):
+    try:
+        return await presets.table(pid)
     except LookupError as e:
         raise _preset_err(e)
 

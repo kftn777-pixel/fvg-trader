@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, fmtPrice, fmtDate } from "@/lib/api";
+import { api, fmtPrice, fmtDate, stratLabel } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { CloseTradeButton } from "@/components/CloseTradeButton";
+import { ChartGridButton } from "@/components/autotrade/ChartGridButton";
 
 const SRC = { mt5: "MT5", bybit: "Bybit", calc: "≈ R×риск" };
 const money = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`);
@@ -32,7 +33,7 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
                 <tr key={p.id} data-testid={`${testId}-row-${i}`} onClick={() => onOpen?.(p)} className={`border-b border-[#1a1a1a] ${onOpen ? "cursor-pointer hover:bg-[#1a1a1a]" : ""}`}>
                   <td className="px-2 py-1.5 font-mono text-xs text-neutral-400 whitespace-nowrap">{fmtDate(p.setup_time)}</td>
                   <td className="px-2 py-1.5 font-mono text-xs font-bold">{p.symbol}</td>
-                  <td className="px-2 py-1.5 font-mono text-xs">{p.strategy === "BO" ? "Пробой W" : p.strategy}</td>
+                  <td className="px-2 py-1.5 font-mono text-xs">{stratLabel(p.strategy)}</td>
                   <td className={`px-2 py-1.5 font-mono text-xs ${p.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{p.direction === "long" ? "L" : "S"}</td>
                   <td className="px-2 py-1.5 font-mono text-xs">{fmtPrice(p.entry, p.symbol)}</td>
                   <td className="px-2 py-1.5 font-mono text-xs">{fmtPrice(p.price, p.symbol)}</td>
@@ -40,7 +41,10 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
                   <td className={`px-2 py-1.5 font-mono text-xs font-semibold ${tone(p.float_usd)}`} data-testid={`${testId}-usd-${i}`}>{money(p.float_usd)}
                     {p.realized_usd != null && <span className="block text-[10px] font-normal text-neutral-500">уже закрыто частями {money(p.realized_usd)}</span>}</td>
                   <td className="px-2 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500" title={p.usd_src === "calc" ? `расчёт: доход в R × риск ${d.risk_usd} $` : "плавающая прибыль со счёта"}>{SRC[p.usd_src]}{p.in_broker ? "" : " · не у брокера"}</td>
-                  <td className="px-2 py-1.5"><CloseTradeButton p={p} onDone={() => { load(); onChange?.(); }} testId={`${testId}-close-${i}`} /></td>
+                  <td className="px-2 py-1.5"><div className="flex items-center gap-1">
+                    <ChartGridButton oid={p.oid} symbol={p.symbol} disabled={!p.oid} testId={`${testId}-cgrid-${i}`} onDone={load}
+                      title={p.oid ? (p.cgrid ? "Сетка по графику уже выставлена — пересчитать" : "Закрыть частями в зоне разворота по истории") : "Нет позиции у брокера — сетку выставить некуда"} />
+                    <CloseTradeButton p={p} onDone={() => { load(); onChange?.(); }} testId={`${testId}-close-${i}`} /></div></td>
                 </tr>
               ))}
             </tbody>

@@ -1,5 +1,5 @@
 import { TrendingUp, TrendingDown } from "lucide-react";
-import { STRATEGY_NAMES } from "@/lib/api";
+import { STRATEGY_NAMES, stratLabel } from "@/lib/api";
 import { signed } from "./Charts";
 
 const ACCENT = { S1: "#eab308", S2: "#f97316", S3: "#f97316", "R-A": "#a855f7", "R-C": "#3b82f6" };
@@ -67,7 +67,7 @@ export const BestTrades = ({ d }) => (
         <tr key={`${t.symbol}-${t.date}-${i}`} className="border-b border-[#1a1a1a] hover:bg-[#151515] transition-colors duration-150" data-testid={`showcase-best-${i}`}>
           <td className="px-4 py-2.5 text-neutral-600">{String(i + 1).padStart(2, "0")}</td>
           <td className="px-4"><span className="text-white">{t.symbol}</span>{t.name !== t.symbol && <span className="text-neutral-500 text-xs ml-2 font-sans">{t.name}</span>}</td>
-          <td className="px-4 text-neutral-400">{t.strategy}</td>
+          <td className="px-4 text-neutral-400">{stratLabel(t.strategy)}</td>
           <td className="px-4">{t.direction === "long" ? <span className="text-emerald-400 inline-flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" />Long</span> : <span className="text-red-400 inline-flex items-center gap-1"><TrendingDown className="w-3.5 h-3.5" />Short</span>}</td>
           <td className="px-4 text-neutral-500">{t.date}</td>
           <td className="px-4 text-emerald-400 font-bold">{signed(t.r, 1, "R")}</td>

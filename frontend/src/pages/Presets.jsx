@@ -7,6 +7,7 @@ import { SaveBar } from "@/components/presets/SaveBar";
 import { PresetButtons } from "@/components/presets/PresetButtons";
 import { ReleaseCard, DeleteDialog } from "@/components/presets/ReleaseCard";
 import { ComparePanel } from "@/components/presets/ComparePanel";
+import { SettingsSheet } from "@/components/presets/SettingsSheet";
 
 const useAction = (load) => {
   const [busy, setBusy] = useState(false);
@@ -20,6 +21,7 @@ const useAction = (load) => {
 export default function Presets() {
   const [d, setD] = useState(null);
   const [del, setDel] = useState(null);
+  const [table, setTable] = useState(null);
   const [cmp, setCmp] = useState({ a: null, b: "current" });
   const [tick, setTick] = useState(0);
   const ref = useRef(null);
@@ -55,11 +57,12 @@ export default function Presets() {
       <div className="space-y-3" data-testid="preset-history">
         <h2 className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">История релизов по датам</h2>
         {items.map((p) => (
-          <ReleaseCard key={p.id} p={p} busy={busy} onApply={apply} onCompare={compare} onDelete={setDel}
+          <ReleaseCard key={p.id} p={p} busy={busy} onApply={apply} onCompare={compare} onDelete={setDel} onTable={setTable}
             onOverwrite={(x) => run(() => api.post(`/presets/${x.id}/overwrite`), `«${x.name}» перезаписан текущими настройками`)}
             onRename={(x, name) => run(() => api.patch(`/presets/${x.id}`, { name }), (r) => `Переименовано в «${r.name}»`)} />
         ))}
       </div>
+      <SettingsSheet p={table} onClose={() => setTable(null)} />
       <DeleteDialog p={del} onClose={() => setDel(null)} onConfirm={() => { const x = del; setDel(null); run(() => api.delete(`/presets/${x.id}`), `Релиз «${x.name}» удалён`); }} />
     </div>
   );

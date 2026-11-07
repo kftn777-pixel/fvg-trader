@@ -2,6 +2,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { X } from "lucide-react";
 import { api, errMsg } from "@/lib/api";
+import { ChartGridButton } from "@/components/autotrade/ChartGridButton";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 const PARTS = [25, 50, 75];
@@ -23,6 +24,9 @@ export const PositionActions = ({ o, partialOk, onDone, compact }) => {
   const sym = (o.symbol || "").split(":").pop();
   return (
     <div className="flex items-center gap-1" data-testid={`pos-actions-${id}`}>
+      {o.source !== "test" && ["queued", "confirm", "placed", "filled"].includes(o.status) && (
+        <ChartGridButton oid={id} symbol={o.app_symbol || o.symbol} disabled={o.cmd_pending} testId={`pos-cgrid-${id}`} onDone={onDone} />
+      )}
       {canPartial && PARTS.map((p) => (
         <button key={p} data-testid={`pos-close-${p}-${id}`} disabled={!partialOk || o.cmd_pending} onClick={() => setShare(p)} className={btn}
           title={partialOk ? `Закрыть ${p}% позиции` : "Нужен советник MT5 v8 — скачайте обновлённый на странице «Автоторговля»"}>{p}%</button>

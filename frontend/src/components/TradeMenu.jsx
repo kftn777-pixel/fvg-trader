@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, Send, Copy, EyeOff, Eye, Trash2, Settings2, BellPlus } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, fmtPrice, STRATEGY_NAMES } from "@/lib/api";
+import { api, errMsg, fmtPrice, STRATEGY_NAMES, stratLabel } from "@/lib/api";
 
 const Item = ({ icon: Icon, label, hint, onClick, danger, testId }) => (
   <button data-testid={testId} onClick={onClick}
@@ -22,7 +22,7 @@ export const TradeMenu = ({ menu, onClose, onOpenTrade, onHide, onShowAll, hidde
   }, [onClose]);
   const tr = menu.tr;
   const run = (fn) => async () => { onClose(); try { await fn(); } catch (e) { toast.error(errMsg(e)); } };
-  const title = `${tr.direction === "long" ? "Длинная" : "Короткая"} позиция · ${tr.strategy}`;
+  const title = `${tr.direction === "long" ? "Длинная" : "Короткая"} позиция · ${stratLabel(tr.strategy)}`;
   return (
     <div ref={ref} data-testid="trade-context-menu" className="absolute z-30 w-72 bg-white border border-[#E0E3EB] rounded-md shadow-xl py-1 fade-up"
       style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>

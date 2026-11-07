@@ -3,6 +3,7 @@ import { api, errMsg } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { RValue } from "@/components/Primitives";
 import { ShareTable, DrillChart, AdviceLists } from "@/components/self/TagDrillParts";
+import { MfeChart } from "@/components/self/MfeChart";
 
 const Body = ({ d }) => (
   <div className="space-y-6 mt-4">
@@ -21,6 +22,7 @@ const Body = ({ d }) => (
       <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mb-2">Результат группы в R: столбец — тип инструмента, части — стратегии</div>
       <DrillChart chart={d.chart} keys={d.chart_keys} />
     </div>
+    <MfeChart h={d.mfe_hist} />
     <AdviceLists early={d.close_earlier} stake={d.raise_stake} />
     <p className="text-[11px] text-neutral-600">Выводы считаются по всем сделкам типа × стратегии (не только этой группы, от {d.min_sample} сделок): уровень выбирается на первой половине истории и показывается, только если выигрыш сохраняется на второй. Раннее закрытие оценено по максимальному ходу в плюс (MFE) на H4 — на свечах, где были и стоп, и ход в плюс, оценка оптимистична.</p>
   </div>

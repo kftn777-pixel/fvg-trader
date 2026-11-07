@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, STRATEGY_NAMES, PHASE_RU, fmtDate } from "@/lib/api";
+import { api, STRATEGY_NAMES, PHASE_RU, fmtDate, stratLabel } from "@/lib/api";
 import { Panel, RValue } from "@/components/Primitives";
 import { TradeCard } from "@/components/stats/TradeCard";
 
@@ -48,7 +48,7 @@ export const TradeExplorer = ({ source, asAuto, pairs, pair, onPair, strategy, o
             <tr key={t.id} data-testid={`tx-row-${i}`} onClick={() => setOpen(i)} className="border-t border-[#1a1a1a] hover:bg-[#151515] cursor-pointer transition-colors">
               <td className="py-2 font-mono text-xs">{fmtDate(t.setup_time)}</td>
               <td className="text-xs">{t.symbol}</td>
-              <td className="text-xs">{t.strategy}</td>
+              <td className="text-xs">{stratLabel(t.strategy)}</td>
               <td className={`text-xs ${t.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{t.direction === "long" ? "LONG" : "SHORT"}</td>
               <td className="text-xs text-neutral-400">{PHASE_RU[t.phase] || t.phase || "—"}</td>
               <td className="font-mono text-xs text-right">{fp(t.entry)}</td>

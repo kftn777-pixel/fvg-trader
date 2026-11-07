@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { api, errMsg, STRATEGY_NAMES, PHASE_RU, fmtDate, fmtPrice } from "@/lib/api";
+import { api, errMsg, STRATEGY_NAMES, PHASE_RU, fmtDate, fmtPrice, stratLabel } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { RValue } from "@/components/Primitives";
 import { COLORS } from "@/components/self/TagDrillParts";
@@ -34,7 +34,7 @@ const Group = ({ g, onOpen, first }) => {
         <span className="flex flex-wrap gap-1.5 ml-auto">
           {g.strategies.map((s) => (
             <span key={s.key} className="font-mono text-[11px] border px-1.5 py-0.5" style={{ borderColor: `${COLORS[s.key] || "#64748b"}80`, color: COLORS[s.key] || "#94a3b8" }}>
-              {s.key} {s.n}{g.total_r != null ? ` · ${s.total_r > 0 ? "+" : ""}${s.total_r}R` : ""}
+              {stratLabel(s.key)} {s.n}{g.total_r != null ? ` · ${s.total_r > 0 ? "+" : ""}${s.total_r}R` : ""}
             </span>
           ))}
         </span>

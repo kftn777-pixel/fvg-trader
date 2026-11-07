@@ -218,7 +218,7 @@ async def process_event(p: dict):
             extra += "\n\n" + await totals_text(tr)
             if ev == "sl" and abs(upd["result_r"]) < 0.05:
                 ev = "be_close"
-        msg = f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {tr['strategy']}{extra}"
+        msg = f"{EVENT_TITLES.get(ev, ev)} · <b>{tr['symbol']}</b> {STRATEGY_NAMES.get(tr['strategy'], tr['strategy'])}{extra}"
         if upd.get("status") == "closed":
             asyncio.create_task(_close_notify(msg, {**tr, **upd}))
         else:
@@ -258,7 +258,7 @@ async def update_levels(tr, sl=None, tp=None):
     if new_tp != tr["tp"]:
         parts.append(f"Тейк {fmt(tr['tp'], s)} → <b>{fmt(new_tp, s)}</b>")
     if parts:
-        await notify(f"✏️ Уровни изменены · <b>{s}</b> {tr['strategy']}\n" + "\n".join(parts) + f"\nR:R 1:{upd['rr']:.2f}", tr.get("tg_message_id"))
+        await notify(f"✏️ Уровни изменены · <b>{s}</b> {STRATEGY_NAMES.get(tr['strategy'], tr['strategy'])}\n" + "\n".join(parts) + f"\nR:R 1:{upd['rr']:.2f}", tr.get("tg_message_id"))
     return await db.trades.find_one({"id": tr["id"]}, {"_id": 0})
 
 
