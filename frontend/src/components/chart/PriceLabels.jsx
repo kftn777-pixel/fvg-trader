@@ -1,0 +1,59 @@
+const GAP = 15;
+
+/** Spreads labels vertically so none covers another (keeps order by price, stays inside 0..max). */
+export const dodge = (items, max, gap = GAP) => {
+  const s = items.filter((it) => it.y != null && it.y >= 0 && it.y <= max).map((it) => ({ ...it, ly: it.y })).sort((a, b) => a.y - b.y);
+  for (let k = 1; k < s.length; k++) if (s[k].ly < s[k - 1].ly + gap) s[k].ly = s[k - 1].ly + gap;
+  const over = s.length ? s[s.length - 1].ly - (max - gap / 2) : 0;
+  if (over > 0) {
+    s[s.length - 1].ly -= over;
+    for (let k = s.length - 2; k >= 0; k--) if (s[k].ly > s[k + 1].ly - gap) s[k].ly = s[k + 1].ly - gap;
+  }
+  return s;
+};
+
+/** Text of chart markers (trade arrows, results): each goes above/below its bar and steps further away while it would cover another one. */
+export const placeMarks = (items, step = 13) => {
+  const placed = [];
+  return [...items].sort((a, b) => a.x - b.x).map((m) => {
+    const w = m.text.length * 6 + 6, dir = m.above ? -1 : 1;
+    let y = m.y + dir * 18;
+    for (let k = 0; k < 8 && placed.some((p) => Math.abs(p.x - m.x) < (p.w + w) / 2 && Math.abs(p.y - y) < step); k++) y += dir * step;
+    placed.push({ x: m.x, y, w });
+    return { ...m, ly: y, w };
+  });
+};
+
+export const MarkLabels = ({ marks, width, height, testId = "mark-labels" }) => (
+  <div className="pointer-events-none absolute left-0 top-0 z-[6]" style={{ width, height }} data-testid={testId}>
+    <svg className="absolute inset-0" width={width} height={height}>
+      {marks.filter((m) => Math.abs(m.ly - m.y) > 20).map((m, i) => (
+        <line key={`ml${i}`} x1={m.x} y1={m.y + (m.above ? -12 : 12)} x2={m.x} y2={m.ly + (m.above ? 6 : -6)} stroke={m.color} strokeWidth="1" strokeOpacity="0.6" />
+      ))}
+    </svg>
+    {marks.map((m, i) => (
+      <span key={`mt${i}`} data-testid={`${testId}-item`} className="absolute font-mono text-[10px] leading-none whitespace-nowrap text-center"
+        style={{ left: m.x - m.w / 2, width: m.w, top: m.ly - 6, color: m.color }}>{m.text}</span>
+    ))}
+  </div>
+);
+
+/** Labels of price lines / zones at the right edge of the plot; a moved label gets a thin leader line to its price. */
+export const PriceLabels = ({ labels, width, height, testId = "price-labels", dark = false }) => {
+  const xs = width - 6;
+  const placed = dodge(labels, height);
+  const bg = dark ? "rgba(10,10,10,0.85)" : "rgba(255,255,255,0.9)";
+  return (
+    <div className="pointer-events-none absolute left-0 top-0 z-[6]" style={{ width, height }} data-testid={testId}>
+      <svg className="absolute inset-0" width={width} height={height}>
+        {placed.filter((p) => Math.abs(p.ly - p.y) > 2).map((p, i) => (
+          <polyline key={`ld${i}`} points={`${xs - 4},${p.ly} ${xs},${p.y} ${width},${p.y}`} fill="none" stroke={p.color} strokeWidth="1" strokeOpacity="0.8" />
+        ))}
+      </svg>
+      {placed.map((p, i) => (
+        <span key={`lb${i}`} data-testid={`${testId}-item`} className="absolute font-mono text-[10px] leading-none px-1 py-[2px] whitespace-nowrap"
+          style={{ right: width - xs + 6, top: p.ly - 7, color: p.color, background: bg, border: `1px solid ${p.color}55` }}>{p.text}</span>
+      ))}
+    </div>
+  );
+};

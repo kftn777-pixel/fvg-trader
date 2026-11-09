@@ -1,4 +1,5 @@
 import json
+import heavy  # noqa: F401  first: caps numeric thread pools to the real CPU limit before numpy/torch load
 import asyncio
 import logging
 import os
@@ -13,7 +14,7 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.middleware.cors import CORSMiddleware
 
-from core import ROOT, PAIRS, STRATEGIES, STRATEGY_NAMES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso
+from core import ROOT, PAIRS, STRATEGIES, STRATEGY_NAMES, TV_IPS, db, get_settings, save_settings, norm_symbol, oanda_creds, new_id, now_iso, lift_mongod_fd_limit
 from candles import market_context, CandlesUnavailable
 from charts import render_h4, render_w1
 import hmac
@@ -65,6 +66,7 @@ import auth
 import billing
 import admin
 import showcase
+import twin
 from urllib.parse import parse_qs, urlparse
 from charts import render_breakout, render_trade
 
@@ -555,10 +557,10 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
         trades = [t for t in trades if instruments.group(t["symbol"]) == group]
         every = [t for t in every if instruments.group(t["symbol"]) == group]
     usd_of = lambda t: t["result_r"] * risk_usd  # noqa: E731
-    res = compute(trades, usd_of)
+    res = await asyncio.to_thread(compute, trades, usd_of)
     blocked = (await get_settings()).get("engine", {}).get("blocked") or []
-    off = heat_matrix([t for t in every if t.get("status") == "closed" and t.get("result_r") is not None and t.get("source") != "manual"
-                       and f"{t['symbol']}|{t['strategy']}" in blocked and t["strategy"] not in res["matrix"].get(t["symbol"], {})], usd_of)
+    off = await asyncio.to_thread(heat_matrix, [t for t in every if t.get("status") == "closed" and t.get("result_r") is not None and t.get("source") != "manual"
+                                                and f"{t['symbol']}|{t['strategy']}" in blocked and t["strategy"] not in res["matrix"].get(t["symbol"], {})], usd_of)
     for sym, row in off.items():
         res["matrix"].setdefault(sym, {}).update(row)
     res["blocked"] = blocked
@@ -1280,6 +1282,91 @@ async def sync_remote_data(col: str, page: int = Query(0, ge=0), x_sync_key: Opt
 class RemoteSrc(BaseModel):
     url: str
     key: str
+
+
+def _twin_auth(k):
+    if not twin.key_ok(k):
+        raise HTTPException(404, "Not Found")
+
+
+@api.get("/twin/remote/hello")
+async def twin_hello(x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    return await twin.hello()
+
+
+@api.get("/twin/remote/manifest")
+async def twin_manifest(x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    return await twin.manifest()
+
+
+@api.get("/twin/remote/life")
+async def twin_life(col: str, page: int = Query(0, ge=0), ps: int = Query(500, ge=1, le=100000), whole: int = 0, x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    return Response(twin.pack(await twin.life_page(col, page, ps, bool(whole))), media_type="application/gzip")
+
+
+@api.post("/twin/remote/begin")
+async def twin_begin(x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    return {"sid": await twin.begin()}
+
+
+@api.post("/twin/remote/put")
+async def twin_put(request: Request, sid: str, col: str, x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    try:
+        return {"n": await twin.put(sid, col, twin.unpack(await request.body()))}
+    except PermissionError as e:
+        raise HTTPException(409, str(e))
+
+
+@api.post("/twin/remote/finish")
+async def twin_finish(request: Request, x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    b = twin.unpack(await request.body())
+    try:
+        return await twin.finish(b["sid"], b["slugs"], b["settings"], b["build"])
+    except PermissionError as e:
+        raise HTTPException(409, str(e))
+
+
+@api.post("/twin/remote/restore")
+async def twin_remote_restore(x_twin_key: Optional[str] = Header(None)):
+    _twin_auth(x_twin_key)
+    try:
+        return await twin.restore()
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@api.get("/admin/twin/status")
+async def twin_status():
+    return await twin.status()
+
+
+@api.post("/admin/twin/run")
+async def twin_run():
+    if not twin._site()[0] or not twin._site()[1]:
+        raise HTTPException(409, "близнецы не настроены: нужен адрес сайта и общий ключ")
+    _spawn(twin.sync())
+    return {"started": True}
+
+
+@api.post("/admin/twin/restore")
+async def twin_restore():
+    try:
+        here = await twin.restore()
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    site = None
+    if twin.is_preview():
+        try:
+            site = (await twin._call("POST", "restore")).json()
+        except Exception as e:  # noqa: BLE001
+            site = {"error": str(e)[:200]}
+    return {"here": here, "site": site}
 
 
 class PullPage(RemoteSrc):
@@ -2614,6 +2701,7 @@ async def _platform_hook():
 
 @app.on_event("startup")
 async def startup():
+    lift_mongod_fd_limit()
     await auth.seed_admin()
     for u in await tenant.users(active_only=False):
         with tenant.as_user(u):
@@ -2625,3 +2713,4 @@ async def startup():
     asyncio.create_task(housekeeping_loop())
     asyncio.create_task(bybit_exec.loop())
     asyncio.create_task(at_alerts.loop())
+    asyncio.create_task(twin.loop())

@@ -4,22 +4,23 @@ import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Switch } from "@/components/ui/switch";
 import { Num, GuardControls, GuardReport, PricesNote } from "@/components/stats/MarginGuard";
+import { ChartBox } from "@/components/ChartBox";
 
 const DistChart = ({ data, mc, guard }) => (
-  <div className="h-40" data-testid="atsim-margin-chart">
+  <ChartBox className="h-40" testId="atsim-margin-chart" title="Запас до Margin Call">
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
         <CartesianGrid stroke="#1a1a1a" vertical={false} />
         <XAxis dataKey="t" stroke="#525252" fontSize={10} tickLine={false} tickFormatter={(t) => t.slice(0, 7)} minTickGap={40} />
         <YAxis stroke="#525252" fontSize={10} tickLine={false} unit="%" domain={["auto", 100]} />
         <ReferenceLine y={0} stroke="#ef4444" strokeDasharray="4 4" label={{ value: `Margin Call ${mc}%`, fill: "#ef4444", fontSize: 10, position: "insideBottomLeft" }} />
-        {guard != null && <ReferenceLine y={guard} stroke="#22c55e" strokeDasharray="4 4" label={{ value: `защита ${guard}%`, fill: "#22c55e", fontSize: 10, position: "insideTopLeft" }} />}
+        {guard != null && <ReferenceLine y={guard} stroke="#22c55e" strokeDasharray="4 4" label={{ value: `защита ${guard}%`, fill: "#22c55e", fontSize: 10, position: "insideTopRight" }} />}
         <Tooltip contentStyle={{ background: "#111111", border: "1px solid #262626", fontFamily: "JetBrains Mono", fontSize: 12 }}
           labelFormatter={(t) => fmtDate(t)} formatter={(v, n, p) => [`${v}% · уровень маржи ${p.payload.level}%`, "До Margin Call"]} />
         <Line type="stepAfter" dataKey="dist" stroke="#f59e0b" dot={false} strokeWidth={1.5} isAnimationActive={false} />
       </LineChart>
     </ResponsiveContainer>
-  </div>
+  </ChartBox>
 );
 
 const Mt5Switch = ({ cfg, save }) => (cfg.mt5_lev || cfg.mt5_mc) ? (

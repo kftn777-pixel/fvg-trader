@@ -570,6 +570,9 @@ async def tick():
     cfg = await config()
     if not cfg["key"] or not cfg["secret"]:
         return await _state(error="укажите API-ключ и секрет Bybit", at_try=now_iso())
+    import twin
+    if cfg["env"] == "real" and twin.is_preview():
+        return await _state(error="реальный счёт Bybit торгует только сайт — превью-близнец ордера на него не отправляет", at_try=now_iso())
     async with _lock:
         try:
             w = await _wallet(cfg)

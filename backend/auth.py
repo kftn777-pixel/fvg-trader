@@ -26,7 +26,7 @@ LOCK_AFTER, LOCK_MIN = 5, 15
 ON_NEW_USER = []
 PUBLIC_EXACT = {"/api", "/api/", "/api/health"}
 PUBLIC_PREFIX = ("/api/auth/", "/api/webhook/", "/api/telegram/update", "/api/cron/", "/api/ea/", "/api/sync/remote/", "/api/stripe/webhook",
-                 "/api/billing/status/", "/api/showcase")
+                 "/api/billing/status/", "/api/showcase", "/api/twin/remote/")
 INACTIVE_WRITE_OK = ("/api/auth/", "/api/billing/")
 GUEST_DENY = ("/api/assistant/sessions", "/api/telegram/detect-chat", "/api/telegram/chats", "/api/sync/export", "/api/autotrade/ea.mq5", "/api/billing/",
               "/api/admin/", "/api/pine", "/api/advisor")

@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import time
-from concurrent.futures import ProcessPoolExecutor
+import heavy
 from bisect import bisect_right
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -193,7 +193,7 @@ async def analyze(source="all", run_id=None):
             if abs(t["entry"] - t["_sl"]) > 0:
                 by_sym[t["symbol"]].append(t)
         rows, ops, loop = [], [], asyncio.get_running_loop()
-        with ProcessPoolExecutor(max_workers=2) as pool:
+        with heavy.pool(2) as pool:
             for sym, ts in by_sym.items():
                 oldest = min(int(t["setup_bar"]) // 1000 for t in ts)
                 need = min(5000, max(500, int((time.time() - oldest) / H4) + POST_BARS + 50))

@@ -13,7 +13,7 @@ from core import db, get_settings, save_settings, now_iso
 from candles import get_candles
 from engine import engine_params
 from stats import metrics
-from tenant import PerUser
+from tenant import PerUser, UserLock
 
 H4 = 4 * 3600
 REASONS = {"margin": "не хватает маржи (уровень маржи упал бы до Margin Call)", "margin_guard": "защита маржи: запас до Margin Call упал бы ниже порога",
@@ -23,6 +23,8 @@ REASONS = {"margin": "не хватает маржи (уровень маржи 
 SRC_RU = {"main": "движок", "bo": "пробой W"}
 DEFAULT_DEPOSIT = 10000.0
 _cache = PerUser({"key": None, "at": 0, "res": None})
+_lock = UserLock()
+TTL = 600
 _fill = PerUser({"task": None, "total": 0, "left": 0, "failed": 0})
 
 
@@ -398,20 +400,42 @@ async def run():
     rec = await chartgrid.rec_keys()
     key = (*key, str(mg), await _price_ver(), *(str(c.get(k)) for k in ("grid", "grid_rec", "grid_cfg", "grid_keys", "trail_map", "grid_oos", "wtp", "wtp_strats",
                                                                         "cgrid", "cgrid_cfg")), gcount, ccount, hash(frozenset(rec)))
-    if _cache["key"] == key and time.time() - _cache["at"] < 120:
+    key = (*key, await _last_id(db.trades, {"source": "backtest"}), await _last_id(db.breakouts, {"backfill": True}))
+    if _cache["key"] == key and time.time() - _cache["at"] < TTL:
         return _cache["res"]
-    sigs = await signals(cut)
+    async with _lock:
+        if _cache["key"] == key and time.time() - _cache["at"] < TTL:
+            return _cache["res"]
+        sigs = await signals(cut)
+        plain, no_cg, wres, cres, gres = await asyncio.to_thread(_prepare, sigs, c, rec)
+        if gres["computed"] < gres["total"]:
+            await grid.ensure(c)
+        if c.get("cgrid") and cres["computed"] < cres["total"]:
+            await chartgrid.ensure(c)
+        rev = c.get("one_per_pair", True) and c.get("pair_mode") == "reverse"
+        price = await _prices(sigs) if rev or mg["on"] else None
+        res, aux = await asyncio.to_thread(_finish, sigs, plain, no_cg, wres, cres, gres, c, dep, price, mg, rec)
+        res["margin"]["prices"] = await prices_status(sigs) if price else None
+        _cache.update(key=key, at=time.time(), res=res, aux=aux)
+        return res
+
+
+async def _last_id(col, q):
+    d = await col.find_one(q, {"_id": 1}, sort=[("_id", -1)])
+    return str(d["_id"]) if d else None
+
+
+def _prepare(sigs, c, rec):
     plain = [dict(x) for x in sigs] if c.get("wtp") else None
     wres = _apply_wtp(sigs, c)
     no_cg = [dict(x) for x in sigs] if c.get("cgrid") else None
     cres = _apply_cgrid(sigs, c, rec)
     gres = _apply_grid(sigs, c)
-    if gres["computed"] < gres["total"]:
-        await grid.ensure(c)
-    if c.get("cgrid") and cres["computed"] < cres["total"]:
-        await chartgrid.ensure(c)
-    rev = c.get("one_per_pair", True) and c.get("pair_mode") == "reverse"
-    price = await _prices(sigs) if rev or mg["on"] else None
+    return plain, no_cg, wres, cres, gres
+
+
+def _finish(sigs, plain, no_cg, wres, cres, gres, c, dep, price, mg, rec):
+    """CPU part of run() — kept off the event loop so the site stays responsive while it is computed."""
     r = replay(sigs, c, dep, price, mg)
     gres["final"], gres["taken_r"] = round(r["final"], 2), metrics([x["r"] for x in r["taken"]])["total_r"]
     if gres["on"]:
@@ -443,14 +467,12 @@ async def run():
            "excluded_main": [x["id"] for x in sk if x["src"] == "main"], "guard_r": {x["id"]: x["r"] for x in r["cuts"] if x["src"] == "main"},
            "grid": gres, "wtp": wres, "cgrid": cres,
            "grid_r": {x["id"]: x["r"] for x in sigs if x["src"] == "main" and (("r0" in x and x["r0"] != x["r"]) or ("r_tp0" in x and x["r_tp0"] != x["r"]))},
-           "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": await prices_status(sigs) if price else None}}
+           "margin": {**(r["margin"] or {"min": None}), "cfg": mg, "guard": _guard(r, mg, sk), "prices": None}}
     score = {}
     for x in sigs:
         score[_key(x)] = score.get(_key(x), 0) + (x["r"] or 0)
-    _cache.update(key=key, at=time.time(), res=res,
-                  aux={"risk": {x["id"]: x["risk"] for x in tk if x["src"] == "main"}, "dep": dep, "pct": c["risk_pct"], "score": score,
-                       "ct": [_ts(p["t"]) for p in r["curve"]], "cb": [p["bal"] for p in r["curve"]]})
-    return res
+    return res, {"risk": {x["id"]: x["risk"] for x in tk if x["src"] == "main"}, "dep": dep, "pct": c["risk_pct"], "score": score,
+                 "ct": [_ts(p["t"]) for p in r["curve"]], "cb": [p["bal"] for p in r["curve"]]}
 
 
 async def scores():

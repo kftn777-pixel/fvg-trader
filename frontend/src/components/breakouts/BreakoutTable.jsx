@@ -3,6 +3,7 @@ import { Image } from "lucide-react";
 import { BACKEND_URL, PHASE_RU } from "@/lib/api";
 import { Panel, RValue } from "@/components/Primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FullImage } from "@/components/FullImage";
 
 const ST = {
   watching: ["Ждёт H4 FVG", "text-blue-300 border-blue-500/40"],
@@ -27,6 +28,7 @@ const TradeCell = ({ tr, user }) => {
 
 export const BreakoutTable = ({ items }) => {
   const [show, setShow] = useState(null);
+  const [full, setFull] = useState(false);
   return (
     <Panel title={`Пробои W фракталов · ${items.length}`} testId="breakout-events">
       {items.length === 0 ? <div className="text-sm text-neutral-500">Пробоев пока не было. Сигналы появятся на закрытии H4 свечи, когда цена фитилём проколет неснятый недельный фрактал.</div> : (
@@ -62,7 +64,8 @@ export const BreakoutTable = ({ items }) => {
       <Dialog open={!!show} onOpenChange={(o) => !o && setShow(null)}>
         <DialogContent className="max-w-5xl bg-[#0a0a0a] border-[#262626]" data-testid="breakout-chart-dialog">
           <DialogHeader><DialogTitle>{show?.e.name} · {show?.stage === "fvg" ? "первый H4 FVG" : "пробой W фрактала"}</DialogTitle></DialogHeader>
-          {show && <img alt="chart" data-testid="breakout-chart-img" className="w-full" src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(show.e.id)}/chart.png?stage=${show.stage}`} />}
+          {show && <img alt="chart" data-testid="breakout-chart-img" title="Открыть на весь экран" onClick={() => setFull(true)} className="w-full cursor-zoom-in" src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(show.e.id)}/chart.png?stage=${show.stage}`} />}
+          {show && full && <FullImage testId="breakout-chart-full" src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(show.e.id)}/chart.png?stage=${show.stage}`} title={show.e.name} onClose={() => setFull(false)} />}
           {show && <p className="text-xs text-neutral-400">{show.e.why}</p>}
         </DialogContent>
       </Dialog>

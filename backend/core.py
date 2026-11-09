@@ -51,6 +51,22 @@ DEFAULT_SETTINGS = {
 }
 
 
+def lift_mongod_fd_limit():
+    """A local mongod (preview) starts with a 1024 open-files limit and WiredTiger panics past it; raise it to 65536."""
+    import resource
+    for p in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if p.read_text().strip() != "mongod":
+                continue
+            pid = int(p.parent.name)
+            soft, hard = resource.prlimit(pid, resource.RLIMIT_NOFILE)
+            want = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
+            if soft < want:
+                resource.prlimit(pid, resource.RLIMIT_NOFILE, (want, hard))
+        except (OSError, ValueError):
+            continue
+
+
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
 

@@ -1,5 +1,6 @@
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { fwdTs } from "./BalanceChart";
+import { ChartBox } from "@/components/ChartBox";
 
 const num = (v, d = 1) => Number(v).toLocaleString("ru-RU", { maximumFractionDigits: d, minimumFractionDigits: d });
 export const signed = (v, d = 1, suf = "") => `${v > 0 ? "+" : ""}${num(v, d)}${suf}`;
@@ -48,7 +49,7 @@ export const EquityChart = ({ d }) => (
       <h3 className="font-display font-bold text-lg">Кривая капитала</h3>
       <span className="text-xs text-neutral-500 font-mono">накопленный результат в R (1R = риск одной сделки) · как «Кривая капитала · портфель» в Статистике{d.source === "all" && d.basis?.fwd_start ? " · жёлтым — период форварда" : ""}</span>
     </div>
-    <div className="flex-1 min-h-[260px]" aria-label="Кривая капитала в R">
+    <ChartBox className="flex-1 min-h-[260px]" testId="showcase-equity-chart" title="Кривая капитала в R">
       <ResponsiveContainer>
         <AreaChart data={d.curve} margin={{ left: 0, right: 8, top: 8 }}>
           <defs><linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#10b981" stopOpacity={0.35} /><stop offset="100%" stopColor="#10b981" stopOpacity={0} /></linearGradient></defs>
@@ -61,9 +62,9 @@ export const EquityChart = ({ d }) => (
           <Area type="monotone" dataKey="r_fwd" stroke="#eab308" strokeWidth={2} fill="#eab308" fillOpacity={0.15} connectNulls={false} isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
-    </div>
+    </ChartBox>
     <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500 mt-4 mb-1">Просадка от максимума, R</div>
-    <div className="h-24" aria-label="Просадка">
+    <ChartBox className="h-24" testId="showcase-dd-chart" title="Просадка от максимума, R">
       <ResponsiveContainer>
         <AreaChart data={d.curve} margin={{ left: 0, right: 8, top: 4 }}>
           <XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} hide />
@@ -72,14 +73,14 @@ export const EquityChart = ({ d }) => (
           <Area type="monotone" dataKey="dd" stroke="#ef4444" strokeWidth={1} fill="#ef4444" fillOpacity={0.25} />
         </AreaChart>
       </ResponsiveContainer>
-    </div>
+    </ChartBox>
   </div>
 );
 
 export const YearlyBars = ({ d }) => (
   <div className="bg-[#111111] border border-[#262626] p-5" data-testid="showcase-years">
     <h3 className="font-display font-bold text-lg mb-4">По годам</h3>
-    <div className="h-56">
+    <ChartBox className="h-56" testId="showcase-years-chart" title="Доходность по годам">
       <ResponsiveContainer>
         <BarChart data={d.by_year} margin={{ left: 0, right: 0, top: 8 }}>
           <XAxis dataKey="year" tick={{ fill: "#a3a3a3", fontSize: 11 }} stroke="#262626" />
@@ -88,7 +89,7 @@ export const YearlyBars = ({ d }) => (
           <Bar dataKey="pct" radius={[2, 2, 0, 0]}>{d.by_year.map((y) => <Cell key={y.year} fill={y.pct >= 0 ? "#10b981" : "#ef4444"} />)}</Bar>
         </BarChart>
       </ResponsiveContainer>
-    </div>
+    </ChartBox>
     <div className="mt-3 space-y-1 font-mono text-xs">
       {d.by_year.map((y) => (
         <div key={y.year} className="flex justify-between border-b border-[#1a1a1a] py-1" data-testid={`showcase-year-${y.year}`}>

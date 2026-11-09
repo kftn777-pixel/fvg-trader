@@ -1,5 +1,6 @@
-import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from "recharts";
+import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { RValue } from "@/components/Primitives";
+import { ChartBox } from "@/components/ChartBox";
 
 const OUT = { tp: ["тейк", "#10b981"], sl: ["стоп", "#ef4444"], be: ["безубыток", "#a3a3a3"], timeout: ["по времени", "#eab308"], rule_exit: ["по правилу", "#a855f7"], other: ["прочее", "#525252"] };
 
@@ -23,15 +24,18 @@ export const StrategyStats = ({ st, k }) => {
           <div key={a}><div className="text-[9px] uppercase tracking-[0.14em] text-neutral-500">{a}</div><div className="text-sm text-white font-bold">{b}</div></div>
         ))}
       </div>
-      <div className="h-16" aria-label="Кривая R стратегии">
-        <ResponsiveContainer>
-          <AreaChart data={st.curve} margin={{ top: 2, bottom: 0, left: 0, right: 0 }}>
-            <YAxis hide domain={["auto", "auto"]} />
-            <Tooltip contentStyle={{ background: "#111", border: "1px solid #262626", fontSize: 11 }} formatter={(v) => [`${v}R`, "накоплено"]} labelFormatter={(i) => `сделка ${i}`} />
-            <Area type="monotone" dataKey="r" stroke={up ? "#10b981" : "#ef4444"} fill={up ? "#10b981" : "#ef4444"} fillOpacity={0.15} strokeWidth={1.5} isAnimationActive={false} />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
+      <ChartBox className="h-16" testId={`about-curve-${k}`} title={`Кривая R стратегии ${k}`}>
+        {(full) => (
+          <ResponsiveContainer>
+            <AreaChart data={st.curve} margin={{ top: 2, bottom: 0, left: 0, right: 0 }}>
+              <YAxis hide={!full} domain={["auto", "auto"]} stroke="#525252" fontSize={11} tickFormatter={(v) => `${v}R`} />
+              {full && <XAxis dataKey={(_, i) => i} hide />}
+              <Tooltip contentStyle={{ background: "#111", border: "1px solid #262626", fontSize: 11 }} formatter={(v) => [`${v}R`, "накоплено"]} labelFormatter={(i) => `сделка ${i}`} />
+              <Area type="monotone" dataKey="r" stroke={up ? "#10b981" : "#ef4444"} fill={up ? "#10b981" : "#ef4444"} fillOpacity={0.15} strokeWidth={1.5} isAnimationActive={false} />
+            </AreaChart>
+          </ResponsiveContainer>
+        )}
+      </ChartBox>
       <Outcomes o={st.outcomes} testId={`about-outcomes-${k}`} />
     </div>
   );

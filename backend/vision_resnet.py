@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 import numpy as np
+import heavy
 
 DIR = Path(__file__).parent / "models"
 BASE = DIR / "resnet18_imagenet.pth"
@@ -74,7 +75,7 @@ def train(render_fn, n, ys, tr_idx, seed=7):
     """render_fn(i) -> PIL image of sample i. Trains on tr_idx (time-ordered, last 15% = validation). Returns (net, hist)."""
     torch = _torch()
     torch.manual_seed(seed)
-    torch.set_num_threads(os.cpu_count() or 2)
+    torch.set_num_threads(heavy.CPUS)
     net = _build()
     for name, p in net.named_parameters():
         p.requires_grad = not name.startswith(("conv1", "bn1", "layer1"))

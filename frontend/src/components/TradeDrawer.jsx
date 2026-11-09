@@ -8,6 +8,7 @@ import { StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
 import { CloseReview } from "@/components/journal/CloseReview";
 import { ExplainButton } from "@/components/explain/TradeExplain";
+import { FullImage } from "@/components/FullImage";
 
 const Row = ({ k, v, testId }) => (
   <div className="flex justify-between py-1.5 border-b border-[#1a1a1a] text-sm">
@@ -84,6 +85,7 @@ const Details = ({ t }) => (
 
 export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
   const [t, setT] = useState(null);
+  const [img, setImg] = useState(null);
   useEffect(() => { setT(null); if (tradeId) api.get(`/trades/${tradeId}`).then((r) => setT(r.data)); }, [tradeId]);
   const saved = (nt) => { setT(nt); onChange?.(); };
   const resend = async () => {
@@ -121,8 +123,10 @@ export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
                     <TabsContent value="live"><MarketChart symbol={t.symbol} tf="H4" trade={t} height={460} testId="drawer-chart-h4" /></TabsContent>
                     <TabsContent value="w"><MarketChart symbol={t.symbol} tf="W" height={460} testId="drawer-chart-w" /></TabsContent>
                     <TabsContent value="tg" className="space-y-3">
-                      <img data-testid="tg-image-h4" alt="H4" className="w-full border border-[#262626]" src={`${BACKEND_URL}/api/trades/${t.id}/chart/h4`} />
-                      <img data-testid="tg-image-w1" alt="W1" className="w-full border border-[#262626]" src={`${BACKEND_URL}/api/trades/${t.id}/chart/w1`} />
+                      {[["h4", "H4"], ["w1", "W1"]].map(([k, l]) => (
+                        <img key={k} data-testid={`tg-image-${k}`} alt={l} title="Открыть на весь экран" onClick={() => setImg(k)} className="w-full border border-[#262626] cursor-zoom-in" src={`${BACKEND_URL}/api/trades/${t.id}/chart/${k}`} />
+                      ))}
+                      {img && <FullImage testId="tg-image-full" src={`${BACKEND_URL}/api/trades/${t.id}/chart/${img}`} title={`${t.symbol} · ${img.toUpperCase()}`} onClose={() => setImg(null)} />}
                       <button data-testid="resend-charts-button" onClick={resend} className="flex items-center gap-2 text-sm border border-[#262626] px-3 h-9 hover:border-neutral-500"><RefreshCw className="w-4 h-4" />Переотправить альбом в Telegram</button>
                     </TabsContent>
                   </Tabs>

@@ -1,4 +1,5 @@
 import { stratLabel } from "@/lib/api";
+import { ChartBox } from "@/components/ChartBox";
 import { COLORS } from "@/components/self/TagDrillParts";
 
 export const KIND_COLORS = { forex: "#38bdf8", metals: "#fcd34d", commodities: "#84cc16", indices: "#f472b6", stocks: "#fb7185", crypto: "#2dd4bf" };
@@ -44,7 +45,9 @@ export const MfeChart = ({ h }) => {
   return (
     <div data-testid="mfe-chart" className="space-y-2">
       <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">Сколько сделки прошли в плюс до стопа (в R риска) · верх полосы — стратегии, низ — типы активов</div>
-      <div className="space-y-1">{[...h.buckets].reverse().map((b, i) => <Row key={b.label} b={b} max={max} i={h.buckets.length - 1 - i} />)}</div>
+      <ChartBox testId="mfe-chart-box" title="Сколько сделки прошли в плюс до стопа">
+        <div className="space-y-1 pr-8">{[...h.buckets].reverse().map((b, i) => <Row key={b.label} b={b} max={max} i={h.buckets.length - 1 - i} />)}</div>
+      </ChartBox>
       <div className="grid grid-cols-[70px_1fr_88px] gap-2 text-[10px] font-mono text-neutral-600">
         <span className="text-right">R ↑</span>
         <div className="flex justify-between border-t border-[#262626] pt-1"><span>0</span><span>{Math.round(max / 2)}</span><span>{max} сделок →</span></div>

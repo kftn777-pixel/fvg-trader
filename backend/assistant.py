@@ -20,7 +20,7 @@ HISTORY = 20
 UI = json.load(open(os.path.join(os.path.dirname(__file__), "help_ui.json"), encoding="utf-8"))
 PAGES = {"/": "Терминал", "/journal": "Журнал", "/stats": "Статистика", "/breakouts": "Пробои", "/autotrade": "Автоторговля", "/self": "Самоанализ",
          "/import": "Импорт CSV", "/pine": "Pine Script", "/settings": "Настройки", "/help": "Помощь",
-         "/billing": "Подписка", "/admin": "Админ-панель", "telegram": "Telegram (пользователь пишет боту, отвечай без markdown-таблиц)"}
+         "/billing": "Подписка", "/admin": "Админ-панель"}
 
 RULES = """Ты — встроенный помощник платформы FVG Trader. Отвечай по-русски, ясно и по делу, простыми словами; термины поясняй.
 Опирайся ТОЛЬКО на базу знаний, тексты интерфейса и снимок данных пользователя ниже. Если чего-то там нет — честно скажи, что не знаешь, и подскажи, где посмотреть в приложении. Ничего не выдумывай: ни кнопок, ни чисел, ни функций.
@@ -140,14 +140,6 @@ async def stream(sid, text, page):
             await db.assistant_messages.insert_one({"session_id": sid, "role": "assistant", "text": "".join(out), "page": page, "at": now_iso()})
 
 
-def _tg_html(md):
-    t = html.escape(md, quote=False)
-    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
-    t = re.sub(r"^#{1,6}\s*(.+)$", r"<b>\1</b>", t, flags=re.M)
-    t = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", t)
-    return re.sub(r"^(\s*)[-*]\s+", r"\1• ", t, flags=re.M)
-
-
 def _parts(text, size=3800):
     out, cur = [], ""
     for p in text.split("\n\n"):
@@ -158,23 +150,66 @@ def _parts(text, size=3800):
     return [x[i:i + size] for x in out + [cur] for i in range(0, len(x), size)] or ["…"]
 
 
-async def telegram_reply(chat_id, text):
-    """Answers a question the user typed to their Telegram bot; history lives in the session tg-<chat_id>."""
-    import telegram_client as tg
+DAILY = 30
+
+
+async def _paid():
+    """Admin always; a user only while a paid subscription runs (trial does not count)."""
     import tenant
     c = tenant.me()
-    if c and not c["active"]:
-        return await tg.send_text(chat_id, "Подписка FVG Trader закончилась — помощник недоступен. Продлите доступ на странице «Подписка».")
+    if tenant.is_admin():
+        return True
+    u = await db.raw.users.find_one({"user_id": c["user_id"]}, {"paid_until": 1, "blocked": 1}) or {}
+    return not u.get("blocked") and (u.get("paid_until") or "") > now_iso()
+
+
+async def _quota():
+    """Questions left today (MSK day) after counting this one; None = unlimited (admin)."""
+    import tenant
+    if tenant.is_admin():
+        return None
+    day = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+    d = await db.assistant_usage.find_one({"_id": day}) or {}
+    if d.get("n", 0) >= DAILY:
+        return -1
+    await db.assistant_usage.update_one({"_id": day}, {"$inc": {"n": 1}}, upsert=True)
+    return DAILY - d.get("n", 0) - 1
+
+
+async def telegram_reply(chat_id, text):
+    """Built-in assistant (no external AI): answers from the platform's data with charts; history lives in the session tg-<chat_id>."""
+    import telegram_client as tg
+    if not await _paid():
+        return await tg.send_text(chat_id, "Помощник в Telegram доступен по платной подписке FVG Trader. Оформите её на странице «Подписка».")
+    left = await _quota()
+    if left == -1:
+        return await tg.send_text(chat_id, f"Лимит {DAILY} вопросов на сегодня исчерпан. Счётчик обнулится в полночь по Москве.")
     sid = f"tg-{chat_id}"
     if await db.assistant_sessions.find_one({"id": sid}):
         await db.assistant_sessions.update_one({"id": sid}, {"$set": {"updated_at": now_iso()}})
     else:
         await db.assistant_sessions.insert_one({"id": sid, "title": "Telegram-чат", "channel": "telegram", "created_at": now_iso(), "updated_at": now_iso()})
+    await _answer(chat_id, sid, text, left)
+
+
+async def _answer(chat_id, sid, text, left):
+    import aicharts
+    import telegram_client as tg
+    import tgbrain
+    await db.assistant_messages.insert_one({"session_id": sid, "role": "user", "text": text, "page": "telegram", "at": now_iso()})
     try:
-        await tg._call("sendChatAction", {"chat_id": chat_id, "action": "typing"})
-        out = "".join([x async for x in stream(sid, text, "telegram")])
+        body, specs = await tgbrain.answer(text)
     except Exception as e:  # noqa: BLE001
         log.exception("telegram assistant")
-        return await tg.send_text(chat_id, f"Помощник временно недоступен: {html.escape(str(e)[:150])}")
-    for part in _parts(_tg_html(out)):
+        return await tg.send_text(chat_id, f"Не получилось собрать ответ: {html.escape(str(e)[:150])}")
+    await db.assistant_messages.insert_one({"session_id": sid, "role": "assistant", "text": re.sub(r"<[^>]+>", "", body), "page": "telegram", "at": now_iso()})
+    if left is not None and left <= 5:
+        body += f"\n\n<i>Осталось вопросов сегодня: {left}</i>"
+    for part in _parts(body):
         await tg.send_text(chat_id, part)
+    for s in specs:
+        try:
+            await tg.send_photo(chat_id, await aicharts.render(s), caption=html.escape(str(s.get("title") or s.get("symbol") or "")[:200]))
+        except Exception as e:  # noqa: BLE001
+            log.warning("assistant chart %s: %s", s.get("type"), e)
+            await tg.send_text(chat_id, f"Не получилось построить график «{html.escape(str(s.get('title') or s.get('symbol') or s.get('type'))[:60])}»: {html.escape(str(e)[:150])}")

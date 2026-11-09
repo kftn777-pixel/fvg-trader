@@ -1,6 +1,7 @@
 import { Bar, BarChart, CartesianGrid, LabelList, Legend, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Scissors, TrendingUp } from "lucide-react";
 import { RValue } from "@/components/Primitives";
+import { ChartBox } from "@/components/ChartBox";
 
 export const COLORS = { S1: "#3b82f6", S2: "#22c55e", S3: "#eab308", "R-A": "#a855f7", "R-C": "#f97316", BO: "#06b6d4", MAN: "#94a3b8" };
 const col = (k) => COLORS[k] || "#64748b";
@@ -46,7 +47,7 @@ const Tip = ({ active, payload, label }) => {
 };
 
 export const DrillChart = ({ chart, keys }) => (
-  <div data-testid="tag-drill-chart" className="h-80">
+  <ChartBox testId="tag-drill-chart" className="h-80" title="Результат по стратегиям">
     <ResponsiveContainer width="100%" height="100%">
       <BarChart data={chart} stackOffset="sign" margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
         <CartesianGrid stroke="#1a1a1a" vertical={false} />
@@ -62,7 +63,7 @@ export const DrillChart = ({ chart, keys }) => (
         ))}
       </BarChart>
     </ResponsiveContainer>
-  </div>
+  </ChartBox>
 );
 
 const part = (x) => (x.part === 1 ? "всю позицию" : `${x.part * 100}% позиции`);

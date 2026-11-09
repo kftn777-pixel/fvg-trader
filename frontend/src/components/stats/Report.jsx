@@ -1,20 +1,21 @@
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { STRATEGY_NAMES, PHASE_RU } from "@/lib/api";
 import { Panel, Metric, LowSample } from "@/components/Primitives";
+import { ChartBox } from "@/components/ChartBox";
 
 export const Equity = ({ data, testId }) => (
-  <div data-testid={testId} className="h-64">
+  <ChartBox testId={testId} className="h-64" title="Кривая капитала, R">
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data.map((d, i) => ({ ...d, i: i + 1 }))} margin={{ left: -10, right: 8, top: 8 }}>
         <CartesianGrid stroke="#1a1a1a" vertical={false} />
-        <XAxis dataKey="i" stroke="#525252" fontSize={10} tickLine={false} />
+        <XAxis dataKey="i" stroke="#525252" fontSize={10} tickLine={false} minTickGap={24} />
         <YAxis stroke="#525252" fontSize={10} tickLine={false} unit="R" />
         <Tooltip contentStyle={{ background: "#111111", border: "1px solid #262626", fontFamily: "JetBrains Mono", fontSize: 12 }}
           labelFormatter={(i) => `Сделка #${i}`} formatter={(v, n, p) => [`${v}R · ${p.payload.t}`, "Капитал"]} />
         <Area type="monotone" dataKey="equity" stroke="#3b82f6" fill="#3b82f633" strokeWidth={1.5} isAnimationActive={false} />
       </AreaChart>
     </ResponsiveContainer>
-  </div>
+  </ChartBox>
 );
 
 export const Slice = ({ title, data, label = (k) => k, testId }) => (

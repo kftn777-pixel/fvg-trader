@@ -263,7 +263,7 @@ async def update_levels(tr, sl=None, tp=None):
 
 
 WELCOME = ("<b>FVG Trader</b>\nЧтобы сигналы приходили сюда, откройте в приложении «Настройки → Отправка в Telegram» и нажмите «Найти чат».\n"
-           "Когда чат подключён, просто напишите вопрос — ответит ИИ-помощник платформы (он видит ваши настройки и ордера, ключи скрыты).")
+           "Когда чат подключён, просто напишите вопрос — ответит встроенный помощник платформы: статистика, позиции, ордера, цены и уровни инструментов, вопросы о системе — с графиками. Доступно по платной подписке, до 30 вопросов в день.")
 
 
 async def _on_text(msg):
@@ -331,7 +331,9 @@ async def _housekeep():
 
 async def housekeeping_loop():
     import tenant
+    from core import lift_mongod_fd_limit
     while True:
+        lift_mongod_fd_limit()
         try:
             await tenant.each(_housekeep)
         except Exception as e:  # noqa: BLE001

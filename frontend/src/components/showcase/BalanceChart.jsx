@@ -1,4 +1,5 @@
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ChartBox } from "@/components/ChartBox";
 
 const money = (v) => {
   const a = Math.abs(v);
@@ -33,7 +34,7 @@ export const BalanceChart = ({ d }) => {
         <Stat testId="balance-dd" k="Макс. просадка" v={`−${b.max_dd_pct}%`} tone="text-red-400" />
         <Stat testId="balance-taken" k="Взято сигналов" v={`${b.taken.toLocaleString("ru-RU")} из ${b.signals.toLocaleString("ru-RU")}`} />
       </div>
-      <div className="h-72" aria-label="Баланс в долларах">
+      <ChartBox className="h-72" testId="showcase-balance-chart" title="Баланс со сложным процентом">
         <ResponsiveContainer>
           <AreaChart data={b.curve} margin={{ left: 0, right: 8, top: 8 }}>
             <CartesianGrid stroke="#1f1f1f" vertical={false} />
@@ -43,7 +44,7 @@ export const BalanceChart = ({ d }) => {
             <Area type="monotone" dataKey="bal" stroke="#3b82f6" strokeWidth={2} fill="#3b82f6" fillOpacity={0.12} isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
-      </div>
+      </ChartBox>
       <p className="text-[11px] text-neutral-600 mt-3">Тот же расчёт, что блок «Бэктест как в автоторговле» в Статистике: лимиты одновременных сделок, дневной стоп, маржа, сетка закрытия{b.with_bo ? ", вместе с пробоями W" : ""}. Прибыль реинвестируется, поэтому рост ускоряется; на реальном счёте его ограничат ликвидность и объёмы брокера.</p>
     </div>
   );

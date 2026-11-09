@@ -2,7 +2,7 @@
 Walk-forward 70/30 on backtest simulation; per-strategy packages with apply / rollback."""
 import asyncio
 import logging
-from concurrent.futures import ProcessPoolExecutor
+import heavy
 from core import db, get_settings, save_settings, new_id, now_iso, MIN_SAMPLE, STRATEGIES, STRATEGY_NAMES
 from candles import get_candles
 from engine import engine_params
@@ -37,7 +37,7 @@ def _variants():
 
 def _run_all(data, P0, cancel, variants):
     out = []
-    with ProcessPoolExecutor(max_workers=4, initializer=si._init, initargs=(data,)) as pool:
+    with heavy.pool(4, si._init, (data,)) as pool:
         for v in variants:
             P = {**P0, "blocked": [], "stop": {st: v for st in STRATEGIES}, "stop_pair": {}}
             out.append([t for part in pool.map(si._sim, [(s, P, cancel) for s in data]) for t in part])

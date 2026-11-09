@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { EnginePanel } from "@/components/EnginePanel";
 import { TpCapPanel } from "@/components/TpCapPanel";
 import { DataSyncPanel } from "@/components/DataSyncPanel";
+import { TwinPanel } from "@/components/sync/TwinPanel";
 import { OwnBot } from "@/components/settings/OwnBot";
 import { Mt5Feed } from "@/components/settings/Mt5Feed";
 import { PureMode } from "@/components/presets/PureMode";
@@ -145,6 +146,7 @@ export default function Settings() {
         {report && <pre data-testid="report-preview" className="bg-[#0a0a0a] border border-[#262626] p-3 text-xs whitespace-pre-wrap text-neutral-300" dangerouslySetInnerHTML={{ __html: report }} />}
       </Panel>
 
+      <TwinPanel />
       <DataSyncPanel />
       <Panel title="Данные" testId="settings-data-panel">
         <div className="flex flex-wrap gap-2">

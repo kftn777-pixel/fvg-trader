@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle, Shield, Trophy, Layers, Compass, ScrollText } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
@@ -78,7 +78,9 @@ export const Layout = () => {
       <ServerStats /><PauseButton /><UserMenu /><GuestLoginButton />
     </div>
     <main className="px-4 sm:px-6 py-6 pb-28 max-w-[1680px] mx-auto">
-      <Outlet />
+      <Suspense fallback={<div className="font-mono text-xs text-neutral-500 animate-pulse" data-testid="page-loading">загрузка…</div>}>
+        <Outlet />
+      </Suspense>
     </main>
     <AssistantWidget />
     <AuthDialog />

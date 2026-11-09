@@ -4,7 +4,7 @@ import hashlib
 import logging
 import time
 from bisect import bisect_left, bisect_right
-from concurrent.futures import ProcessPoolExecutor
+import heavy
 from datetime import datetime, timezone
 from core import db, get_settings, save_settings, now_iso, PAIRS, PHASE_NAMES
 from candles import get_candles
@@ -535,7 +535,7 @@ async def backfill(sym, h4, d, w, P, bars=84):
     import bo_rules
     cfg = await config()
     E = entry_params(cfg)
-    with ProcessPoolExecutor(max_workers=1) as pool:
+    with heavy.pool(1) as pool:
         evs = await asyncio.get_running_loop().run_in_executor(pool, _history, sym, h4, d, w, E, bars, bo_rules.active(cfg, sym))
     import execcost
     ctx = await execcost.context([sym])
@@ -860,7 +860,7 @@ async def compare_thresholds(values=(0.0, 0.1, 0.2, 0.3, 0.5), bars=3000):
         _state["thr_total"] = len(cfg["symbols"])
         res = {v: [] for v in values}
         loop = asyncio.get_running_loop()
-        with ProcessPoolExecutor(max_workers=2) as pool:
+        with heavy.pool(2) as pool:
             for sym in cfg["symbols"]:
                 try:
                     h4, d, w = await _candles(sym, bars + 100)

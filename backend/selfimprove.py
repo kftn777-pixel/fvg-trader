@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
+import heavy
 from core import db, get_settings, save_settings, new_id, now_iso, MIN_SAMPLE
 from candles import get_candles
 from engine import engine_params
@@ -61,7 +61,7 @@ def _blocking(trades, split, current):
 
 
 def _optimize(data, P0, cancel):
-    with ProcessPoolExecutor(max_workers=3, initializer=_init, initargs=(data,)) as pool:
+    with heavy.pool(3, _init, (data,)) as pool:
         def run(P):
             res = [t for part in pool.map(_sim, [(s, {**P, "blocked": []}, cancel) for s in data]) for t in part]
             _state["done"] += 1

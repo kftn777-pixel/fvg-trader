@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import mplfinance as mpf  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
+from matplotlib.text import Annotation  # noqa: E402
 from core import PHASE_NAMES, STRATEGY_NAMES  # noqa: E402
 from cbrates import align  # noqa: E402
 from bankrates import align_bank  # noqa: E402
@@ -179,10 +180,73 @@ def _near_levels(zone_sets, price):
 
 
 def _png(fig, dpi=110):
+    declutter(fig)
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi, facecolor=BG, bbox_inches="tight")
+    fig.savefig(buf, format="png", dpi=dpi, facecolor=fig.get_facecolor(), bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
+
+
+def _box(t, r, pad=3):
+    b = t.get_window_extent(r)
+    return (b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad)
+
+
+def _hit(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _shift(ax, t, dy):
+    if isinstance(t, Annotation) and t.anncoords in ("offset points", "offset pixels"):
+        x, y = t.xyann
+        t.xyann = (x, y + (dy * 72 / ax.figure.dpi if t.anncoords == "offset points" else dy))
+        return
+    if isinstance(t, Annotation):
+        x, y = t.xyann
+    else:
+        x, y = t.get_position()
+    px, py = ax.transData.transform((x, y))
+    ny = ax.transData.inverted().transform((px, py + dy))[1]
+    if isinstance(t, Annotation):
+        t.xyann = (x, ny)
+    else:
+        t.set_position((x, ny))
+
+
+def declutter(fig):
+    """Moves overlapping labels apart vertically so none covers another; annotation arrows keep pointing at their spot."""
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    for ax in fig.axes:
+        items = [t for t in ax.texts if t.get_visible() and t.get_text().strip() and t.get_transform() is not ax.transAxes]
+        if len(items) < 2:
+            continue
+        ab = ax.get_window_extent(r)
+        placed = []
+        for t in sorted(items, key=lambda t: 0 if isinstance(t, Annotation) else 1):
+            x0, y0 = t.get_position()
+            for _ in range(30):
+                bb = _box(t, r)
+                hit = next((p for p in placed if _hit(bb, p)), None)
+                if not hit:
+                    break
+                up = (bb[1] + bb[3]) / 2 >= (hit[1] + hit[3]) / 2
+                dy = (hit[3] - bb[1] + 1) if up else -(bb[3] - hit[1] + 1)
+                if (bb[3] + dy > ab.y1) if dy > 0 else (bb[1] + dy < ab.y0):
+                    dy = -(bb[3] - hit[1] + 1) if dy > 0 else (hit[3] - bb[1] + 1)
+                _shift(ax, t, dy)
+            placed.append(_box(t, r))
+            _leader(ax, t, x0, y0)
+
+
+def _leader(ax, t, x0, y0):
+    """Thin line from a moved label back to the spot it describes."""
+    if isinstance(t, Annotation) or t.get_transform() != ax.transData:
+        return
+    x1, y1 = t.get_position()
+    if abs(ax.transData.transform((x1, y1))[1] - ax.transData.transform((x0, y0))[1]) > 4:
+        ax.annotate("", xy=(x0, y0), xytext=(x1, y1), zorder=t.get_zorder() - 0.1,
+                    arrowprops={"arrowstyle": "-", "color": t.get_color(), "lw": 0.7, "alpha": 0.8, "shrinkA": 0, "shrinkB": 0})
 
 
 def _hline(ax, n, price, color, text, ls="--", right=False):

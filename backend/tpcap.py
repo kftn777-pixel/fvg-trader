@@ -3,7 +3,7 @@
 the first 70% (train) and the last 30% (test) of trades; otherwise switches the cap off."""
 import asyncio
 import logging
-from concurrent.futures import ProcessPoolExecutor
+import heavy
 from core import db, get_settings, save_settings, now_iso, STRATEGIES, STRATEGY_NAMES
 from candles import get_candles
 from engine import engine_params, RANGE
@@ -36,7 +36,7 @@ def risk(rs):
 
 def _sim_all(data, P0, cancel):
     out = []
-    with ProcessPoolExecutor(max_workers=4, initializer=si._init, initargs=(data,)) as pool:
+    with heavy.pool(4, si._init, (data,)) as pool:
         for c in [None] + CAPS:
             P = {**P0, "enabled": {st: st in RANGE for st in STRATEGIES}, "range_tp_cap": {st: c for st in RANGE}}
             out.append([t for part in pool.map(si._sim, [(s, P, cancel) for s in data]) for t in part])

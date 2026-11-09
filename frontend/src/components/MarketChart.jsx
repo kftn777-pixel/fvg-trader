@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { api, errMsg, COLORS, PHASE_RU } from "@/lib/api";
 import { PositionBoxes, hitBox } from "@/components/PositionBoxes";
 import { TradeMenu, PositionSettings } from "@/components/TradeMenu";
+import { PriceLabels, MarkLabels, placeMarks } from "@/components/chart/PriceLabels";
+import { ChartBox } from "@/components/ChartBox";
 
 const firstIdx = (candles, t) => {
   let lo = 0, hi = candles.length;
@@ -66,9 +68,14 @@ const useChartData = (symbol, tf) => {
   return { data, err };
 };
 
+// names of the lines go to <PriceLabels> (spread apart), the axis keeps only the price
 const drawLevels = (series, data, trade, extraMarkers = []) => {
-  const line = (price, color, title, style = LineStyle.Solid) =>
-    price != null && series.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: style, axisLabelVisible: true });
+  const out = [];
+  const line = (price, color, text, style = LineStyle.Solid) => {
+    if (price == null) return;
+    series.createPriceLine({ price, color, title: "", lineWidth: 1, lineStyle: style, axisLabelVisible: true });
+    out.push({ price, color, text });
+  };
   line(data.frac_up, COLORS.frac, "W фрактал ↑", LineStyle.Dotted);
   line(data.frac_down, COLORS.frac, "W фрактал ↓", LineStyle.Dotted);
   const ll = data.last_low;
@@ -86,6 +93,7 @@ const drawLevels = (series, data, trade, extraMarkers = []) => {
     color: f.swept ? "#a855f766" : COLORS.frac, shape: f.kind === "high" ? "arrowDown" : "arrowUp",
   }));
   series.setMarkers([...fr, ...extraMarkers].sort((a, b) => a.time - b.time));
+  return out;
 };
 
 const TFS = [["W", "W1"], ["D", "D1"], ["H4", "H4"]];
@@ -125,7 +133,7 @@ const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, stra
   </div>
 );
 
-export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420, testId = "market-chart", onOpenTrade }) => {
+const MarketChartView = ({ symbol, tf: initialTf = "H4", trade, height = 420, testId = "market-chart", onOpenTrade }) => {
   const ref = useRef(null);
   const [tf, setTf] = useState(initialTf);
   const [showH4, setShowH4State] = useState(() => localStorage.getItem("fvg.showH4") !== "0");
@@ -151,6 +159,9 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   const [tradeBoxes, setTradeBoxes] = useState([]);
   const [boxes, setBoxes] = useState([]);
   const [inset, setInset] = useState({ r: 60, b: 28 });
+  const [lineLabels, setLineLabels] = useState([]);
+  const [marks, setMarks] = useState([]);
+  const [plot, setPlot] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
     if (!data || !ref.current) return undefined;
@@ -174,7 +185,8 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     chartRef.current = chart;
     if (data.candles.length < 150) chart.timeScale().fitContent();
     const geo = showTrades ? tradeGeometry(trades, data.candles) : [];
-    drawLevels(series, data, trade, tradeMarkers(geo, data.candles));
+    const tms = tradeMarkers(geo, data.candles);
+    const levels = drawLevels(series, data, trade, tms.map(({ text, ...m }) => m));
     const line = (pts, opts) => {
       const l = chart.addLineSeries({ priceLineVisible: false, crosshairMarkerVisible: false, lastValueVisible: true, ...opts });
       l.setData(pts);
@@ -196,8 +208,15 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
       const ps = chart.priceScale("right").width();
       const plotW = ref.current.clientWidth - ps;
       setInset({ r: ps, b: ts.height() });
+      setPlot({ w: plotW, h: ref.current.clientHeight - ts.height() });
       const X = (i) => ts.logicalToCoordinate(Math.max(i, 0));
       const Y = (p) => (p == null ? null : series.priceToCoordinate(p));
+      setLineLabels(levels.map((l) => ({ y: Y(l.price), text: l.text, color: l.color })));
+      setMarks(placeMarks(tms.map((m) => {
+        const c = data.candles[firstIdx(data.candles, m.time)], x = ts.timeToCoordinate(m.time), above = m.position === "aboveBar";
+        const y = c ? Y(above ? c.high : c.low) : null;
+        return x == null || y == null || x < 0 || x > plotW ? null : { x, y, above, text: m.text, color: m.color };
+      }).filter(Boolean)));
       setTradeBoxes(geo.map(({ tr, ie, ix }, k) => {
         const x1 = ie < 0 ? 0 : X(ie);
         const x2 = X(Math.max(ix, ie + 1));
@@ -282,6 +301,9 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
   }, [data, tf]);
   const shownBoxes = drag ? tradeBoxes.map((b) => (b.tr.id === drag.tr.id
     ? { ...b, [drag.kind === "sl" ? "ysl" : "ytp"]: drag.y, tr: { ...b.tr, [drag.kind]: drag.price } } : b)) : tradeBoxes;
+  const shownZones = boxes.filter((b) => showH4 || b.label !== "H4");
+  const zoneLabels = shownZones.filter((b) => b.top + b.height > 0 && b.top < plot.h)
+    .map((b) => ({ y: Math.max(b.top, 0) + 7, text: `${b.label} FVG${b.partial ? " · ост." : ""}`, color: b.color }));
   const onMouseMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const b = hitBox(tradeBoxes, e.clientX - rect.left, e.clientY - rect.top);
@@ -328,11 +350,11 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
             <line key={`tl${b.key}`} data-testid="trade-link-line" x1={b.xe} y1={b.ye} x2={b.x2} y2={b.yx} stroke={rColor(b.r)} strokeWidth="1.2" strokeDasharray="3 3" />
           ))}
         </svg>
-        {boxes.filter((b) => showH4 || b.label !== "H4").map((b) => (
-          <div key={b.key} style={{ left: b.left, top: b.top, width: b.width, height: b.height, background: `${b.color}26`, borderTop: `1px solid ${b.color}99`, borderBottom: `1px solid ${b.color}99` }} className="absolute">
-            <span className="absolute right-1 top-0 font-mono text-[9px]" style={{ color: b.color }}>{b.label} FVG{b.partial ? " · ост." : ""}</span>
-          </div>
+        {shownZones.map((b) => (
+          <div key={b.key} style={{ left: b.left, top: b.top, width: b.width, height: b.height, background: `${b.color}26`, borderTop: `1px solid ${b.color}99`, borderBottom: `1px solid ${b.color}99` }} className="absolute" />
         ))}
+        {plot.w > 0 && <MarkLabels marks={marks} width={plot.w} height={plot.h} testId={`${testId}-marks`} />}
+        {plot.w > 0 && <PriceLabels labels={[...lineLabels, ...zoneLabels]} width={plot.w} height={plot.h} testId={`${testId}-labels`} />}
       </div>
       {data && (
         <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 640 }}>
@@ -367,3 +389,10 @@ export const MarketChart = ({ symbol, tf: initialTf = "H4", trade, height = 420,
     </div>
   );
 };
+
+/** Terminal chart with a «на весь экран» button; in full screen it takes the whole window height. */
+export const MarketChart = (props) => (
+  <ChartBox testId={`${props.testId || "market-chart"}-box`} title={`${props.symbol} · график`}>
+    {(full, fh) => <MarketChartView {...props} height={full ? fh : props.height || 420} />}
+  </ChartBox>
+);

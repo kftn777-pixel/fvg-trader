@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Panel, Metric } from "@/components/Primitives";
 import { MarginBlock } from "@/components/stats/MarginBlock";
+import { ChartBox } from "@/components/ChartBox";
 
 const money = (x) => `${Number(x).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
 const sg = (x) => `${x > 0 ? "+" : ""}${x}R`;
@@ -19,7 +20,7 @@ const Rules = ({ r }) => (
 );
 
 const Curve = ({ data }) => (
-  <div className="h-56" data-testid="atsim-curve">
+  <ChartBox className="h-56" testId="atsim-curve" title="Бэктест как в автоторговле · депозит">
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data} margin={{ left: 10, right: 8, top: 8 }}>
         <CartesianGrid stroke="#1a1a1a" vertical={false} />
@@ -30,7 +31,7 @@ const Curve = ({ data }) => (
         <Area type="monotone" dataKey="bal" stroke="#22c55e" fill="#22c55e22" strokeWidth={1.5} isAnimationActive={false} />
       </AreaChart>
     </ResponsiveContainer>
-  </div>
+  </ChartBox>
 );
 
 const Reasons = ({ d }) => (

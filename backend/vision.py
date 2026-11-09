@@ -4,7 +4,7 @@ Reports out-of-sample effect per pair, tags live signals, blocks only confident 
 import asyncio
 import logging
 from bisect import bisect_right
-from concurrent.futures import ProcessPoolExecutor
+import heavy
 from datetime import datetime
 import io
 import numpy as np
@@ -210,7 +210,7 @@ async def train(kind=None, trigger="manual"):
         _state["stage"] = f"свечи ({len(syms)} инструментов)"
         data = await _candles(syms)
         _state["stage"] = f"снимки с зонами FVG/фракталов, предобучение на каждой {STEP}-й свече H4 и дообучение на сделках (10–20 мин)"
-        with ProcessPoolExecutor(max_workers=1) as pool:
+        with heavy.pool(1) as pool:
             res = await asyncio.get_running_loop().run_in_executor(pool, _job, samples, data)
         if not res:
             return None
@@ -512,7 +512,7 @@ async def train_resnet(trigger="manual", retrain=True):
         data = await _candles(syms)
         _state["stage"] = "снимки 224×224 и обучение ResNet-18 (20–40 мин)" if retrain else "пересчёт прогнозов ResNet-18 (≈5–10 мин)"
         mid = new_id()
-        with ProcessPoolExecutor(max_workers=1) as pool:
+        with heavy.pool(1) as pool:
             res = await asyncio.get_running_loop().run_in_executor(pool, _job_resnet, samples, data, mid, retrain)
         if not res:
             return None
@@ -657,7 +657,7 @@ async def tag_backtest():
         _bt["stage"] = f"свечи для фото-анализа ({len(syms)} инструментов)"
         data = await _candles(syms)
         _bt["stage"] = f"фото-анализ ИИ: {len(rows)} сделок ({ARCHS[a]}, ≈{max(1, len(rows) // (1500 if a == 'resnet' else 20000))} мин)"
-        with ProcessPoolExecutor(max_workers=1) as pool:
+        with heavy.pool(1) as pool:
             ps = await asyncio.get_running_loop().run_in_executor(pool, _job_tag, rows, data, a, None if a == "resnet" else prm)
         lv, split = await levels("main"), doc.get("split_t") or 0
         from pymongo import UpdateOne
