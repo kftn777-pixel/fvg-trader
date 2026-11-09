@@ -1,5 +1,6 @@
 """Public results showcase = the admin's «Статистика» with «Как в автоторговле», tab for tab (Все / Бэктест / Форвард): the same trades
 (atsim.as_view), the same totals and portfolio R curve; the $ balance is the same «Бэктест как в автоторговле» block (atsim.run)."""
+import asyncio
 import statistics
 import time
 from collections import defaultdict
@@ -17,6 +18,7 @@ router = APIRouter(prefix="/api")
 RISK_PCT = 1.0
 TTL = 15
 _cache = {}
+_lock = asyncio.Lock()
 GROUP_RU = {"forex": "Форекс", "indices": "Индексы", "stocks": "Акции США", "commodities": "Товары"}
 PROJ = {"_id": 0, "id": 1, "source": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1}
 
@@ -115,9 +117,10 @@ async def build(source="all"):
 @router.get("/showcase")
 async def showcase(source: Literal["all", "backtest", "live"] = "all"):
     import atsim
-    with tenant.as_user(await tenant.admin_user()):
-        key = id(await atsim.run()) if source != "live" else None
-    c = _cache.get(source)
-    if not c or c["key"] != key or time.time() - c["at"] > TTL:
-        c = _cache[source] = {"res": await build(source), "at": time.time(), "key": key}
+    async with _lock:
+        with tenant.as_user(await tenant.admin_user()):
+            key = id(await atsim.run()) if source != "live" else None
+        c = _cache.get(source)
+        if not c or c["key"] != key or time.time() - c["at"] > TTL:
+            c = _cache[source] = {"res": await build(source), "at": time.time(), "key": key}
     return c["res"]

@@ -19,10 +19,20 @@ const Filter = ({ value, onChange, options, placeholder, testId }) => (
   </Select>
 );
 
+const SOURCES = [["live", "Живые"], ["backtest", "Бэктест"], ["demo", "Демо"]];
+const SourceTabs = ({ value, onChange }) => (
+  <div className="flex border border-[#262626] h-9" data-testid="journal-source-tabs">
+    {SOURCES.map(([k, l]) => (
+      <button key={k} data-testid={`journal-source-${k}`} onClick={() => onChange(k)}
+        className={`px-4 text-xs transition-colors duration-150 ${value === k ? "bg-[#3b82f6] text-white" : "text-neutral-400 hover:text-white"}`}>{l}</button>
+    ))}
+  </div>
+);
+
 export default function Journal() {
   const [rows, setRows] = useState([]);
   const [pairs, setPairs] = useState([]);
-  const [f, setF] = useState({ symbol: "", strategy: "", status: "", source: "" });
+  const [f, setF] = useState(() => ({ symbol: "", strategy: "", status: "", source: localStorage.getItem("journal_source") || "live" }));
   const [sp, setSp] = useSearchParams();
   const [openId, setOpenId] = useState(sp.get("trade"));
   const [boId, setBoId] = useState(null);
@@ -44,8 +54,8 @@ export default function Journal() {
         <Filter testId="filter-symbol" value={f.symbol} onChange={set("symbol")} placeholder="Пара" options={pairs.map((p) => [p, p])} />
         <Filter testId="filter-strategy" value={f.strategy} onChange={set("strategy")} placeholder="Стратегия" options={[...STRATEGIES.map((s) => [s, STRATEGY_NAMES[s]]), ["BO", "Пробой W"]]} />
         <Filter testId="filter-status" value={f.status} onChange={set("status")} placeholder="Статус" options={Object.entries(STATUS_RU)} />
-        <Filter testId="filter-source" value={f.source} onChange={set("source")} placeholder="Источник" options={[["live", "live"], ["backtest", "backtest"], ["demo", "demo"]]} />
-        <CompoundToggle onChange={load} />
+        <SourceTabs value={f.source} onChange={(v) => { localStorage.setItem("journal_source", v); set("source")(v); }} />
+        <CompoundToggle onChange={load} source={f.source} />
         <span className="ml-auto self-center font-mono text-xs text-neutral-500" data-testid="journal-count">{rows.length} записей</span>
       </div>
       <Panel testId="journal-table-panel" className="!p-0">

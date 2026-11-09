@@ -426,3 +426,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## 2026-11 — Витрина = Статистика «Как в автоторговле» (self-tested curl + screenshots)
 - showcase.py: admin cabinet atsim.run(): backtest engine trades minus excluded_main, R from grid_r/guard_r (= /api/stats?source=backtest&as_auto=true), cut at first live setup; then live (forward) trades. Curve keys r_bt / r_fwd; basis {fwd_start, n_fwd, n_bt, fwd_r}.
 - New balance block: atsim compounding $ curve (deposit, risk %, incl. W breakouts) up to forward start, then forward trades compounded at risk %; log-scale chart (components/showcase/BalanceChart.jsx), ReferenceLine «форвард».
+
+
+## 2026-11 — Explain / Pure mode / Day history (iteration 55 passed) + Showcase tabs = Statistics
+- explain.py/explain_rules.py (/api/explain/system, /api/explain/trade/{main|bo}/{id}; BO without trade → 404), About.jsx (/about «Описание»), TradeExplain in drawers.
+- puremode.py (/api/pure GET/POST {on}) — disables all overlays, restores exact copy; dayhist.py (/api/settings-days, POST /{day}/rollback → now re-runs backtest; backup release name has time).
+- Showcase REPLACED: GET /api/showcase?source=all|backtest|live == /api/stats?source=..&as_auto=true (shared atsim.as_view), balance == /api/atsim (null on live). Cache keyed by atsim result id + 15 s TTL, asyncio lock. UI tabs showcase-source-*; stale-response guard; month ticks for short periods.
+- Journal: source tabs Живые/Бэктест/Демо (journal-source-*, default live, localStorage) — no mixing live and backtest $; CompoundToggle basis text per tab.
+- Production (https://quantumtrade.app) redeployed BEFORE showcase tabs/journal tabs → needs another redeploy.

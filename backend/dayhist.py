@@ -111,7 +111,7 @@ async def rollback(day):
     snap = d["snap"]
     backup = None
     try:
-        backup = (await presets.create(f"Перед откатом на {datetime.fromisoformat(day).strftime('%d.%m.%Y')}"))["id"]
+        backup = (await presets.create(f"Перед откатом на {datetime.fromisoformat(day).strftime('%d.%m.%Y')} · {datetime.now(presets.at.MSK).strftime('%d.%m %H:%M')}"))["id"]
     except ValueError:
         backup = None
     before = await _snap()
@@ -124,4 +124,6 @@ async def rollback(day):
     await capture("rollback")
     ch = presets.diff(*_pair(before, after))
     stale = presets.stale(before, after) or []
-    return {"day": day, "changed": len(ch), "backup": bool(backup), "rerun": bool(stale), "stale": stale}
+    if ch:
+        await puremode._rerun(before.get("breakout") != after.get("breakout"))
+    return {"day": day, "changed": len(ch), "backup": bool(backup), "rerun": bool(ch), "stale": stale}

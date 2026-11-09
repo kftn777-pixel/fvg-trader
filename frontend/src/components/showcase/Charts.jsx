@@ -27,11 +27,20 @@ export const HeroKpis = ({ d }) => (
 const tip = { contentStyle: { background: "#111", border: "1px solid #262626", fontFamily: "JetBrains Mono", fontSize: 12 }, labelStyle: { color: "#a3a3a3" } };
 
 const yearTicks = (curve) => {
+  const a = curve[0].ts, b = curve[curve.length - 1].ts;
+  if (b - a < 400 * 864e5) {
+    const d = new Date(a), out = [];
+    for (let m = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)); m.getTime() <= b; m = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth() + 1, 1))) out.push(m.getTime());
+    return out;
+  }
   const y0 = Number(curve[0].t.slice(0, 4)) + 1;
   const y1 = Number(curve[curve.length - 1].t.slice(0, 4));
   return Array.from({ length: Math.max(y1 - y0 + 1, 0) }, (_, i) => Date.UTC(y0 + i, 0, 1));
 };
-const yearOf = (ts) => new Date(ts).getUTCFullYear();
+const yearOf = (ts) => {
+  const d = new Date(ts);
+  return d.getUTCMonth() ? `${String(d.getUTCMonth() + 1).padStart(2, "0")}.${String(d.getUTCFullYear()).slice(2)}` : d.getUTCFullYear();
+};
 
 export const EquityChart = ({ d }) => (
   <div className="lg:col-span-2 bg-[#111111] border border-[#262626] p-5 flex flex-col" data-testid="showcase-equity">

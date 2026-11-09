@@ -43,7 +43,7 @@ export const DayHistory = ({ reload, onDone }) => {
     setAsk(null);
     try {
       const r = (await api.post(`/settings-days/${x.day}/rollback`)).data;
-      toast.success(`Настройки откатены на ${dd(x.day)}`, { description: `${r.changed} изменений${r.backup ? " · прежние сохранены в «Наборах»" : ""}${r.rerun ? " · нужен пересчёт бэктеста" : ""}` });
+      toast.success(`Настройки откатены на ${dd(x.day)}`, { description: `${r.changed} изменений${r.backup ? " · прежние сохранены в «Наборах»" : ""}${r.rerun ? " · бэктест пересчитывается (≈3 мин)" : ""}` });
       load(); onDone?.();
     } catch (e) { toast.error(errMsg(e)); }
   };

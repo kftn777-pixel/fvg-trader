@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 
 const usd = (v) => `${Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 0 })} $`;
 
-export const CompoundToggle = ({ onChange }) => {
+export const CompoundToggle = ({ onChange, source }) => {
   const [b, setB] = useState(null);
   useEffect(() => { api.get("/money/basis").then((r) => setB(r.data)).catch(() => {}); }, []);
   if (!b) return null;
@@ -21,7 +21,7 @@ export const CompoundToggle = ({ onChange }) => {
       <TrendingUp className={`w-3.5 h-3.5 ${b.on ? "text-emerald-400" : "text-neutral-600"}`} />
       <span className="text-xs text-white">$ с ростом баланса</span>
       <span className="text-[11px] font-mono text-neutral-500 whitespace-nowrap" data-testid="journal-compound-basis">
-        {b.on ? `${b.risk_pct}% баланса · живые ${usd(b.live.now)}` : `фикс. ${usd(b.deposit * b.risk_pct / 100)} на сделку`}
+        {b.on ? (source === "backtest" ? `${b.risk_pct}% баланса «Как в автоторговле» (старт ${usd(b.deposit)})` : source === "live" ? `${b.risk_pct}% · ${b.live.src === "mt5" ? "счёт MT5" : "расчётный баланс"} ${usd(b.live.now)}` : `${b.risk_pct}% баланса · живые ${usd(b.live.now)}`) : `фикс. ${usd(b.deposit * b.risk_pct / 100)} на сделку`}
       </span>
     </label>
   );

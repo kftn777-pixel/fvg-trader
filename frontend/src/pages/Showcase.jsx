@@ -44,7 +44,12 @@ const parts = (b) => [b.n_bt && `бэктест ${b.n_bt}`, b.n_fwd && `форв
 export default function Showcase() {
   const [src, setSrc] = useState("all");
   const [d, setD] = useState(null);
-  useEffect(() => { setD(null); api.get("/showcase", { params: { source: src } }).then((r) => setD(r.data)).catch(() => setD({ empty: true })); }, [src]);
+  useEffect(() => {
+    let alive = true;
+    setD(null);
+    api.get("/showcase", { params: { source: src } }).then((r) => alive && setD(r.data)).catch(() => alive && setD({ empty: true }));
+    return () => { alive = false; };
+  }, [src]);
   const head = <Tabs src={src} onSrc={setSrc} />;
   if (!d) return <div className="space-y-6">{head}<div className="font-mono text-xs text-neutral-500 animate-pulse" data-testid="showcase-loading">считаем результаты…</div></div>;
   if (d.empty) return <div className="space-y-6">{head}<p className="text-neutral-500" data-testid="showcase-empty">{src === "live" ? "Сделок форварда пока нет." : "Результаты бэктеста пока не готовы."}</p></div>;

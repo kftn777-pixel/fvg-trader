@@ -1,0 +1,42 @@
+{
+  "summary": "Tested Showcase==Statistics(as_auto) parity (API+UI, all 3 tabs), showcase freshness (deposit & max_open change), /about, trade explain (main + bo, 404/422), Pure mode on/off (exact restore verified via raw Mongo settings diff + breakout config diff), day history list/404/no-op rollback + UI dialogs (cancelled), and regression page loads. Backend 12/12 pytest pass (2 transient failures while background backtest/gridopt was recomputing, passed on rerun). One real frontend bug: Showcase tab race condition shows wrong tab's data.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/explain/trade/bo/{id}", "issue": "For a breakout event without a trade (trade={}), response contains misleading text: 'Продажа лимиткой по —, — UTC.', 'Стоп — ... 0.0 п.', 'Статус: None.', direction null. UI hides the button in this case (BreakoutCard shows ExplainButton only if ev.trade.entry != null) so not user-visible, but API should return a 'no trade' summary or 404/409."},
+      {"endpoint": "POST /api/pure, POST /api/settings-days/{day}/rollback", "issue": "Every toggle/rollback creates a backup release; 'Наборы' now has 3x 'Перед откатом на 09.11.2026' and 2x 'Перед «Чистым движком» 09.11.2…' with identical names - clutter, consider dedupe or time in name for rollback backups."},
+      {"endpoint": "POST /api/settings-days/{day}/rollback", "issue": "Rollback does not re-run the backtest (only returns rerun/stale flags). The previous rollback today left the backtest stale vs settings: before my Pure toggle the showcase/stats showed all n=2221, final $207.35M; after Pure on->off (which re-runs backtest with the SAME restored settings) it became n=2479, final ~$168.6M. Settings are byte-identical (verified), so the shift came from the stale backtest being recomputed. Statistics/Showcase can silently reflect old settings after a rollback until the user presses 'Пересчитать бэктест'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "pages/Showcase.jsx", "issue": "Race condition: useEffect fetches /showcase on each tab change without discarding stale responses. Clicking Бэктест then quickly Форвард -> Форвард tab is highlighted but page shows BACKTEST data (1 736 trades, basis text 'вкладка «Бэктест»', balance block with compound balance instead of showcase-balance-none). Reproduced 2/2 times. Fix: let alive=true; cleanup sets alive=false; only setD if alive (or compare r.data.source === src).", "selector": "[data-testid=showcase-source-live]", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/showcase Форвард tab", "issues": ["Equity chart X axis has no date labels when data spans < 1 year (yearTicks gives no ticks) - add month ticks for short periods", "Negative equity rendered correctly (Y domain down to -24R, not clipped)"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter55_showcase_explain_pure_days.py", "/app/backend/tests/pure_snap.py", "/app/backend/tests/bt_runs_check.py", "/app/test_reports/pytest/iter55.xml"],
+  "action_items": [
+    "HIGH: Fix stale-response race in Showcase.jsx useEffect (ignore responses for a previous src)",
+    "Consider auto re-running backtest (or a clear banner) after day rollback so Statistics/Showcase are not stale vs settings",
+    "Return a proper 'no trade' explanation (or 409) for BO events without a trade in explain.trade('bo')",
+    "Dedupe/rename backup releases created by rollback / pure mode",
+    "Showcase Форвард equity chart: add month ticks for short periods"
+  ],
+  "critical_code_review_comments": [
+    "showcase.py: public unauthenticated endpoint calls atsim.run() on every request to derive cache key id(result); correctness depends on atsim.run returning the same cached object; on atsim cache miss a public request triggers a heavy simulation (several seconds) - potential DoS vector; consider a cheap version/hash key from atsim cache",
+    "showcase.py cache key for source=live is None, so live tab only refreshes by 15s TTL (fine, live trades not affected by atsim)",
+    "puremode.toggle(off) blindly restores saved TOP/AT keys - any edits to those settings made while Pure mode was ON are silently lost; UI should warn",
+    "puremode/_rerun fires backtest + bo.rebuild as fire-and-forget tasks; numbers on Statistics/Showcase change for ~3-4 minutes after each toggle (also gridopt afterwards) - parity checks are transiently inconsistent between consecutive calls during that window",
+    "dayhist.listing() performs _backfill + capture (writes) inside a GET request"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter55_showcase_explain_pure_days.py", "/app/backend/tests/pure_snap.py", "/app/backend/tests/bt_runs_check.py"],
+  "success_rate": {"backend": "100% (12/12, after background recompute settled)", "frontend": "90% (showcase tab race bug)"},
+  "seed_data_creation": "None. Side effects: Pure mode toggled ON then OFF once (settings verified identical to before via raw Mongo diff; breakout config identical); this created release 'Перед «Чистым движком» 09.11.2026 …' and re-ran backtest twice (backtest now reflects current settings). One no-op rollback to 2026-11-09 (current day, changed=0). atsim deposit changed 10000->20000->10000 and autotrade max_open 20->3->20 (restored, verified). Pure mode is OFF.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Statistics route is /stats (not /statistics). Showcase KPIs: kpi-trades/kpi-winrate/kpi-pf, balance-final; stats tiles stat-n/stat-winrate/stat-pf, atsim-final, switch stats-as-auto (data-state). UI parity verified on all 3 tabs (all 2479/29.5%/2.06, bt 1736/25.4%/2.32, live 43/6.1%/0.32; balance 168.6M == atsim 168 648 170 $). After any Pure toggle wait for GET /api/pure bt_running=false (~1.5-3.5 min) before parity checks. Use tests/pure_snap.py <file> to snapshot raw settings for exact-restore diff.",
+  "rca of the issue": "Showcase wrong-tab data: Showcase.jsx line 47 `useEffect(() => { setD(null); api.get(...).then(r => setD(r.data)) }, [src])` has no cancellation; when the earlier request (backtest, slower due to atsim) resolves after the later one (live, fast), it overwrites state. Repro: /showcase -> click Бэктест -> immediately click Форвард -> basis text says «Бэктест», 1 736 trades. Mitigation: cleanup flag in effect or check r.data.source === src."
+}

@@ -348,6 +348,8 @@ async def trade(kind, tid):
         e = await db.breakouts.find_one({"id": tid}, {"_id": 0, "charts": 0})
         if not e:
             raise LookupError("пробой не найден")
+        if (e.get("trade") or {}).get("entry") is None:
+            raise LookupError("по этому пробою сделки не было")
         out = await _bo(e)
     else:
         t = await db.trades.find_one({"id": tid}, {"_id": 0, "grid": 0})
