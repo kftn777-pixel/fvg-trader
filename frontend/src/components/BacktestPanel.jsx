@@ -60,7 +60,7 @@ export const BacktestPanel = ({ onDone, onShow }) => {
         <label className="text-xs text-neutral-400">Свечей H4
           <select data-testid="backtest-bars-select" value={bars} onChange={(e) => setBars(Number(e.target.value))}
             className="ml-2 h-8 bg-[#0a0a0a] border border-[#262626] px-2 font-mono text-xs">
-            {[1500, 3000, 5000].map((b) => <option key={b} value={b}>{b} (~{Math.round((b * 4) / 24 / 30)} мес.)</option>)}
+            {[1500, 3000, 5000].map((b) => <option key={b} value={b}>{`${b} (~${Math.round((b * 4) / 24 / 30)} мес.)`}</option>)}
           </select>
         </label>
         <button data-testid="backtest-run-button" onClick={start} disabled={st?.running}

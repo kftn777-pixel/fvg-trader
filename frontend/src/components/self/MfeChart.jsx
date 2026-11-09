@@ -11,10 +11,10 @@ const Seg = ({ x, color, text, testId }) => (
   </div>
 );
 
-const Row = ({ b, max, i }) => (
+const Row = ({ b, max, i, tall }) => (
   <div data-testid={`mfe-row-${i}`} className="grid grid-cols-[70px_1fr_88px] items-center gap-2">
     <span className="font-mono text-[11px] text-neutral-400 text-right">{b.label}</span>
-    <div className="h-8 relative">
+    <div className={`${tall ? "h-16" : "h-8"} relative`}>
       {b.n > 0 && (
         <div className="h-full flex flex-col gap-px" style={{ width: `${Math.max((b.n / max) * 100, 1.5)}%` }}>
           <div className="flex-1 flex" data-testid={`mfe-row-${i}-strategies`}>
@@ -46,15 +46,17 @@ export const MfeChart = ({ h }) => {
     <div data-testid="mfe-chart" className="space-y-2">
       <div className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">Сколько сделки прошли в плюс до стопа (в R риска) · верх полосы — стратегии, низ — типы активов</div>
       <ChartBox testId="mfe-chart-box" title="Сколько сделки прошли в плюс до стопа">
-        <div className="space-y-1 pr-8">{[...h.buckets].reverse().map((b, i) => <Row key={b.label} b={b} max={max} i={h.buckets.length - 1 - i} />)}</div>
+        {(full) => (<div className="space-y-2 pr-8">
+          <div className="space-y-1">{[...h.buckets].reverse().map((b, i) => <Row key={b.label} b={b} max={max} tall={full} i={h.buckets.length - 1 - i} />)}</div>
+          <div className="grid grid-cols-[70px_1fr_88px] gap-2 text-[10px] font-mono text-neutral-600">
+            <span className="text-right">R ↑</span>
+            <div className="flex justify-between border-t border-[#262626] pt-1"><span>0</span><span>{Math.round(max / 2)}</span><span>{max} сделок →</span></div>
+            <span />
+          </div>
+          <Legend title="Стратегии" items={[...strats]} colors={COLORS} />
+          <Legend title="Активы" items={[...kinds]} colors={KIND_COLORS} />
+        </div>)}
       </ChartBox>
-      <div className="grid grid-cols-[70px_1fr_88px] gap-2 text-[10px] font-mono text-neutral-600">
-        <span className="text-right">R ↑</span>
-        <div className="flex justify-between border-t border-[#262626] pt-1"><span>0</span><span>{Math.round(max / 2)}</span><span>{max} сделок →</span></div>
-        <span />
-      </div>
-      <Legend title="Стратегии" items={[...strats]} colors={COLORS} />
-      <Legend title="Активы" items={[...kinds]} colors={KIND_COLORS} />
       {h.missing > 0 && <p className="text-[11px] text-neutral-600">Без данных о ходе в плюс: {h.missing} сделок.</p>}
     </div>
   );

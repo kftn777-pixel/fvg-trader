@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 56: tested the MongoDB fd-limit fix, the built-in Telegram assistant (tgbrain/aicharts/quota), API health, the ChartBox full-screen button on every chart page, the label/marker overlays on the Terminal, TradeDrawer and Explain charts, and the full-screen image viewers. Backend passes 100%. Mongod 'Max open files' is 65536. manual_tg_brain.py prints admin ok / trial refused ok / paid user limit ok. tgbrain.answer() gives sensible Russian answers for all 16 questions, and aicharts.render() returns valid PNGs for every spec. Every full-screen toggle works: the content fills the window (1888x1000) and both Esc and the close button close it. Esc inside a Sheet or Dialog closes only the full-screen view, not the drawer. Problems found: (1) the chosen timeframe resets to H4 when you open or close full screen; (2) trade-marker texts still overlap on D/W when trades are dense; (3) price labels overlap each other by 1px, and some top labels are hidden under the toolbar; (4) on mobile the toolbar runs off screen in full screen; (5) BreakoutTable.jsx (breakout-chart-img / breakout-chart-full) is dead code and is never rendered.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tgbrain.stats_answer / group_answer (_closed src='all')", "issue": "The 'all' source filter is source != 'manual', so it also counts the 700 'demo' trades. 'статистика' shows 2551 trades, but backtest 1808 + live 43 = 1851. Winrate for 'all' (20.3%) is higher than both backtest (12.6%) and live (6.1%). The compounded-balance line always comes from atsim.run() (backtest), even for the mixed 'all' view, so the stats PNG has an R curve from 2024 next to a balance curve from 2021. Exclude demo, or say it is included."},
+      {"endpoint": "assistant._quota", "issue": "find_one followed by $inc is not atomic, so parallel Telegram messages can go past DAILY=30. The quota is also used up before the answer is built, so a failed answer still costs a question. Use a single find_one_and_update with {n: {$lt: DAILY}}."},
+      {"endpoint": "/api/live-bar/EURUSD?tf=H4", "issue": "Returned 503 a few times during the UI run (probably TradingView rate-limiting, as noted). No UI break."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ChartBox + MarketChart (Terminal, TradeDrawer)", "issue": "Opening or closing full screen remounts MarketChartView, so local state is lost. Picking D inline and pressing expand shows H4 in full screen. Picking W in full screen and closing shows H4 inline again. An active draw mode is also lost. Either keep tf/strategy state in the MarketChart wrapper (lift it above ChartBox) or render the same node into the portal.", "selector": "[data-testid=dashboard-chart-box-expand], [data-testid=dashboard-chart-tf-D]", "priority": "MEDIUM"},
+      {"component": "PriceLabels.placeMarks (trade marker texts)", "issue": "Marker texts still overlap on dense timeframes. Terminal EURUSD W inline: 124 overlapping pairs out of 279 visible marks. D inline: 19 of 141. D full screen: 11 of 151. H4 is fine (0). The cause is the loop limit `k < 8` in placeMarks plus the 13px step: clustered trades run out of steps. Thin out or merge marks (e.g. group by bar), or raise the step count and check overlaps against all placed marks.", "selector": "[data-testid=dashboard-chart-marks-item]", "priority": "MEDIUM"},
+      {"component": "PriceLabels.dodge", "issue": "GAP = 15 but each label is 16px tall (10px text + 2x2px padding + 2x1px border), so neighbouring labels overlap by 1px on every timeframe. Set GAP to 17 or more.", "selector": "[data-testid=dashboard-chart-labels-item]", "priority": "LOW"},
+      {"component": "Terminal chart top-right", "issue": "Inline on H4, 2 right-edge labels (W FVG / D FVG near the top) are hidden under the 'H4 FVG вкл' toolbar button and the expand button. dodge() needs a top offset so it skips the toolbar band. The expand button also sits on top of the highest price-scale value.", "selector": "[data-testid=dashboard-chart-box-expand]", "priority": "LOW"},
+      {"component": "BreakoutTable.jsx", "issue": "Dead code: BreakoutTable is not imported anywhere, so breakout-chart-img / breakout-chart-full never render. The real Breakouts flow works and was tested: bo-trade-row → bo-card-chart → bo-chart-fullscreen, Esc closes only the full-screen view. Remove the file or wire it in.", "selector": "[data-testid=breakout-chart-img]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Terminal full screen on mobile (390px)", "issues": ["The toolbar (+Long/+Short/Сделки/strategy) runs off the left edge of the screen and covers the badges and labels. It needs flex-wrap or a compact layout in narrow full screen."]},
+      {"screen": "Self-analysis MFE chart full screen", "issues": ["mfe-chart-box full screen only shows the fixed-height (h-8) div rows. The axis and the legends sit outside ChartBox, so full screen has no axis/legend and leaves most of the screen empty."]},
+      {"screen": "Telegram PNGs (charts.py / aicharts)", "issues": ["In the trade H4 album image the 'R:R 1:4.20' box covers a right-edge 'W FVG' label, the position info boxes ('Стоп: …19.8') overlap H4 FVG labels and run past the plot edge, and the mark texts 'R-C L' / '-1.1R' still collide. In the XAUUSD price PNG the 'D FVG' texts sit on top of candles. In the hbar PNG the '-21.68' value touches the axis."]},
+      {"screen": "About scheme / Explain chart", "issues": ["In full screen the schematic SVG texts ('сигнал', 'H4 FVG') overlap candles. The explain chart 'сигнал' mark text is hidden behind the arrow marker."]},
+      {"screen": "/stats console", "issues": ["React warning: '<span> cannot be a child of <option>' inside BacktestPanel's select (BacktestPanel.jsx:63)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter56_health.py", "/app/backend/tests/manual_tgbrain_answers.py", "/app/backend/tests/manual_tg_brain.py", "/app/test_reports/pytest/iter56.xml"],
+  "action_items": [
+    "Keep MarketChart tf/strategy/draw state across ChartBox full-screen open and close (lift the state or reuse one instance).",
+    "Fix placeMarks so marker texts never overlap on D/W (group or merge per bar, more steps, or skip duplicates).",
+    "Set PriceLabels GAP >= 17 (label height is 16px), and keep labels below the toolbar band and the expand button.",
+    "Make the chart toolbar wrap in narrow full screen (mobile).",
+    "tgbrain 'all' stats: exclude demo trades and make the balance line match the chosen source.",
+    "Make assistant._quota atomic (find_one_and_update with an $lt guard).",
+    "Remove or wire up the unused BreakoutTable.jsx."
+  ],
+  "critical_code_review_comments": [
+    "ChartBox renders `!full && body(false)` inline and a separate body(true) in the portal. That gives two different React instances, so all child state is lost on every toggle. This is the root cause of the TF reset.",
+    "placeMarks only checks collisions against already-placed marks and gives up after 8 steps, so a guaranteed no-overlap result is impossible for dense clusters.",
+    "manual_tg_brain.py runs db.assistant_usage.delete_many({}) inside the test-user tenant. That is acceptable because it is the test user, but it is an unfiltered delete.",
+    "ChartBox/FullImage use capture-phase Esc with stopPropagation, which correctly stops the Radix Sheet/Dialog from closing. Verified."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter56_health.py", "/app/backend/tests/manual_tgbrain_answers.py"],
+  "success_rate": {"backend": "100% (13/13 API tests + manual_tg_brain 3/3 + 16/16 tgbrain questions with PNG render)", "frontend": "~85% (all full-screen toggles work; label/marker overlap goal not fully met on D/W; TF state reset)"},
+  "seed_data_creation": "None. manual_tg_brain.py temporarily changes the test user's paid_until and restores it in a finally block.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login: auth-email-input / auth-password-input / auth-submit-button. Overlap check: compare the bounding rects of [data-testid=dashboard-chart-labels-item] and [data-testid=dashboard-chart-marks-item] on each TF (W gave the most overlaps) and count only marks inside the plot. Full-screen testids follow the pattern <id>-expand / <id>-full / <id>-full-close. Journal: journal-source-live → journal-row-0 has charts (drawer-tab-live/w/tg). The Breakouts image path is bo-trade-row-0 → bo-card-chart → bo-chart-fullscreen. Run backend checks with: PYTHONPATH=/app/backend python3 tests/manual_tgbrain_answers.py (one asyncio.run). Mongod fd limit is 65536."
+}

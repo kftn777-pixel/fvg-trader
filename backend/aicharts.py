@@ -90,6 +90,7 @@ def diagram(s):
             bars = (ax.barh if kind == "hbar" else ax.bar)(px, vals, wdt * 0.92, color=col, label=sr["name"] or None)
             if len(vals) * nser <= 16:
                 ax.bar_label(bars, labels=[f"{v:,.4g}".replace(",", " ") for v in vals], padding=3, fontsize=9, color=FG)
+                ax.margins(**{"x" if kind == "hbar" else "y": 0.12})
         elif kind == "scatter":
             ax.scatter(pos[:len(ys)], ys, color=col, s=36, label=sr["name"] or None, zorder=3)
         else:
@@ -148,7 +149,8 @@ def _price_png(sym, tf, view, hist, s):
         a, b = sorted((float(z["from"]), float(z["to"])))
         col = PAL[(k + 3) % len(PAL)]
         ax.add_patch(Rectangle((-0.5, a), n, b - a, facecolor=col, alpha=0.16, edgecolor=col, linewidth=0.8, zorder=1))
-        ax.text(1, (a + b) / 2, f" {str(z.get('label') or '')[:28]}", color=col, fontsize=9, fontweight="bold", va="center", zorder=5)
+        ax.text(1, (a + b) / 2, f" {str(z.get('label') or '')[:28]}", color=col, fontsize=9, fontweight="bold", va="center", zorder=5,
+                bbox={"facecolor": BG, "alpha": 0.75, "edgecolor": "none", "pad": 1})
     for k, (p, lbl) in enumerate(levels):
         charts._rlabel(ax, n, p, PAL[k % len(PAL)], lbl)
     for nt in (s.get("notes") or [])[:6]:

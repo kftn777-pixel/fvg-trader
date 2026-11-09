@@ -45,7 +45,7 @@ def _zones(ax, zones, times, color, label, alpha=0.2, left=False):
         ax.add_patch(Rectangle((x0, z["bottom"]), n - x0, z["top"] - z["bottom"], facecolor=color, alpha=alpha,
                                edgecolor=color, linewidth=0.6))
         ax.text(max(x0, ax.get_xlim()[0]) + 0.5 if left else n - 0.5, (z["top"] + z["bottom"]) / 2, f" {label}", color=color, fontsize=7,
-                va="center", clip_on=True, fontweight="bold" if left else "normal")
+                va="center", clip_on=True, fontweight="bold" if left else "normal", bbox={"facecolor": BG, "alpha": 0.75, "edgecolor": "none", "pad": 0.8})
 
 
 CB_COLOR = "#2563eb"
@@ -128,12 +128,14 @@ def _pos_labels(ax, tr, times):
         return
     sym = tr.get("symbol", "")
     pip = 0.1 if sym.startswith("XAU") else 0.01 if sym.endswith("JPY") else 0.0001
+    left = xe > len(times) * 0.65
+    dx, ha = (-2, "right") if left else (2, "left")
     for price, d, col, name in ((tr["sl"], risk, POS_STOP, "Стоп"), (tr["tp"], reward, POS_TGT, "Цель")):
         up = price > tr["entry"]
-        ax.annotate(f"{name}: {d:.5g} ({d / tr['entry'] * 100:.3f}%) {d / pip:.1f}", (xe, price), xytext=(2, 3 if up else -3),
+        ax.annotate(f"{name}: {d:.5g} ({d / tr['entry'] * 100:.3f}%) {d / pip:.1f}", (xe, price), xytext=(dx, 3 if up else -3), ha=ha,
                     textcoords="offset points", va="bottom" if up else "top", fontsize=8, color="white", zorder=8,
                     bbox={"facecolor": col, "edgecolor": "none", "pad": 1.5})
-    ax.annotate(f"Соотношение риск/прибыль: {reward / risk:.2f}", (xe, tr["entry"]), xytext=(2, -3), textcoords="offset points",
+    ax.annotate(f"Соотношение риск/прибыль: {reward / risk:.2f}", (xe, tr["entry"]), xytext=(dx, -3), textcoords="offset points", ha=ha,
                 va="top", fontsize=8, color="white", zorder=8, bbox={"facecolor": "#787B86", "edgecolor": "none", "pad": 1.5})
 
 
@@ -214,15 +216,16 @@ def _shift(ax, t, dy):
 
 
 def declutter(fig):
-    """Moves overlapping labels apart vertically so none covers another; annotation arrows keep pointing at their spot."""
+    """Moves overlapping labels apart vertically so none covers another or a fixed corner box; annotation arrows keep pointing at their spot."""
     fig.canvas.draw()
     r = fig.canvas.get_renderer()
     for ax in fig.axes:
-        items = [t for t in ax.texts if t.get_visible() and t.get_text().strip() and t.get_transform() is not ax.transAxes]
-        if len(items) < 2:
+        texts = [t for t in ax.texts if t.get_visible() and t.get_text().strip()]
+        items = [t for t in texts if t.get_transform() is not ax.transAxes]
+        placed = [_box(t, r) for t in texts if t.get_transform() is ax.transAxes]
+        if not items or len(items) + len(placed) < 2:
             continue
         ab = ax.get_window_extent(r)
-        placed = []
         for t in sorted(items, key=lambda t: 0 if isinstance(t, Annotation) else 1):
             x0, y0 = t.get_position()
             for _ in range(30):
@@ -241,7 +244,12 @@ def declutter(fig):
 
 def _leader(ax, t, x0, y0):
     """Thin line from a moved label back to the spot it describes."""
-    if isinstance(t, Annotation) or t.get_transform() != ax.transData:
+    if isinstance(t, Annotation):
+        if t.arrow_patch is None and abs(t.xyann[1] - y0) > (4 if t.anncoords in ("offset points", "offset pixels") else 0):
+            ax.annotate("", xy=t.xy, xytext=t.xyann, textcoords=t.anncoords, zorder=t.get_zorder() - 0.1,
+                        arrowprops={"arrowstyle": "-", "color": "#787B86", "lw": 0.7, "alpha": 0.8, "shrinkA": 0, "shrinkB": 0})
+        return
+    if t.get_transform() != ax.transData:
         return
     x1, y1 = t.get_position()
     if abs(ax.transData.transform((x1, y1))[1] - ax.transData.transform((x0, y0))[1]) > 4:

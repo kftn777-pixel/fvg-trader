@@ -106,7 +106,7 @@ const DrawBtn = ({ dir, drawMode, setDrawMode, testId }) => (
 );
 
 const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, strategy, setStrategy, nTrades, testId, right, drawMode, setDrawMode }) => (
-  <div className="absolute top-3 z-10 flex items-center gap-2" style={{ right: right + 8 }}>
+  <div className="absolute top-3 left-2 z-10 flex flex-wrap justify-end items-center gap-2 pointer-events-none [&>*]:pointer-events-auto" style={{ right: right + 8 }}>
     <DrawBtn dir="long" drawMode={drawMode} setDrawMode={setDrawMode} testId={testId} />
     <DrawBtn dir="short" drawMode={drawMode} setDrawMode={setDrawMode} testId={testId} />
     <button data-testid={`${testId}-toggle-trades`} onClick={() => setShowTrades(!showTrades)}
@@ -133,13 +133,11 @@ const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, stra
   </div>
 );
 
-const MarketChartView = ({ symbol, tf: initialTf = "H4", trade, height = 420, testId = "market-chart", onOpenTrade }) => {
+const MarketChartView = ({ symbol, tf, setTf, strategy, setStrategy, drawMode, setDrawMode, trade, height = 420, testId = "market-chart", onOpenTrade }) => {
   const ref = useRef(null);
-  const [tf, setTf] = useState(initialTf);
   const [showH4, setShowH4State] = useState(() => localStorage.getItem("fvg.showH4") !== "0");
   const setShowH4 = (v) => { localStorage.setItem("fvg.showH4", v ? "1" : "0"); setShowH4State(v); };
   const { data, err } = useChartData(symbol, tf);
-  const [strategy, setStrategy] = useState("");
   const [showTrades, setShowTradesState] = useState(() => localStorage.getItem("fvg.showTrades") !== "0");
   const setShowTrades = (v) => { localStorage.setItem("fvg.showTrades", v ? "1" : "0"); setShowTradesState(v); };
   const [reload, setReload] = useState(0);
@@ -151,7 +149,6 @@ const MarketChartView = ({ symbol, tf: initialTf = "H4", trade, height = 420, te
   const allTrades = useTrades(symbol, strategy, reload);
   const seriesRef = useRef(null);
   const chartRef = useRef(null);
-  const [drawMode, setDrawMode] = useState(null);
   const [drag, setDrag] = useState(null);
   const dragRef = useRef(null);
   dragRef.current = drag;
@@ -354,7 +351,7 @@ const MarketChartView = ({ symbol, tf: initialTf = "H4", trade, height = 420, te
           <div key={b.key} style={{ left: b.left, top: b.top, width: b.width, height: b.height, background: `${b.color}26`, borderTop: `1px solid ${b.color}99`, borderBottom: `1px solid ${b.color}99` }} className="absolute" />
         ))}
         {plot.w > 0 && <MarkLabels marks={marks} width={plot.w} height={plot.h} testId={`${testId}-marks`} />}
-        {plot.w > 0 && <PriceLabels labels={[...lineLabels, ...zoneLabels]} width={plot.w} height={plot.h} testId={`${testId}-labels`} />}
+        {plot.w > 0 && <PriceLabels labels={[...lineLabels, ...zoneLabels]} width={plot.w} height={plot.h} top={44} testId={`${testId}-labels`} />}
       </div>
       {data && (
         <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 640 }}>
@@ -391,8 +388,14 @@ const MarketChartView = ({ symbol, tf: initialTf = "H4", trade, height = 420, te
 };
 
 /** Terminal chart with a «на весь экран» button; in full screen it takes the whole window height. */
-export const MarketChart = (props) => (
-  <ChartBox testId={`${props.testId || "market-chart"}-box`} title={`${props.symbol} · график`}>
-    {(full, fh) => <MarketChartView {...props} height={full ? fh : props.height || 420} />}
-  </ChartBox>
-);
+export const MarketChart = ({ tf: initialTf = "H4", ...props }) => {
+  const [tf, setTf] = useState(initialTf);
+  const [strategy, setStrategy] = useState("");
+  const [drawMode, setDrawMode] = useState(null);
+  const st = { tf, setTf, strategy, setStrategy, drawMode, setDrawMode };
+  return (
+    <ChartBox testId={`${props.testId || "market-chart"}-box`} title={`${props.symbol} · график`} btnClass="bottom-1 right-1">
+      {(full, fh) => <MarketChartView {...props} {...st} height={full ? fh : props.height || 420} />}
+    </ChartBox>
+  );
+};

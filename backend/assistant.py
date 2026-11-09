@@ -164,16 +164,23 @@ async def _paid():
 
 
 async def _quota():
-    """Questions left today (MSK day) after counting this one; None = unlimited (admin)."""
+    """Takes one question of today's (MSK day) quota atomically: questions left after it, -1 when none left, None = unlimited (admin)."""
     import tenant
+    from pymongo import ReturnDocument
+    from pymongo.errors import DuplicateKeyError
     if tenant.is_admin():
         return None
     day = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
-    d = await db.assistant_usage.find_one({"_id": day}) or {}
-    if d.get("n", 0) >= DAILY:
+    try:
+        d = await db.assistant_usage.find_one_and_update({"_id": day, "n": {"$lt": DAILY}}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
         return -1
-    await db.assistant_usage.update_one({"_id": day}, {"$inc": {"n": 1}}, upsert=True)
-    return DAILY - d.get("n", 0) - 1
+    return DAILY - d["n"]
+
+
+async def _refund():
+    day = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+    await db.assistant_usage.update_one({"_id": day, "n": {"$gt": 0}}, {"$inc": {"n": -1}})
 
 
 async def telegram_reply(chat_id, text):
@@ -201,6 +208,8 @@ async def _answer(chat_id, sid, text, left):
         body, specs = await tgbrain.answer(text)
     except Exception as e:  # noqa: BLE001
         log.exception("telegram assistant")
+        if left is not None:
+            await _refund()
         return await tg.send_text(chat_id, f"Не получилось собрать ответ: {html.escape(str(e)[:150])}")
     await db.assistant_messages.insert_one({"session_id": sid, "role": "assistant", "text": re.sub(r"<[^>]+>", "", body), "page": "telegram", "at": now_iso()})
     if left is not None and left <= 5:

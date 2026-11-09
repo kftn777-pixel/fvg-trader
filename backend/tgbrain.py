@@ -128,7 +128,9 @@ async def stats_answer(text, syms):
     if not rows:
         return f"Закрытых сделок ({SRC_RU[src]}{', ' + sym if sym else ''}) пока нет.", []
     m = metrics([t["result_r"] for t in rows])
-    head = f"<b>Статистика · {SRC_RU[src]}{' · ' + sym if sym else ''}</b> (как в автоторговле)\n{_mline(m)}"
+    by = Counter(t["source"] for t in rows)
+    mix = f"\nИз них: бэктест {by['backtest']}, форвард {by['live']}" + (f", демо {by['demo']}" if by["demo"] else "") if src == "all" else ""
+    head = f"<b>Статистика · {SRC_RU[src]}{' · ' + sym if sym else ''}</b> (как в автоторговле)\n{_mline(m)}{mix}"
     if sym:
         eq, xs, ys = 0.0, [], []
         for t in rows:
@@ -139,7 +141,7 @@ async def stats_answer(text, syms):
     import atsim
     if src != "live":
         a = await atsim.run()
-        head += (f"\nБаланс со сложным процентом: {a['deposit']:,.0f} $ → <b>{a['final']:,.0f} $</b> ({a['return_pct']:+}%) · макс. просадка {a['max_dd_pct']}%"
+        head += (f"\nБаланс бэктеста «как в автоторговле» со сложным процентом: {a['deposit']:,.0f} $ → <b>{a['final']:,.0f} $</b> ({a['return_pct']:+}%) · макс. просадка {a['max_dd_pct']}%"
                  ).replace(",", " ")
     return head, [{"type": "stats", "source": src, "show": "both" if src != "live" else "r", "title": f"Ваши результаты · {SRC_RU[src]}"}]
 

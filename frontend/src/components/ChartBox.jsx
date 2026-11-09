@@ -5,7 +5,7 @@ import { Maximize2, X } from "lucide-react";
 const FULL_PAD = 96;
 
 /** Any chart with a «на весь экран» button. children: a node, or (full, fullHeight) => node for charts that need a pixel height. */
-export const ChartBox = ({ className = "", style, testId = "chart", title = "График", children }) => {
+export const ChartBox = ({ className = "", style, testId = "chart", title = "График", btnClass = "top-1 right-1", children }) => {
   const [full, setFull] = useState(false);
   const [h, setH] = useState(() => window.innerHeight - FULL_PAD);
   useEffect(() => {
@@ -21,7 +21,7 @@ export const ChartBox = ({ className = "", style, testId = "chart", title = "Г�
   return (
     <div className={`relative group ${className}`} style={style} data-testid={testId}>
       <button type="button" data-testid={`${testId}-expand`} title="На весь экран" aria-label="На весь экран" onClick={() => setFull(true)}
-        className="absolute top-1 right-1 z-20 h-7 w-7 grid place-items-center bg-[#0a0a0a]/85 border border-[#262626] text-neutral-400 hover:text-white hover:border-neutral-500 opacity-60 group-hover:opacity-100 transition-opacity duration-150">
+        className={`absolute ${btnClass} z-20 h-7 w-7 grid place-items-center bg-[#0a0a0a]/85 border border-[#262626] text-neutral-400 hover:text-white hover:border-neutral-500 opacity-60 group-hover:opacity-100 transition-opacity duration-150`}>
         <Maximize2 className="w-3.5 h-3.5" />
       </button>
       {!full && body(false)}
