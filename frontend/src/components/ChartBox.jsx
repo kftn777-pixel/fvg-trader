@@ -1,16 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, X } from "lucide-react";
 
 const FULL_PAD = 96;
 
 /** Any chart with a «на весь экран» button. children: a node, or (full, fullHeight) => node for charts that need a pixel height. */
-export const ChartBox = ({ className = "", style, testId = "chart", title = "График", btnClass = "top-1 right-1", children }) => {
+export const ChartBox = ({ className = "", style, testId = "chart", title = "График", btnClass = "top-1 right-1", onEsc, children }) => {
   const [full, setFull] = useState(false);
+  const esc = useRef(onEsc);
+  esc.current = onEsc;
   const [h, setH] = useState(() => window.innerHeight - FULL_PAD);
   useEffect(() => {
     if (!full) return undefined;
-    const k = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); setFull(false); } };
+    const k = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); if (!esc.current?.()) setFull(false); } };
     const rs = () => setH(window.innerHeight - FULL_PAD);
     window.addEventListener("keydown", k, true);
     window.addEventListener("resize", rs);

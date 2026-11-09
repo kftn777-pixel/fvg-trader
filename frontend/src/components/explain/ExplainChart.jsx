@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createChart, LineStyle } from "lightweight-charts";
 import { ChartBox } from "@/components/ChartBox";
-import { PriceLabels, MarkLabels, placeMarks } from "@/components/chart/PriceLabels";
+import { PriceLabels, MarkLabels, placeMarks, markOffset } from "@/components/chart/PriceLabels";
 
 const OPTS = {
   layout: { background: { color: "#0a0a0a" }, textColor: "#a3a3a3", fontFamily: "JetBrains Mono" },
@@ -43,7 +43,7 @@ const Inner = ({ chart, height, testId }) => {
           const b = bar(m.time), x = c.timeScale().timeToCoordinate(m.time), above = m.position === "aboveBar";
           const y = b ? s.priceToCoordinate(above ? b.h : b.l) : null;
           return x == null || y == null || x < 0 || x > w || !m.text ? null : { x, y, above, text: m.text, color: m.color };
-        }).filter(Boolean)) });
+        }).filter(Boolean), { off: markOffset(c.timeScale().options().barSpacing), max: height - c.timeScale().height() }) });
     };
     c.timeScale().subscribeVisibleLogicalRangeChange(place);
     const ro = new ResizeObserver(() => { c.applyOptions({ width: ref.current?.clientWidth || 600 }); requestAnimationFrame(place); });

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { api, errMsg, COLORS, PHASE_RU } from "@/lib/api";
 import { PositionBoxes, hitBox } from "@/components/PositionBoxes";
 import { TradeMenu, PositionSettings } from "@/components/TradeMenu";
-import { PriceLabels, MarkLabels, placeMarks } from "@/components/chart/PriceLabels";
+import { PriceLabels, MarkLabels, placeMarks, markOffset } from "@/components/chart/PriceLabels";
 import { ChartBox } from "@/components/ChartBox";
 
 const firstIdx = (candles, t) => {
@@ -105,8 +105,8 @@ const DrawBtn = ({ dir, drawMode, setDrawMode, testId }) => (
   </button>
 );
 
-const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, strategy, setStrategy, nTrades, testId, right, drawMode, setDrawMode }) => (
-  <div className="absolute top-3 left-2 z-10 flex flex-wrap justify-end items-center gap-2 pointer-events-none [&>*]:pointer-events-auto" style={{ right: right + 8 }}>
+const Toolbar = ({ tf, setTf, showH4, setShowH4, showTrades, setShowTrades, strategy, setStrategy, nTrades, testId, right, drawMode, setDrawMode, tbRef }) => (
+  <div ref={tbRef} className="absolute top-3 left-2 z-10 flex flex-wrap justify-end items-center gap-2 pointer-events-none [&>*]:pointer-events-auto" style={{ right: right + 8 }}>
     <DrawBtn dir="long" drawMode={drawMode} setDrawMode={setDrawMode} testId={testId} />
     <DrawBtn dir="short" drawMode={drawMode} setDrawMode={setDrawMode} testId={testId} />
     <button data-testid={`${testId}-toggle-trades`} onClick={() => setShowTrades(!showTrades)}
@@ -157,8 +157,17 @@ const MarketChartView = ({ symbol, tf, setTf, strategy, setStrategy, drawMode, s
   const [boxes, setBoxes] = useState([]);
   const [inset, setInset] = useState({ r: 60, b: 28 });
   const [lineLabels, setLineLabels] = useState([]);
-  const [marks, setMarks] = useState([]);
+  const [marks, setMarks] = useState({ items: [], off: 22 });
   const [plot, setPlot] = useState({ w: 0, h: 0 });
+  const tbRef = useRef(null);
+  const [band, setBand] = useState(44);
+  useEffect(() => {
+    const tb = tbRef.current;
+    if (!tb) return undefined;
+    const ro = new ResizeObserver(() => setBand(tb.offsetTop + tb.offsetHeight + 4));
+    ro.observe(tb);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!data || !ref.current) return undefined;
@@ -209,11 +218,11 @@ const MarketChartView = ({ symbol, tf, setTf, strategy, setStrategy, drawMode, s
       const X = (i) => ts.logicalToCoordinate(Math.max(i, 0));
       const Y = (p) => (p == null ? null : series.priceToCoordinate(p));
       setLineLabels(levels.map((l) => ({ y: Y(l.price), text: l.text, color: l.color })));
-      setMarks(placeMarks(tms.map((m) => {
+      setMarks({ off: markOffset(ts.options().barSpacing), items: tms.map((m) => {
         const c = data.candles[firstIdx(data.candles, m.time)], x = ts.timeToCoordinate(m.time), above = m.position === "aboveBar";
         const y = c ? Y(above ? c.high : c.low) : null;
         return x == null || y == null || x < 0 || x > plotW ? null : { x, y, above, text: m.text, color: m.color };
-      }).filter(Boolean)));
+      }).filter(Boolean) });
       setTradeBoxes(geo.map(({ tr, ie, ix }, k) => {
         const x1 = ie < 0 ? 0 : X(ie);
         const x2 = X(Math.max(ix, ie + 1));
@@ -350,11 +359,11 @@ const MarketChartView = ({ symbol, tf, setTf, strategy, setStrategy, drawMode, s
         {shownZones.map((b) => (
           <div key={b.key} style={{ left: b.left, top: b.top, width: b.width, height: b.height, background: `${b.color}26`, borderTop: `1px solid ${b.color}99`, borderBottom: `1px solid ${b.color}99` }} className="absolute" />
         ))}
-        {plot.w > 0 && <MarkLabels marks={marks} width={plot.w} height={plot.h} testId={`${testId}-marks`} />}
-        {plot.w > 0 && <PriceLabels labels={[...lineLabels, ...zoneLabels]} width={plot.w} height={plot.h} top={44} testId={`${testId}-labels`} />}
+        {plot.w > 0 && <MarkLabels marks={placeMarks(marks.items, { off: marks.off, min: band, max: plot.h })} width={plot.w} height={plot.h} testId={`${testId}-marks`} />}
+        {plot.w > 0 && <PriceLabels labels={[...lineLabels, ...zoneLabels]} width={plot.w} height={plot.h} top={band} testId={`${testId}-labels`} />}
       </div>
       {data && (
-        <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={{ right: inset.r + 640 }}>
+        <div className="absolute left-3 z-10 flex flex-wrap items-center gap-2 pointer-events-none" style={band > 52 ? { top: band, right: inset.r + 8 } : { top: 12, right: inset.r + 640 }}>
           <span className="font-mono text-xs bg-white/90 border border-[#D1D4DC] px-2 py-1 text-[#131722]">{data.symbol} · {TFS.find(([v]) => v === tf)[1]}</span>
           <span data-testid={`${testId}-phase`} className="font-mono text-xs bg-white/90 border px-2 py-1 text-[#131722]" style={{ borderColor: COLORS.frac }}>
             Фаза: {PHASE_RU[data.phase.phase]}{data.phase.bias === "up" ? " ↑" : data.phase.bias === "down" ? " ↓" : ""}
@@ -374,7 +383,7 @@ const MarketChartView = ({ symbol, tf, setTf, strategy, setStrategy, drawMode, s
         </div>
       )}
       <Toolbar tf={tf} setTf={setTf} showH4={showH4} setShowH4={setShowH4} showTrades={showTrades} setShowTrades={setShowTrades}
-        strategy={strategy} setStrategy={setStrategy} nTrades={trades.length} testId={testId} right={inset.r} drawMode={drawMode} setDrawMode={setDrawMode} />
+        strategy={strategy} setStrategy={setStrategy} nTrades={trades.length} testId={testId} right={inset.r} drawMode={drawMode} setDrawMode={setDrawMode} tbRef={tbRef} />
       {menu && (
         <TradeMenu menu={menu} onClose={() => setMenu(null)} onOpenTrade={onOpenTrade} hiddenCount={hidden.length}
           onHide={(id) => setHidden((h) => [...h, id])} onShowAll={() => setHidden([])}
@@ -394,7 +403,7 @@ export const MarketChart = ({ tf: initialTf = "H4", ...props }) => {
   const [drawMode, setDrawMode] = useState(null);
   const st = { tf, setTf, strategy, setStrategy, drawMode, setDrawMode };
   return (
-    <ChartBox testId={`${props.testId || "market-chart"}-box`} title={`${props.symbol} · график`} btnClass="bottom-1 right-1">
+    <ChartBox testId={`${props.testId || "market-chart"}-box`} title={`${props.symbol} · график`} btnClass="bottom-1 right-1" onEsc={() => { if (!drawMode) return false; setDrawMode(null); return true; }}>
       {(full, fh) => <MarketChartView {...props} {...st} height={full ? fh : props.height || 420} />}
     </ChartBox>
   );

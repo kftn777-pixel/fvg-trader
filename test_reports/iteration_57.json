@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iteration 56 fixes. Backend: all checks pass. manual_tg_brain.py printed admin ok / trial refused ok / paid user limit ok. I added a new script, manual_iter57_quota_stats.py: of 60 concurrent _quota() calls exactly 30 were granted and n=30; _refund works, and a failing tgbrain.answer refunds one question. 'статистика' now shows 'Из них: бэктест 1808, форвард 43, демо 700'. GET /api/trades/{id}/chart/h4 returned 200 PNG for 3 trades, and the Stop/Target boxes are flipped to the left. test_iter56_health.py: 13/13 passed. Frontend: TF D stays selected when the Terminal chart opens full screen; W chosen in full screen stays inline after Esc; the strategy filter (S1) and draw mode also carry over. The expand button is at the bottom-right. No pairwise overlaps among dashboard-chart-marks-item or dashboard-chart-labels-item on H4/D/W, inline or full screen, and no labels in the top 44px. The MFE full screen fits the axis and both legends in the view (no scroll) with taller rows. The About scheme full screen works. /stats has no '<option>' warning. Remaining problems: (1) in the Explain chart full screen the arrows cover the mark texts; (2) the Terminal mark texts climb into or above the toolbar band on W/D inline; (3) on mobile the wrapped full-screen toolbar overlaps the info badges and price labels.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tgbrain 'статистика' (all)", "issue": "The totals (2551 trades, +237.61R) still include 700 demo trades. Demo is now shown in the 'Из них' line, so this is transparent. The balance line is labelled 'Баланс бэктеста' (-12.77%) next to a +237R total, which can confuse users. Acceptable, but consider excluding demo from 'all'."},
+      {"endpoint": "/api/trades/{id}/chart/h4 PNG", "issue": "In dense clusters the marker texts still touch each other or the arrows (e.g. USDCHF trade d11d9103: '-1.1R' sits on the 'S2 S' marks, and the 'R-C L'/'R-A L' texts are stacked). Readable, cosmetic only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ExplainChart (full screen)", "issue": "The mark text offset is a fixed 22px (placeMarks: y = m.y ± 22). In full screen lightweight-charts draws bigger arrows because the bar spacing is wider, so the arrow covers the text: 'си▼ал', 'в▲д', 'выход -0.02R'. Inline it is fine for 'сигнал' and 'вход'. Fix: scale the offset with c.timeScale().options().barSpacing (marker size ≈ min(barSpacing, ~30)), or pass the offset into placeMarks. 'выход -0.02R' also sits over a red candle body inline and in full screen.", "selector": "[data-testid=explain-chart-marks-item]", "priority": "MEDIUM"},
+      {"component": "MarketChart marks (inline W/D)", "issue": "placeMarks has no top limit. Stacked above-bar texts climb into the toolbar band and even above the plot top. On inline W, 14 mark texts are inside the top 44px (7 on D); some are at y < chart top, and some lie under or over the +Long, +Short, 'Сделки вкл' and TF buttons. Fix: give placeMarks a min y (44px, like PriceLabels) and drop texts that would go above it.", "selector": "[data-testid=dashboard-chart-marks-item]", "priority": "MEDIUM"},
+      {"component": "MarketChart full screen on mobile (390px)", "issue": "The toolbar wraps and stays inside the screen (buttons end at x≤295). But the wrapped 3-row toolbar (to ~y=178) overlaps the left info badges: 'Сделки вкл' and the W1/D1 buttons cover 'Фаза: Не определена'. PriceLabels still reserve only 44px at the top, so 'D FVG'/'H4 FVG' labels sit under the wrapped toolbar. Fix: measure the toolbar height (ResizeObserver) and pass it as the top value to PriceLabels/placeMarks and to the badge column offset.", "selector": "[data-testid=dashboard-chart-box-full]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Terminal full screen + draw mode", "issues": ["The hint says 'Esc — отмена', but in full screen Esc is captured by ChartBox. It closes full screen, and draw mode stays on in the inline chart. Consider: the first Esc cancels draw mode, the second closes full screen."]},
+      {"screen": "MFE chart", "issues": ["The middle axis tick shows Math.round(max/2) at the exact midpoint. With max=3 it shows '2' at the 1.5 position, so the tick is misleading."]},
+      {"screen": "Mobile 390px", "issues": ["document scrollWidth is 581 > 390 under the full-screen overlay: the Terminal page has horizontal overflow on mobile."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/manual_tg_brain.py", "/app/backend/tests/manual_iter57_quota_stats.py", "/app/backend/tests/test_iter56_health.py", "/app/test_reports/pytest/iter57.xml"],
+  "action_items": [
+    "ExplainChart/MarketChart: scale the mark text offset with barSpacing so the arrows never cover the texts in full screen.",
+    "placeMarks: add a min top (toolbar band) and drop texts that would go into or above it.",
+    "Mobile full screen: use the measured toolbar height as the top inset for PriceLabels, marks and the left badge column, so the wrapped toolbar does not cover them.",
+    "Optional: Esc first cancels draw mode, then closes full screen; fix the MFE mid tick value; exclude demo from the tgbrain 'all' totals."
+  ],
+  "critical_code_review_comments": [
+    "assistant._quota: atomic find_one_and_update with {n: {$lt: DAILY}} plus upsert and DuplicateKeyError → -1 is correct. It held under 60 concurrent calls (exactly 30 granted).",
+    "assistant._answer refunds only when tgbrain.answer raises. If send_text fails afterwards, the question is still charged (acceptable).",
+    "placeMarks uses a fixed 22px offset and a 6px-per-char width estimate, independent of chart bar spacing and font."
+  ],
+  "updated_files": ["/app/backend/tests/manual_iter57_quota_stats.py"],
+  "success_rate": {"backend": "100%", "frontend": "80%"},
+  "seed_data_creation": "None. The quota test used the test user's tenant assistant_usage doc for today: it saved the doc, ran the test and restored it. It also removed its own tg-TEST9 messages. manual_tg_brain.py (main agent's script) temporarily changes trader.test1 paid_until and restores it.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in through page.request.post('/api/auth/login') and then reload; the home page opens in guest mode. Terminal testids: dashboard-chart-tf-{W,D,H4}, dashboard-chart-box-expand (bottom-right), dashboard-chart-box-full, dashboard-chart-strategy-filter, dashboard-chart-draw-long. MFE chart: /self → click [data-testid^=self-tag-] → mfe-chart-box-expand. Explain chart: /about → [data-testid^=about-example-] → explain-chart-expand. Overlap check: compare the bounding rects of the *-marks-item / *-labels-item elements. Backend: PYTHONPATH=/app/backend python3 tests/manual_iter57_quota_stats.py."
+}

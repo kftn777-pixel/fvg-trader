@@ -12,26 +12,28 @@ export const dodge = (items, max, gap = GAP, min = 0) => {
   return s;
 };
 
-/** Text of chart markers: above/below its bar, stepping further away while it would cover another; a cluster still too dense
- *  after 10 steps leaves the text out (its arrow/circle stays on the chart). */
-export const placeMarks = (items, step = 14) => {
+/** Text of chart markers: above/below its bar (off = clearance for the marker shape, grows with bar spacing), stepping further away
+ *  while it would cover another; a text that still collides after 10 steps or leaves min..max is left out (its arrow/circle stays). */
+export const markOffset = (barSpacing) => 14 + Math.min(barSpacing || 6, 40) * 0.6;
+
+export const placeMarks = (items, { off = 22, min = 0, max = Infinity, step = 14 } = {}) => {
   const placed = [];
   const hit = (x, y, w) => placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 2 && Math.abs(p.y - y) < step);
   return [...items].sort((a, b) => a.x - b.x).map((m) => {
     const w = m.text.length * 6 + 6, dir = m.above ? -1 : 1;
-    let y = m.y + dir * 22;
+    let y = m.y + dir * off;
     for (let k = 0; k < 10 && hit(m.x, y, w); k++) y += dir * step;
-    if (hit(m.x, y, w)) return null;
+    if (hit(m.x, y, w) || y - 6 < min || y + 6 > max) return null;
     placed.push({ x: m.x, y, w });
-    return { ...m, ly: y, w };
+    return { ...m, ly: y, w, off };
   }).filter(Boolean);
 };
 
 export const MarkLabels = ({ marks, width, height, testId = "mark-labels" }) => (
   <div className="pointer-events-none absolute left-0 top-0 z-[6]" style={{ width, height }} data-testid={testId}>
     <svg className="absolute inset-0" width={width} height={height}>
-      {marks.filter((m) => Math.abs(m.ly - m.y) > 24).map((m, i) => (
-        <line key={`ml${i}`} x1={m.x} y1={m.y + (m.above ? -12 : 12)} x2={m.x} y2={m.ly + (m.above ? 6 : -6)} stroke={m.color} strokeWidth="1" strokeOpacity="0.6" />
+      {marks.filter((m) => Math.abs(m.ly - m.y) > m.off + 2).map((m, i) => (
+        <line key={`ml${i}`} x1={m.x} y1={m.y + (m.above ? -m.off + 8 : m.off - 8)} x2={m.x} y2={m.ly + (m.above ? 6 : -6)} stroke={m.color} strokeWidth="1" strokeOpacity="0.6" />
       ))}
     </svg>
     {marks.map((m, i) => (
