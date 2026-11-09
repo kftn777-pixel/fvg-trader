@@ -14,6 +14,13 @@ LABELS = {
     "autotrade.grid_keys": "Сетка: выбранные связки", "autotrade.wtp": "Цель — W фрактал", "autotrade.wtp_strats": "Цель W фрактал: стратегии",
     "autotrade.cgrid": "Торговать по графику", "autotrade.cgrid_cfg.levels": "По графику: частей закрытия",
     "autotrade.cgrid_cfg.be": "По графику: безубыток после первой части", "autotrade.cgrid_cfg.only_gain": "По графику: только связки с плюсом на обеих половинах",
+    "breakout.muted": "Пробои: заглушённые инструменты", "breakout.filters.kinds": "Пробои: сценарии", "breakout.filters.min_rr": "Пробои: мин. R:R",
+    "breakout.filters.agree_only": "Пробои: только при согласии фото-модели", "breakout.filters.phases_off": "Пробои: фазы без торговли",
+    "breakout.filters.beyond_only": "Пробои: FVG только за уровнем пробоя", "breakout.filters.beyond_pairs": "Пробои: инструменты «FVG за уровнем»",
+    "breakout.filters.vision_only": "Пробои: только с фото-моделью", "breakout.filters.vision_pairs": "Пробои: инструменты фото-модели",
+    "breakout.entry.entry_mode": "Пробои: тип входа", "breakout.entry.fvg_min_atr": "Пробои: мин. FVG, ×ATR", "breakout.entry.fvg_index": "Пробои: номер FVG",
+    "breakout.entry.sl_buffer_atr": "Пробои: буфер стопа, ×ATR", "breakout.entry.max_wait": "Пробои: ожидание FVG, свечей", "breakout.entry.sl_mult": "Пробои: множитель стопа",
+    "breakout.entry.tp_mode": "Пробои: режим тейка", "breakout.entry.trail_at": "Пробои: трейлинг с, R",
 }
 
 _H = {

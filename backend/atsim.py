@@ -574,6 +574,19 @@ async def overrides():
     return {**r["grid_r"], **r["guard_r"]}
 
 
+async def as_view(trades, source, as_auto):
+    """Trades exactly as «Статистика» counts them for a source tab (shared with the public showcase)."""
+    if source not in ("all", "backtest"):
+        return trades
+    import vision
+    excl = await excluded_ids() if as_auto else await vision.bt_cut_ids()
+    trades = [t for t in trades if t["id"] not in excl]
+    if not as_auto:
+        return trades
+    gr = await overrides()
+    return [{**t, "result_r": gr[t["id"]]} if t["id"] in gr else t for t in trades]
+
+
 async def guard_overrides():
     """R of engine trades closed early by the margin guard ({trade id: R at close})."""
     return (await run())["guard_r"]

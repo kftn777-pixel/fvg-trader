@@ -1,4 +1,4 @@
-import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 const money = (v) => {
   const a = Math.abs(v);
@@ -20,8 +20,7 @@ const Stat = ({ k, v, tone = "text-white", testId }) => (
 
 export const BalanceChart = ({ d }) => {
   const b = d.balance;
-  if (!b?.curve?.length) return null;
-  const f = fwdTs(d);
+  if (!b?.curve?.length) return <p className="text-sm text-neutral-500 border border-[#262626] bg-[#111111] p-5" data-testid="showcase-balance-none">Баланс со сложным процентом считается по бэктесту — он на вкладках «Все» и «Бэктест», как в Статистике.</p>;
   return (
     <div className="bg-[#111111] border border-[#262626] p-5" data-testid="showcase-balance">
       <div className="flex flex-wrap items-baseline gap-x-3 mb-4">
@@ -32,7 +31,7 @@ export const BalanceChart = ({ d }) => {
         <Stat testId="balance-final" k="Итоговый баланс" v={money(b.final)} tone="text-emerald-400" />
         <Stat testId="balance-return" k="Доходность" v={pct(b.return_pct)} tone="text-emerald-400" />
         <Stat testId="balance-dd" k="Макс. просадка" v={`−${b.max_dd_pct}%`} tone="text-red-400" />
-        <Stat testId="balance-taken" k="Сделок в бэктесте" v={b.taken.toLocaleString("ru-RU")} />
+        <Stat testId="balance-taken" k="Взято сигналов" v={`${b.taken.toLocaleString("ru-RU")} из ${b.signals.toLocaleString("ru-RU")}`} />
       </div>
       <div className="h-72" aria-label="Баланс в долларах">
         <ResponsiveContainer>
@@ -40,14 +39,12 @@ export const BalanceChart = ({ d }) => {
             <CartesianGrid stroke="#1f1f1f" vertical={false} />
             <XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} ticks={ticks(b.curve)} tickFormatter={yearOf} tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" />
             <YAxis scale="log" domain={["auto", "auto"]} allowDataOverflow tick={{ fill: "#525252", fontSize: 11 }} stroke="#262626" width={84} tickFormatter={money} />
-            <Tooltip {...tip} labelFormatter={(ts) => new Date(ts).toISOString().slice(0, 10)} formatter={(v, k) => [money(v), k === "bal_fwd" ? "баланс · форвард" : "баланс"]} />
-            {f && <ReferenceLine x={f} stroke="#eab308" strokeDasharray="4 4" label={{ value: "форвард", fill: "#eab308", fontSize: 11, position: "left" }} />}
-            <Area type="monotone" dataKey="bal_bt" stroke="#3b82f6" strokeWidth={2} fill="#3b82f6" fillOpacity={0.12} connectNulls={false} isAnimationActive={false} />
-            <Area type="monotone" dataKey="bal_fwd" stroke="#eab308" strokeWidth={2} fill="#eab308" fillOpacity={0.15} connectNulls={false} isAnimationActive={false} />
+            <Tooltip {...tip} labelFormatter={(ts) => new Date(ts).toISOString().slice(0, 10)} formatter={(v) => [money(v), "баланс"]} />
+            <Area type="monotone" dataKey="bal" stroke="#3b82f6" strokeWidth={2} fill="#3b82f6" fillOpacity={0.12} isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
       </div>
-      <p className="text-[11px] text-neutral-600 mt-3">Как «Как в автоторговле» в Статистике: лимиты одновременных сделок, дневной стоп, маржа, сетка закрытия{b.with_bo ? ", вместе с пробоями W" : ""}. Прибыль реинвестируется, поэтому рост ускоряется; на реальном счёте его ограничат ликвидность и объёмы брокера.</p>
+      <p className="text-[11px] text-neutral-600 mt-3">Тот же расчёт, что блок «Бэктест как в автоторговле» в Статистике: лимиты одновременных сделок, дневной стоп, маржа, сетка закрытия{b.with_bo ? ", вместе с пробоями W" : ""}. Прибыль реинвестируется, поэтому рост ускоряется; на реальном счёте его ограничат ликвидность и объёмы брокера.</p>
     </div>
   );
 };

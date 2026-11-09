@@ -27,19 +27,36 @@ const Cta = () => {
   );
 };
 
+const TABS = [["all", "Все"], ["backtest", "Бэктест"], ["live", "Форвард"]];
+const LABEL = { all: "Бэктест + форвард", backtest: "Бэктест", live: "Форвард" };
+
+const Tabs = ({ src, onSrc }) => (
+  <div className="flex border border-[#262626] w-fit" data-testid="showcase-source-tabs">
+    {TABS.map(([k, l]) => (
+      <button key={k} data-testid={`showcase-source-${k}`} onClick={() => onSrc(k)}
+        className={`px-5 h-10 text-sm transition-colors duration-150 ${src === k ? "bg-[#eab308] text-black font-medium" : "text-neutral-400 hover:text-white"}`}>{l}</button>
+    ))}
+  </div>
+);
+
+const parts = (b) => [b.n_bt && `бэктест ${b.n_bt}`, b.n_fwd && `форвард ${b.n_fwd}`, b.n_demo && `демо ${b.n_demo}`].filter(Boolean).join(" · ");
+
 export default function Showcase() {
+  const [src, setSrc] = useState("all");
   const [d, setD] = useState(null);
-  useEffect(() => { api.get("/showcase").then((r) => setD(r.data)).catch(() => setD({ empty: true })); }, []);
-  if (!d) return <div className="font-mono text-xs text-neutral-500 animate-pulse" data-testid="showcase-loading">считаем результаты…</div>;
-  if (d.empty) return <p className="text-neutral-500" data-testid="showcase-empty">Результаты бэктеста пока не готовы.</p>;
+  useEffect(() => { setD(null); api.get("/showcase", { params: { source: src } }).then((r) => setD(r.data)).catch(() => setD({ empty: true })); }, [src]);
+  const head = <Tabs src={src} onSrc={setSrc} />;
+  if (!d) return <div className="space-y-6">{head}<div className="font-mono text-xs text-neutral-500 animate-pulse" data-testid="showcase-loading">считаем результаты…</div></div>;
+  if (d.empty) return <div className="space-y-6">{head}<p className="text-neutral-500" data-testid="showcase-empty">{src === "live" ? "Сделок форварда пока нет." : "Результаты бэктеста пока не готовы."}</p></div>;
   return (
     <div className="space-y-16 md:space-y-20 pb-12" data-testid="showcase-page">
       <section className="space-y-8 fade-up">
         <div className="max-w-3xl">
-          <div className="text-[11px] uppercase tracking-[0.25em] text-[#eab308] font-mono">Бэктест{d.basis?.fwd_start ? " + форвард" : ""} · {d.period[0].slice(0, 4)}–{d.period[1].slice(0, 4)} · {d.pairs} инструментов</div>
+          <div className="text-[11px] uppercase tracking-[0.25em] text-[#eab308] font-mono">{LABEL[d.source]} · {d.period[0].slice(0, 4)}–{d.period[1].slice(0, 4)} · {d.pairs} инструментов</div>
           <h1 className="font-display font-black text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.02] mt-4">Результаты стратегий FVG Trader</h1>
-          <p className="text-neutral-400 mt-4 leading-relaxed" data-testid="showcase-basis">{d.total.n.toLocaleString("ru-RU")} сделок по FVG и фракталам Вильямса на W/D/H4 — форекс, индексы, акции и товары. Только сделки, которые взяла бы автоторговля по текущим правилам (как «Как в автоторговле» в Статистике){d.basis?.fwd_start ? `; с ${d.basis.fwd_start.split("-").reverse().join(".")} — живые сигналы форварда (${d.basis.n_fwd} сделок)` : ""}. Доходность в % — при риске {d.risk_pct}% на сделку без реинвестирования; со сложным процентом — ниже.</p>
+          <p className="text-neutral-400 mt-4 leading-relaxed" data-testid="showcase-basis">{d.total.n.toLocaleString("ru-RU")} сделок ({parts(d.basis)}) по FVG и фракталам Вильямса на W/D/H4 — форекс, индексы, акции и товары. Цифры совпадают со Статистикой: вкладка «{TABS.find(([k]) => k === d.source)[1]}» с включённым «Как в автоторговле»{d.source === "all" && d.basis?.fwd_start ? `; форвард — с ${d.basis.fwd_start.split("-").reverse().join(".")}` : ""}. Доходность в % — при риске {d.risk_pct}% на сделку без реинвестирования{d.balance ? "; со сложным процентом — ниже" : ""}.</p>
         </div>
+        {head}
         <HeroKpis d={d} />
       </section>
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-6"><EquityChart d={d} /><YearlyBars d={d} /></section>

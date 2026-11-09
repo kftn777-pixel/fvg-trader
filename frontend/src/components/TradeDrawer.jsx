@@ -7,6 +7,7 @@ import { api, errMsg, BACKEND_URL, STRATEGY_NAMES, STATUS_RU, PHASE_RU, fmtPrice
 import { StatusBadge, RValue } from "@/components/Primitives";
 import { MarketChart } from "@/components/MarketChart";
 import { CloseReview } from "@/components/journal/CloseReview";
+import { ExplainButton } from "@/components/explain/TradeExplain";
 
 const Row = ({ k, v, testId }) => (
   <div className="flex justify-between py-1.5 border-b border-[#1a1a1a] text-sm">
@@ -106,6 +107,7 @@ export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
                 <StatusBadge status={t.status} label={STATUS_RU[t.status]} testId="drawer-status" />
               </SheetTitle>
               <SheetDescription className="font-mono text-xs">{fmtDate(t.setup_time)} · источник: {t.source}</SheetDescription>
+              <div className="pt-2"><ExplainButton kind="main" id={t.id} testId="drawer-explain-button" /></div>
             </SheetHeader>
             <div className="grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-4">
               <div className="space-y-4 min-w-0">

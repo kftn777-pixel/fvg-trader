@@ -313,6 +313,11 @@ async def handle_tg_update(u):
 
 
 async def _housekeep():
+    try:
+        import dayhist
+        await dayhist.capture()
+    except Exception as e:  # noqa: BLE001
+        log.warning("settings day snapshot: %s", e)
     async for t in db.trades.find({"charts_status": "pending"}, {"_id": 0, "id": 1}):
         await deliver_charts(t["id"])
     s = await get_settings()

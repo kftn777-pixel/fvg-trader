@@ -16,6 +16,7 @@ import SelfAnalysis from "@/pages/SelfAnalysis";
 import Breakouts from "@/pages/Breakouts";
 import Autotrade from "@/pages/Autotrade";
 import Help from "@/pages/Help";
+import About from "@/pages/About";
 import Login from "@/pages/Login";
 import Billing from "@/pages/Billing";
 import PaymentResult from "@/pages/PaymentResult";
@@ -54,6 +55,7 @@ function AppRouter() {
         <Route path="/settings" element={<Settings />} />
         <Route path="/pine" element={<Protected admin><PineScript /></Protected>} />
         <Route path="/help" element={<Help />} />
+        <Route path="/about" element={<About />} />
         <Route path="/showcase" element={<Showcase />} />
         <Route path="/billing" element={<Protected strict><Billing /></Protected>} />
         <Route path="/payment/:result" element={<PaymentResult />} />

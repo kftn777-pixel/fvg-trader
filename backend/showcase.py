@@ -1,11 +1,10 @@
-"""Public results showcase, built from the admin cabinet exactly like «Статистика» with «Как в автоторговле»: backtest engine trades the
-autotrade would take with the current rules (limits, disabled combos, take-profit grid, W target, «По графику», margin guard), then from
-the first live signal the forward trades. R curve = the «Статистика» portfolio curve; $ balance = the «как в автоторговле» compounding
-balance (deposit × risk %, incl. W breakouts), continued by the forward trades."""
+"""Public results showcase = the admin's «Статистика» with «Как в автоторговле», tab for tab (Все / Бэктест / Форвард): the same trades
+(atsim.as_view), the same totals and portfolio R curve; the $ balance is the same «Бэктест как в автоторговле» block (atsim.run)."""
 import statistics
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter
 
@@ -16,8 +15,8 @@ from stats import metrics
 
 router = APIRouter(prefix="/api")
 RISK_PCT = 1.0
-TTL = 600
-_cache = {"at": 0, "res": None}
+TTL = 15
+_cache = {}
 GROUP_RU = {"forex": "Форекс", "indices": "Индексы", "stocks": "Акции США", "commodities": "Товары"}
 PROJ = {"_id": 0, "id": 1, "source": 1, "symbol": 1, "strategy": 1, "direction": 1, "setup_time": 1, "closed_time": 1, "result_r": 1}
 
@@ -35,41 +34,32 @@ def _thin(pts, n=320):
     return (pts[::step] + pts[-1:]) if pts else []
 
 
+def _split(pts, key):
+    """Two series so the chart can colour the forward period; neighbours share the joint point."""
+    for i, p in enumerate(pts):
+        nxt = pts[i + 1]["fwd"] if i + 1 < len(pts) else p["fwd"]
+        p[f"{key}_bt"] = p[key] if not p["fwd"] or not nxt else None
+        p[f"{key}_fwd"] = p[key] if p["fwd"] or nxt else None
+    return pts
+
+
 def _curve(rows, fwd):
-    """Cumulative R by close date; the forward part goes to its own key so the chart can colour it."""
+    """«Кривая капитала · портфель» of Статистика: cumulative R in close order."""
     eq, peak, mdd, pts = 0.0, 0.0, 0.0, []
     for t in rows:
         eq += t["result_r"]
         peak = max(peak, eq)
         mdd = max(mdd, peak - eq)
         d = _day(t)
-        live = t["source"] == "live"
-        pts.append({"t": d, "ts": _ms(d), "r": round(eq, 2), "dd": round(eq - peak, 2), "fwd": live})
-    out = _thin(pts)
-    for i, p in enumerate(out):
-        p["r_bt"] = p["r"] if not p["fwd"] or (i + 1 < len(out) and not out[i + 1]["fwd"]) else None
-        p["r_fwd"] = p["r"] if p["fwd"] or (i + 1 < len(out) and out[i + 1]["fwd"]) else None
-    return out, round(mdd, 2)
+        pts.append({"t": d, "ts": _ms(d), "r": round(eq, 2), "dd": round(eq - peak, 2), "fwd": bool(fwd) and d >= fwd[:10]})
+    return _split(_thin(pts), "r"), round(mdd, 2)
 
 
-def _balance(sim, live, fwd, risk):
-    """«Как в автоторговле» balance up to the forward start, then compounding forward trades at the same risk %."""
-    pts = [{"t": p["t"][:10], "ts": _ms(p["t"]), "bal": p["bal"], "fwd": False} for p in sim["curve"] if not fwd or p["t"] < fwd]
-    bal = pts[-1]["bal"] if pts else sim["deposit"]
-    for t in sorted(live, key=_day):
-        bal *= 1 + t["result_r"] * risk / 100
-        pts.append({"t": _day(t), "ts": _ms(_day(t)), "bal": round(bal, 2), "fwd": True})
-    peak, dd = sim["deposit"], 0.0
-    for p in pts:
-        peak = max(peak, p["bal"])
-        dd = max(dd, 1 - p["bal"] / peak)
-    for i, p in enumerate(pts):
-        p["bal_bt"] = p["bal"] if not p["fwd"] or (i + 1 < len(pts) and not pts[i + 1]["fwd"]) else None
-        p["bal_fwd"] = p["bal"] if p["fwd"] or (i + 1 < len(pts) and pts[i + 1]["fwd"]) else None
-    final = pts[-1]["bal"] if pts else sim["deposit"]
-    return {"curve": pts, "deposit": sim["deposit"], "final": round(final, 2), "return_pct": round((final / sim["deposit"] - 1) * 100, 1),
-            "max_dd_pct": round(max(dd * 100, sim["max_dd_pct"]), 1), "risk_pct": risk, "taken": sim["taken"],
-            "with_bo": bool(sim["rules"]["sources"].get("bo"))}
+def _balance(sim):
+    """Exactly the «Бэктест как в автоторговле» panel of Статистика."""
+    pts = [{"t": p["t"][:10], "ts": _ms(p["t"]), "bal": p["bal"]} for p in sim["curve"]]
+    return {"curve": pts, "deposit": sim["deposit"], "final": sim["final"], "return_pct": sim["return_pct"], "max_dd_pct": sim["max_dd_pct"],
+            "risk_pct": sim["rules"]["risk_pct"], "taken": sim["taken"], "signals": sim["signals"], "with_bo": bool(sim["rules"]["sources"].get("bo", True))}
 
 
 def _by(rows, keyf):
@@ -79,25 +69,21 @@ def _by(rows, keyf):
     return {k: metrics(v) for k, v in sorted(g.items())}
 
 
-async def _load():
+async def _load(source):
     import atsim
-    import autotrade
+    q = {"status": "closed", "result_r": {"$ne": None}, "source": source if source != "all" else {"$ne": "manual"}}
     with tenant.as_user(await tenant.admin_user()):
-        sim = await atsim.run()
-        rows = await db.trades.find({"source": {"$in": ["backtest", "live"]}, "status": "closed", "result_r": {"$ne": None}}, PROJ).to_list(200000)
-        risk = (await autotrade.config())["risk_pct"]
-    excl, over = set(sim["excluded_main"]), {**sim["grid_r"], **sim["guard_r"]}
-    live = [t for t in rows if t["source"] == "live"]
-    fwd = min((t["setup_time"] for t in live), default=None)
-    bt = [{**t, "result_r": over.get(t["id"], t["result_r"])} for t in rows
-          if t["source"] == "backtest" and t["id"] not in excl and (not fwd or t["setup_time"] < fwd)]
-    return sim, sorted(bt + live, key=_day), live, fwd, risk
+        rows = await atsim.as_view(await db.trades.find(q, PROJ).to_list(200000), source, True)
+        sim = await atsim.run() if source != "live" else None
+        fwd = (await db.trades.find_one({"source": "live", "status": "closed", "result_r": {"$ne": None}}, {"_id": 0, "setup_time": 1},
+                                        sort=[("setup_time", 1)]) or {}).get("setup_time") if source != "backtest" else None
+    return sim, sorted(rows, key=lambda t: t.get("closed_time") or t["setup_time"]), fwd
 
 
-async def build():
-    sim, rows, live, fwd, risk = await _load()
+async def build(source="all"):
+    sim, rows, fwd = await _load(source)
     if not rows:
-        return {"empty": True}
+        return {"empty": True, "source": source}
     curve, mdd = _curve(rows, fwd)
     first, last = _day(rows[0]), _day(rows[-1])
     years = max((int(last[:4]) - int(first[:4])) + (int(last[5:7]) - int(first[5:7])) / 12, 1 / 12)
@@ -106,15 +92,18 @@ async def build():
     by_year = [{"year": y, **m, "pct": round(m["total_r"] * RISK_PCT, 1)} for y, m in _by(rows, lambda t: _day(t)[:4]).items()]
     best = sorted(rows, key=lambda t: t["result_r"], reverse=True)[:12]
     wins = [t["result_r"] for t in rows if t["result_r"] > 0.05]
+    n_src = defaultdict(int)
+    for t in rows:
+        n_src[t["source"]] += 1
     return {
-        "risk_pct": RISK_PCT, "period": [first, last], "years": round(years, 1),
+        "source": source, "risk_pct": RISK_PCT, "period": [first, last], "years": round(years, 1),
         "total": total, "return_pct": round(total["total_r"] * RISK_PCT, 1), "yearly_pct": round(total["total_r"] * RISK_PCT / years, 1),
         "median_year_pct": round(statistics.median(y["pct"] for y in by_year), 1),
         "max_dd_r": mdd, "max_dd_pct": round(mdd * RISK_PCT, 1),
         "profitable_months": round(sum(1 for m in months.values() if m["total_r"] > 0) / len(months) * 100, 1), "months": len(months),
         "avg_win_r": round(sum(wins) / len(wins), 2) if wins else 0,
-        "curve": curve, "by_year": by_year, "balance": _balance(sim, live, fwd, risk),
-        "basis": {"fwd_start": fwd[:10] if fwd else None, "n_fwd": len(live), "n_bt": len(rows) - len(live), "fwd_r": round(sum(t["result_r"] for t in live), 2)},
+        "curve": curve, "by_year": by_year, "balance": _balance(sim) if sim else None,
+        "basis": {"fwd_start": fwd[:10] if fwd else None, "n_fwd": n_src["live"], "n_bt": n_src["backtest"], "n_demo": n_src["demo"]},
         "by_strategy": _by(rows, lambda t: t["strategy"]),
         "by_group": {GROUP_RU.get(k, k): v for k, v in _by(rows, lambda t: instruments.group(t["symbol"])).items()},
         "best": [{"symbol": t["symbol"], "name": instruments.NAMES.get(t["symbol"], t["symbol"]), "strategy": t["strategy"],
@@ -124,7 +113,11 @@ async def build():
 
 
 @router.get("/showcase")
-async def showcase():
-    if not _cache["res"] or time.time() - _cache["at"] > TTL:
-        _cache.update(res=await build(), at=time.time())
-    return _cache["res"]
+async def showcase(source: Literal["all", "backtest", "live"] = "all"):
+    import atsim
+    with tenant.as_user(await tenant.admin_user()):
+        key = id(await atsim.run()) if source != "live" else None
+    c = _cache.get(source)
+    if not c or c["key"] != key or time.time() - c["at"] > TTL:
+        c = _cache[source] = {"res": await build(source), "at": time.time(), "key": key}
+    return c["res"]

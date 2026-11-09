@@ -301,6 +301,57 @@ async def cgrid_apply(oid: str):
         raise HTTPException(409, str(e))
 
 
+class PureBody(BaseModel):
+    on: bool
+
+
+@api.get("/explain/system")
+async def explain_system():
+    import explain
+    return await explain.system()
+
+
+@api.get("/explain/trade/{kind}/{tid}")
+async def explain_trade(kind: Literal["main", "bo"], tid: str):
+    import explain
+    try:
+        return await explain.trade(kind, tid)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+
+
+@api.get("/pure")
+async def pure_state():
+    import puremode
+    return await puremode.state()
+
+
+@api.post("/pure")
+async def pure_toggle(body: PureBody):
+    import puremode
+    try:
+        return await puremode.toggle(body.on)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@api.get("/settings-days")
+async def settings_days():
+    import dayhist
+    return await dayhist.listing()
+
+
+@api.post("/settings-days/{day}/rollback")
+async def settings_day_rollback(day: str):
+    import dayhist
+    try:
+        return await dayhist.rollback(day)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 @api.get("/server/stats")
 async def server_stats():
     return await sysstats.stats()
@@ -492,14 +543,8 @@ async def stats(source: Literal["all", "live", "backtest", "demo"] = "all", stra
         q["strategy"] = strategy
     if symbol:
         q["symbol"] = symbol
-    trades = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
-    every = trades
-    if source in ("all", "backtest"):
-        excl = await atsim.excluded_ids() if as_auto else await vision.bt_cut_ids()
-        trades = [t for t in trades if t["id"] not in excl]
-        if as_auto:
-            gr = await atsim.overrides()
-            trades = [{**t, "result_r": gr[t["id"]]} if t["id"] in gr else t for t in trades]
+    every = await db.trades.find(q, {"_id": 0, "events": 0, "checklist": 0}).to_list(50000)
+    trades = await atsim.as_view(every, source, as_auto)
     dep, risk_pct = await atsim.deposit(), (await autotrade.config())["risk_pct"]
     risk_usd = dep * risk_pct / 100
     by_group = {}

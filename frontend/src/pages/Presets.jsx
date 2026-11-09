@@ -8,6 +8,8 @@ import { PresetButtons } from "@/components/presets/PresetButtons";
 import { ReleaseCard, DeleteDialog } from "@/components/presets/ReleaseCard";
 import { ComparePanel } from "@/components/presets/ComparePanel";
 import { SettingsSheet } from "@/components/presets/SettingsSheet";
+import { PureMode } from "@/components/presets/PureMode";
+import { DayHistory } from "@/components/presets/DayHistory";
 
 const useAction = (load) => {
   const [busy, setBusy] = useState(false);
@@ -47,12 +49,14 @@ export default function Presets() {
           <FlaskConical className="w-4 h-4" />Пересчитать бэктест
         </button>
       </div>
+      <PureMode onChange={load} />
       <Panel title="Сохранить текущие настройки" testId="preset-save-panel">
         <SaveBar busy={busy} onSave={(name) => run(() => api.post("/presets", { name }), (r) => `Релиз «${r.name}» сохранён`)} />
       </Panel>
       <Panel title={`Наборы · ${items.length}`} testId="preset-buttons-panel">
         {d ? <PresetButtons items={items} onApply={apply} busy={busy} /> : <div className="text-sm text-neutral-500">Загрузка…</div>}
       </Panel>
+      <Panel title="Откат по дням" testId="preset-days-panel"><DayHistory reload={tick} onDone={load} /></Panel>
       {items.length > 0 && <div ref={ref}><ComparePanel items={items} a={ca} b={cb} onA={(a) => setCmp((c) => ({ ...c, a }))} onB={(b) => setCmp((c) => ({ ...c, b }))} tick={tick} /></div>}
       <div className="space-y-3" data-testid="preset-history">
         <h2 className="text-[11px] uppercase tracking-[0.15em] text-neutral-500">История релизов по датам</h2>

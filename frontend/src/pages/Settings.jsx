@@ -8,6 +8,7 @@ import { TpCapPanel } from "@/components/TpCapPanel";
 import { DataSyncPanel } from "@/components/DataSyncPanel";
 import { OwnBot } from "@/components/settings/OwnBot";
 import { Mt5Feed } from "@/components/settings/Mt5Feed";
+import { PureMode } from "@/components/presets/PureMode";
 
 const ALL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY", "XAUUSD"];
 
@@ -43,6 +44,7 @@ export default function Settings() {
   return (
     <div className="space-y-6">
       <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Настройки</h1>
+      <PureMode testId="settings-pure-mode" onChange={load} />
       <EnginePanel signalSource={s.signal_source} onSource={(v) => save({ signal_source: v })} />
       <TpCapPanel />
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
