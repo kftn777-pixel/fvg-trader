@@ -452,3 +452,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Backlog
 - P1: user to set real NatGas symbol in «Свои названия символов» if broker has one
 - P2: breakout (bo) manual closes into BO stats; Stripe live mode on request
+
+## 2026-11 — «Наборы»: синхронизация превью ↔ сайт
+- presetsync.py + PresetSync.jsx (panel preset-sync-panel): direction Сайт→Превью / Превью→Сайт, «Показать различия» (sitecompare.compare), then «Копировать» with confirm. Receiver saves «До синхронизации · дата» set, backup (Перенос данных → «Вернуть как было»), copies all settings + autotrade rules + photo filter (keys/tokens/enabled/executor kept), optional backtest trades + breakout history + rule packages (replaced: merge + remove missing), then saves «С сайта · …» / «Из превью · …» set.
+- Pull = read the other side by its transfer key; push = POST /api/sync/remote/receive on the other side (its key), which pulls back from here (this install's key, auto-created). Status: /api/presets/sync/status?direction=. Push requires the site to run this build (publish first).
+- Tested in preview with the test-user cabinet as the «other side»: pull (44 diffs → 0) and push with extra (trades/breakouts/rules replaced), presets created.

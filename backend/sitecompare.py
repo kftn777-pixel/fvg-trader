@@ -109,13 +109,8 @@ async def compare(url=None, key=None):
             "settings_same": m["local"].get("settings_hash") == m["fingerprint"].get("settings_hash")}
 
 
-async def copy_from_site(url=None, key=None):
-    """Backs up this install's settings, then overwrites them with the site's (autotrade stays off here: token/enabled/executor are kept)."""
-    url, key = await remember(url, key)
-    await ds.remote_manifest(url, key)
-    parts = {c: [await ds._pseudo(c, local=True)] for c in COLS}
-    await ds._store("backup", ds._pack({"version": ds.VERSION, "at": now_iso(), "sections": ["settings", "vision", "autotrade"], "parts": parts}),
-                    sections=["settings", "vision", "autotrade"])
+async def copy_settings(url, key):
+    """Settings, autotrade rules and the photo filter of the other install replace these (token/enabled/executor are kept)."""
     totals = {c: await ds.pull(url, key, c, 0) for c in COLS}
     site = dict(zip(COLS, await asyncio.gather(*(_remote_pseudo(url, key, c) for c in COLS))))
     for c, keys in (("@settings", ds.SETTINGS_KEYS), ("@vision", ds.VISION_KEYS)):
@@ -124,5 +119,16 @@ async def copy_from_site(url=None, key=None):
             await ds.db.settings.update_one({"_id": "main"}, {"$unset": {k: "" for k in gone}})
     cur = (await ds._raw_settings()).get("autotrade") or {}
     await save_settings({"autotrade": {**{k: v for k, v in cur.items() if k in ds.AT_SKIP}, **{k: v for k, v in site["@autotrade"].items() if k not in ds.AT_SKIP}}})
+    return totals
+
+
+async def copy_from_site(url=None, key=None):
+    """Backs up this install's settings, then overwrites them with the site's (autotrade stays off here: token/enabled/executor are kept)."""
+    url, key = await remember(url, key)
+    await ds.remote_manifest(url, key)
+    parts = {c: [await ds._pseudo(c, local=True)] for c in COLS}
+    await ds._store("backup", ds._pack({"version": ds.VERSION, "at": now_iso(), "sections": ["settings", "vision", "autotrade"], "parts": parts}),
+                    sections=["settings", "vision", "autotrade"])
+    totals = await copy_settings(url, key)
     await ds._log("pull", ["settings", "autotrade", "vision"], totals, now_iso(), url)
     return {"ok": True, "totals": totals, **await compare(url, key)}

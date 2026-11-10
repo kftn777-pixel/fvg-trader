@@ -10,6 +10,7 @@ import { ComparePanel } from "@/components/presets/ComparePanel";
 import { SettingsSheet } from "@/components/presets/SettingsSheet";
 import { PureMode } from "@/components/presets/PureMode";
 import { DayHistory } from "@/components/presets/DayHistory";
+import { PresetSync } from "@/components/presets/PresetSync";
 
 const useAction = (load) => {
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,7 @@ export default function Presets() {
         </button>
       </div>
       <PureMode onChange={load} />
+      <Panel title="Синхронизация превью ↔ сайт" testId="preset-sync-panel"><PresetSync onDone={load} /></Panel>
       <Panel title="Сохранить текущие настройки" testId="preset-save-panel">
         <SaveBar busy={busy} onSave={(name) => run(() => api.post("/presets", { name }), (r) => `Релиз «${r.name}» сохранён`)} />
       </Panel>

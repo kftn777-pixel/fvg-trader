@@ -165,10 +165,11 @@ async def listing():
     return {"items": out[::-1], "max": MAX}
 
 
-async def create(name):
+async def create(name, busy_ok=False):
     if await db.presets.count_documents({}) >= MAX:
         raise ValueError(f"не больше {MAX} релизов — удалите старые")
-    await _busy()
+    if not busy_ok:
+        await _busy()
     snap = await snapshot()
     doc = {"id": new_id(), "name": _name(name), "created_at": now_iso(), "updated_at": None, "applied_at": None,
            "settings": snap, "metrics": await results(snap)}

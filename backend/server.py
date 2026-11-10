@@ -1441,6 +1441,72 @@ async def sync_site_copy(body: SiteSrc):
         raise HTTPException(400, str(e))
 
 
+class PresetSync(SiteSrc):
+    direction: Literal["pull", "push"]
+    extra: bool = False
+    label: str = Field("Синхронизация", max_length=40)
+    self_url: Optional[str] = None
+
+
+class RemoteReceive(BaseModel):
+    url: str
+    key: str
+    extra: bool = False
+    label: str = Field("Синхронизация", max_length=40)
+
+
+@api.post("/presets/sync/compare")
+async def preset_sync_compare(body: SiteSrc):
+    import sitecompare
+    try:
+        return await sitecompare.compare(body.url, body.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/presets/sync/run")
+async def preset_sync_run(body: PresetSync):
+    import presetsync
+    import sitecompare
+    try:
+        url, key = await sitecompare.remember(body.url, body.key)
+        if body.direction == "pull":
+            return presetsync.start(url, key, body.extra, body.label)
+        return await presetsync.push(url, key, body.extra, body.label, body.self_url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.get("/presets/sync/status")
+async def preset_sync_status(direction: Literal["pull", "push"] = "pull"):
+    import presetsync
+    import sitecompare
+    if direction == "pull":
+        return presetsync.status()
+    url, key = await sitecompare.saved()
+    try:
+        return await presetsync.push_status(url, key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/sync/remote/receive")
+async def sync_remote_receive(body: RemoteReceive, x_sync_key: Optional[str] = Header(None)):
+    import presetsync
+    await _sync_auth(x_sync_key)
+    try:
+        return presetsync.start(body.url.strip().rstrip("/"), body.key.strip(), body.extra, body.label)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@api.get("/sync/remote/receive-status")
+async def sync_remote_receive_status(x_sync_key: Optional[str] = Header(None)):
+    import presetsync
+    await _sync_auth(x_sync_key)
+    return presetsync.status()
+
+
 @api.get("/tpcap")
 async def tpcap_overview():
     return await tpcap.overview()

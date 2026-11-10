@@ -11,7 +11,7 @@ const v = (x) => (x == null || x === "" ? "—" : String(x));
 
 const Chips = ({ items, tone }) => items?.length ? <div className={`text-[10px] font-mono ${tone} mt-0.5 break-words`}>{items.join(", ")}</div> : null;
 
-const Table = ({ rows, testId, cols = ["Параметр", "Превью (здесь)", "Сайт"] }) => (
+export const Table = ({ rows, testId, cols = ["Параметр", "Превью (здесь)", "Сайт"] }) => (
   <table className="w-full text-xs" data-testid={testId}>
     <thead><tr className="text-left text-[10px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">{cols.map((c) => <th key={c} className="py-2 px-2 font-medium">{c}</th>)}</tr></thead>
     <tbody>{rows.map((r, i) => (
