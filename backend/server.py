@@ -2724,6 +2724,14 @@ async def health():
     return {"status": "ok"}
 
 
+@api.get("/pairrank")
+async def pairrank_get(force: bool = False):
+    import pairrank
+    import posodds
+    await posodds.ensure()
+    return {**await pairrank.get(force), "model_job": posodds.job()}
+
+
 @api.get("/datacheck")
 async def datacheck_report():
     import datacheck

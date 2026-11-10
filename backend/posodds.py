@@ -19,13 +19,13 @@ from analysis import atr
 from core import db, now_iso
 from tenant import PerUser
 
-V = 2
+V = 3
 FLOOR, MIN_N, MIN_COND, MIN_INST, CAP = 0.3, 15, 10, 10, 0.95
 STATES = (-0.5, 0.0, 0.5, 1.0)
 IMB_RU = {"s": "малый", "m": "средний", "l": "крупный", "-": "—"}
 KIND_RU = {"forex": "Форекс", "metals": "Металлы", "commodities": "Товары", "indices": "Индексы", "stocks": "Акции", "crypto": "Крипто"}
 H4 = grid.H4
-KD, ST, IB, MFE, MAE, TP, WIN, BASE, T_IN, T_END, RR, RES = range(12)
+KD, ST, IB, MFE, MAE, TP, WIN, BASE, T_IN, T_END, RR, RES, OPP = range(13)
 STEP = 0.1
 _job = PerUser({"task": None, "stage": "", "error": None})
 _mem = PerUser({"at": None, "m": None})
@@ -45,6 +45,18 @@ def entry_imbalance(bars, setup_t, direction):
     gap = bar["l"] - b2["h"] if direction == "long" else b2["l"] - bar["h"]
     a = atr(bars[max(0, s - 15):s + 1])
     return round(gap / a, 3) if gap > 0 and a else None
+
+
+def fvgs(bars, i, lg, j=None):
+    """H4 FVGs completed in bars i+1…j−1 (default: to the end): (index, +1 with / −1 against the position, size in ATR(14))."""
+    out = []
+    for k in range(max(i + 1, 2), len(bars) if j is None else j):
+        up, dn = bars[k]["l"] - bars[k - 2]["h"], bars[k - 2]["l"] - bars[k]["h"]
+        gap, sg = (up, 1) if up > 0 else (dn, -1) if dn > 0 else (0, 0)
+        if sg:
+            a = atr(bars[max(0, k - 15):k + 1])
+            out.append((k, sg if lg else -sg, round(gap / a, 3) if a else 0.0))
+    return out
 
 
 def keys(kd, st, ib):
@@ -149,7 +161,7 @@ def walk(rows):
             if not _passed(r, s):
                 continue
             f = forecast(st, s, r[RR], f_inst)
-            for kk in (f"{key}|{s:g}", f"all|{s:g}"):
+            for kk in (f"{key}|{s:g}", f"all|{s:g}", f"inst|{r[BASE]}"):
                 a = acc[kk]
                 if f["p_tp"] is not None:
                     a[0] += (f["p_tp"] >= 0.5) == bool(r[TP])
@@ -175,8 +187,9 @@ def _feat(items, bars):
         mfe = max(((b["h"] - e) if lg else (e - b["l"])) for b in win) / risk
         mae = max(((e - b["l"]) if lg else (b["h"] - e)) for b in win) / risk
         ib = entry_imbalance(bars, it["setup"], it["dir"]) if it.get("setup") else None
+        opp = any(x[1] < 0 for x in fvgs(bars, i, lg, j))
         out.append([it["kd"], it["st"], imb_bucket(ib), round(max(mfe, 0), 3), round(max(mae, 0), 3), bool(it["tp"]), it["r"] > 0.05,
-                    it["base"], it["t_in"], it["end"], round(abs(it["tp_px"] - e) / risk, 3) if it.get("tp_px") else None, round(it["r"], 3)])
+                    it["base"], it["t_in"], it["end"], round(abs(it["tp_px"] - e) / risk, 3) if it.get("tp_px") else None, round(it["r"], 3), opp])
     return out
 
 
@@ -252,13 +265,32 @@ async def model():
         return None
     if _mem["at"] != m["at"]:
         doc = await db.posodds.find_one({"_id": "model"}, {"_id": 0})
-        stores, inst = defaultdict(Store), defaultdict(Store)
+        stores, inst, rev = defaultdict(Store), defaultdict(Store), defaultdict(lambda: [0, 0])
         for r in doc["rows"]:
             for k in keys(r[KD], r[ST], r[IB]):
                 stores[k].add(r)
             inst[r[BASE]].add(r)
-        _mem.update(at=m["at"], m={"stores": stores, "inst": inst, "acc": doc["acc"], "n": doc["n"], "at": doc["at"]})
+            if len(r) > OPP and r[OPP]:
+                rev[r[BASE]][0] += 1
+                rev[r[BASE]][1] += r[RES] <= 0
+        _mem.update(at=m["at"], m={"stores": stores, "inst": inst, "acc": doc["acc"], "n": doc["n"], "at": doc["at"], "rev": dict(rev)})
     return _mem["m"]
+
+
+async def inst_stats():
+    """Per instrument: reversal after the first opposite H4 FVG (share of such trades closed ≤ 0) and the hit rate of the take forecasts."""
+    m = await model()
+    if not m:
+        return {}
+    out = {}
+    for b in set(m["inst"]) | set(m["rev"]):
+        n_o, n_r = m["rev"].get(b, (0, 0))
+        a = m["acc"].get(f"inst|{b}") or [0, 0, 0, 0]
+        st = m["inst"].get(b)
+        out[b] = {"rev_pct": round(100 * n_r / n_o) if n_o >= MIN_INST else None, "rev_n": n_o,
+                  "loss_pct": round(100 * float((st.cols()[4] <= 0).mean())) if st and st.n else None,
+                  "acc_tp": round(100 * a[0] / a[1]) if a[1] >= 20 else None, "acc_n": a[1]}
+    return out
 
 
 def _acc(acc, key, s):

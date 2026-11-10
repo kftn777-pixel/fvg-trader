@@ -18,6 +18,7 @@ import { MirrorCard } from "@/components/stats/MirrorCard";
 import { GridRecPanel } from "@/components/stats/GridRecPanel";
 import { OpenPositions } from "@/components/OpenPositions";
 import { ManualClosed } from "@/components/stats/ManualClosed";
+import { PairRank } from "@/components/stats/PairRank";
 
 const VIEWS = [["main", "Основная стратегия"], ["virtual", "Тестовые стратегии"]];
 
@@ -122,6 +123,7 @@ export default function Statistics() {
             <Compare testId="bot-vs-me-stats" title={`Бот против меня · ${s.bot_vs_me.n} решений`} a={s.bot_vs_me.bot} b={s.bot_vs_me.me} la="Бот" lb={`Я (взял ${s.bot_vs_me.took} · ручных ${s.bot_vs_me.manual_n})`} />
           </div>
           <ManualClosed mc={s.manual_closed} />
+          <PairRank />
           <Slices s={s} />
           <GridRecPanel tick={tick} />
           <StopOptPanel />

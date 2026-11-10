@@ -9,25 +9,26 @@ const usd = (v) => (v == null ? "" : ` · ${v > 0 ? "+" : ""}${v.toLocaleString(
 export const ODDS_HEAD = ["До цели", "Ранний выход", "Выход R / $"];
 
 const money = (v) => (v == null ? "—" : `${Math.round(v).toLocaleString("ru-RU")} $`);
-export const SIZE_HEAD = ["Лот, $", "До цели R / $"];
+export const SIZE_HEAD = ["Лот, $", "Тейк по цели"];
 
-/** Position size: value and margin in $ (≈ — estimated by leverage), lots at the broker; the take to the target in R and $. */
-export const SizeCells = ({ s, testId }) => (<>
+/** Position size: value and margin in $ (≈ — estimated by leverage), lots at the broker; the take to the target in R and $ with the advisor's chance. */
+export const SizeCells = ({ s, ptp, testId }) => (<>
   <td className="px-2 py-1.5 font-mono text-xs whitespace-nowrap" data-testid={`${testId}-lot`}
     title={s?.margin_exact ? "залог — точный, по данным брокера" : "залог — оценка: объём ÷ плечо счёта"}>
     <div className="text-neutral-200">{money(s?.value_usd)}{s?.lots != null && <span className="text-neutral-500"> ({s.lots} лот)</span>}</div>
     <div className="text-[10px] text-neutral-500">залог {s?.margin_exact ? "" : "≈"}{money(s?.margin_usd)}</div>
   </td>
-  <td className="px-2 py-1.5 font-mono text-xs text-emerald-300 whitespace-nowrap" data-testid={`${testId}-tp`}>
-    {s?.tp_r != null ? `+${s.tp_r}R${s.tp_usd != null ? ` · +${money(s.tp_usd)}` : ""}` : "—"}
+  <td className="px-2 py-1.5 font-mono text-xs whitespace-nowrap" data-testid={`${testId}-tp`} title="тейк по цели и вероятность дойти до него по истории группы (советник)">
+    <div className="text-emerald-300">{s?.tp_r != null ? `+${s.tp_r}R${s.tp_usd != null ? ` · +${money(s.tp_usd)}` : ""}` : "—"}</div>
+    <div className={`text-[10px] ${pctTone(ptp)}`} data-testid={`${testId}-tp-p`}>{ptp != null ? `вероятность ${ptp}%` : "вероятность —"}</div>
   </td>
 </>);
 
 /** Three Terminal cells: advisor's chance of the take, of the early exit, the exit size in R and $. */
-export const OddsCells = ({ o, testId }) => {
+export const OddsCells = ({ o, testId, skipTp }) => {
   const t = o ? `${o.group} · сделок в группе: ${o.n}` : "советник ещё не оценил (нет истории группы)";
   return (<>
-    <td className={`px-2 py-1.5 font-mono text-xs ${pctTone(o?.p_tp)}`} title={t} data-testid={`${testId}-ptp`}>{o?.p_tp != null ? `${o.p_tp}%` : "—"}</td>
+    {!skipTp && <td className={`px-2 py-1.5 font-mono text-xs ${pctTone(o?.p_tp)}`} title={t} data-testid={`${testId}-ptp`}>{o?.p_tp != null ? `${o.p_tp}%` : "—"}</td>}
     <td className={`px-2 py-1.5 font-mono text-xs ${pctTone(o?.p_ex)}`} title={t} data-testid={`${testId}-pex`}>{o?.p_ex != null ? `${o.p_ex}%` : "—"}</td>
     <td className="px-2 py-1.5 font-mono text-xs text-sky-300 whitespace-nowrap" title={o?.exit_px ? `точка раннего выхода ${o.exit_px}` : t} data-testid={`${testId}-exit`}>
       {o?.exit_r != null ? `+${o.exit_r}R${usd(o.exit_usd)}` : "—"}</td>

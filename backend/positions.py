@@ -1,8 +1,11 @@
 """Live W-breakout trades as journal rows (they live in `breakouts`, not `trades`) and open positions with floating profit."""
 import asyncio
+import logging
 import re
 from datetime import datetime, timezone
 from core import db
+
+log = logging.getLogger("positions")
 
 BO_STATUS = {"open": "open", "pending": "pending", "tp": "closed", "sl": "closed", "timeout": "closed", "manual": "closed", "no_fill": "cancelled", "cancelled": "cancelled"}
 
@@ -71,9 +74,10 @@ async def pending_positions(live):
     syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
     px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
     odds = await _odds([{**r, "status": "pending"} for r in rows], px, {}, await money.current_risk())
+    ranks = await _ranks(rows, odds)
     out = [{"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
             "sl": r.get("sl"), "tp": r.get("tp"), "price": px.get(r.get("feed_symbol", r["symbol"])), "in_broker": r["id"] in held, "setup_time": r.get("setup_time"),
-            "odds": odds.get(r["id"])}
+            "odds": odds.get(r["id"]), "rank": ranks.get(r["id"])}
            for r in rows]
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     return {"rows": out, "n": len(out)}
@@ -116,6 +120,31 @@ async def manual_close(kind, tid, live):
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "status": "cancelled" if pending else "closed", "manual_r": r, "price": price, "broker": broker}
+
+
+async def _ranks(rows, odds, sizes=None):
+    """Per row: places/stars of the pair and of pair+strategy, the instrument's reversal after an opposite FVG, and (open) the verdict."""
+    import autotrade as at
+    import pairrank
+    import posodds
+    import verdict
+    try:
+        pairs, combos = await pairrank.lookup()
+    except Exception as e:  # noqa: BLE001
+        log.warning("pairrank: %s", e)
+        pairs, combos = {}, {}
+    inst = await posodds.inst_stats()
+    cut = lambda v: v and {k: v.get(k) for k in ("place", "of", "stars", "n", "total_r", "avg_r", "total_usd", "avg_usd", "wr")}  # noqa: E731
+    out = {}
+    for r in rows:
+        sym = r.get("feed_symbol", r["symbol"])
+        p, c, ins = pairs.get(r["symbol"]) or pairs.get(sym), combos.get(f"{r['symbol']}|{r['strategy']}"), inst.get(at._base(sym)) or {}
+        od = odds.get(r["id"]) or {}
+        ctx = od.pop("_ctx", None)
+        v = verdict.build({**ctx, "pair": p, "combo": c, "inst": ins, "rr": (sizes or {}).get(r["id"], {}).get("tp_r") or ctx["rr"]}) if ctx and sizes is not None else None
+        out[r["id"]] = {"pair": cut(p), "combo": cut(c), "rev_pct": ins.get("rev_pct"), "rev_n": ins.get("rev_n"), "acc_tp": ins.get("acc_tp"),
+                        "opp_now": od.get("opp_now"), "verdict": v}
+    return out
 
 
 async def _sizes(rows, px, orders, usd_r):
@@ -162,6 +191,7 @@ async def open_positions(live):
     risk_usd = await money.current_risk()
     odds = await _odds(rows, px, orders, risk_usd)
     sizes = await _sizes(rows, px, orders, risk_usd)
+    ranks = await _ranks(rows, odds, sizes)
     out = []
     for r in rows:
         p, risk = px.get(r.get("feed_symbol", r["symbol"])), abs((r.get("entry") or 0) - (r.get("sl") or 0))
@@ -172,7 +202,7 @@ async def open_positions(live):
         out.append({"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
                     "sl": r.get("sl"), "tp": r.get("tp"), "price": p, "float_r": fr, "float_usd": usd,
                     "usd_src": ("bybit" if o.get("bybit") else "mt5") if broker else "calc", "in_broker": o is not None, "oid": o and o["oid"],
-                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]), "size": sizes.get(r["id"]),
+                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]), "size": sizes.get(r["id"]), "rank": ranks.get(r["id"]),
                     "realized_usd": o.get("profit") if o and o.get("partial") else None, "setup_time": r.get("setup_time")})
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     rs, us = [x["float_r"] for x in out if x["float_r"] is not None], [x["float_usd"] for x in out if x["float_usd"] is not None]
