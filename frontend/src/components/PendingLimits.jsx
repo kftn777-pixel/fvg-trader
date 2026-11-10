@@ -34,7 +34,7 @@ export const PendingLimits = ({ testId = "pending-limits", onOpen, tick, onChang
                 <td className="px-2 py-1.5 font-mono text-xs text-red-300">{fmtPrice(p.sl, p.symbol)}</td>
                 <td className="px-2 py-1.5 font-mono text-xs text-emerald-300">{fmtPrice(p.tp, p.symbol)}</td>
                 <OddsCells o={p.odds} testId={`${testId}-odds-${i}`} />
-                <RevCell k={p.rank} testId={`${testId}-rev-${i}`} />
+                <RevCell k={p.rank} dir={p.direction} testId={`${testId}-rev-${i}`} />
                 <td className="px-2 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500">{p.in_broker ? "да" : "нет"}</td>
                 <td className="px-2 py-1.5"><CloseTradeButton p={p} pending onDone={() => { load(); onChange?.(); }} testId={`${testId}-close-${i}`} /></td>
               </tr>

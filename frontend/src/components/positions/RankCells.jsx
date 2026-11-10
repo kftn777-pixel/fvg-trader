@@ -29,14 +29,28 @@ export const RankCells = ({ k, testId }) => (<>
   <Place x={k?.combo} testId={`${testId}-combo`} />
 </>);
 
-/** Reversal after the first opposite H4 FVG on this pair; «есть» — such an imbalance already formed after the entry. */
-export const RevCell = ({ k, testId }) => (
-  <td className="px-2 py-1.5 font-mono text-xs whitespace-nowrap" data-testid={testId}
-    title={k?.rev_pct != null ? `из ${k.rev_n} сделок по паре, где после входа появился встречный H4-имбаланс, ${k.rev_pct}% закрылись в минус` : "истории по паре мало"}>
-    <span className={k?.rev_pct == null ? "text-neutral-600" : k.rev_pct >= 70 ? "text-red-400" : k.rev_pct >= 50 ? "text-amber-300" : "text-emerald-400"}>{k?.rev_pct != null ? `${k.rev_pct}%` : "—"}</span>
-    {k?.opp_now && <span className="ml-1 text-[10px] text-red-300 border border-red-500/40 px-1">есть</span>}
-  </td>
-);
+const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+/** Reversal after the first opposite H4 FVG on this pair; «есть» — one formed after the entry, «сильнее» — stronger than the entry imbalance;
+ *  when the advisor sees a reversal (≥ 50%) — its probability now, re-counted every 10 minutes. */
+export const RevCell = ({ k, dir, testId }) => {
+  const arrow = dir === "long" ? "↓" : "↑";
+  const now = k?.rev_now;
+  return (
+    <td className="px-2 py-1.5 font-mono text-xs whitespace-nowrap" data-testid={testId}
+      title={k?.rev_pct != null ? `из ${k.rev_n} сделок по паре, где после входа появился встречный H4-имбаланс, ${k.rev_pct}% закрылись в минус (обычно ${k.loss_pct}%)` : "истории по паре мало"}>
+      <span className={k?.rev_pct == null ? "text-neutral-600" : k.rev_pct >= 70 ? "text-red-400" : k.rev_pct >= 50 ? "text-amber-300" : "text-emerald-400"}>{k?.rev_pct != null ? `${k.rev_pct}%` : "—"}</span>
+      {k?.opp_now && !k.strong && <span className="ml-1 text-[10px] text-amber-300 border border-amber-500/40 px-1" data-testid={`${testId}-opp`}
+        title={`встречных H4-имбалансов после входа: ${k.opp_n}, крупнейший ${k.opp_max} ATR${k.ref_ib ? ` · входной ${k.ref_ib} ATR` : ""}`}>есть</span>}
+      {k?.strong && <span className="ml-1 text-[10px] text-white bg-red-600/80 px-1 font-bold" data-testid={`${testId}-strong`}
+        title={`встречный H4-имбаланс ${k.opp_max} ATR сильнее входного ${k.ref_ib} ATR`}>{arrow} сильнее</span>}
+      {now && now.p >= 50 && (
+        <div className={`text-[10px] ${now.p >= 60 ? "text-red-300" : "text-amber-300"}`} data-testid={`${testId}-now`}
+          title={`${now.p}% из ${now.n} похожих сделок (${now.level}) дошли до этого уровня и закрылись в минус; пересчёт каждые 10 минут`}>
+          разворот сейчас {now.p}% · {hhmm(now.at)}</div>)}
+    </td>
+  );
+};
 
 const LABEL = { hold: ["Держать до цели", "text-emerald-300 border-emerald-500/50 bg-emerald-500/10"], close: ["Закрыть / ранний выход", "text-red-300 border-red-500/50 bg-red-500/10"], plan: ["По плану", "text-neutral-300 border-[#333]"] };
 

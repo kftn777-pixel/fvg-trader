@@ -143,7 +143,7 @@ async def _ranks(rows, odds, sizes=None):
         ctx = od.pop("_ctx", None)
         v = verdict.build({**ctx, "pair": p, "combo": c, "inst": ins, "rr": (sizes or {}).get(r["id"], {}).get("tp_r") or ctx["rr"]}) if ctx and sizes is not None else None
         out[r["id"]] = {"pair": cut(p), "combo": cut(c), "rev_pct": ins.get("rev_pct"), "rev_n": ins.get("rev_n"), "acc_tp": ins.get("acc_tp"),
-                        "opp_now": od.get("opp_now"), "verdict": v}
+                        "loss_pct": ins.get("loss_pct"), "verdict": v, **{k: od.get(k) for k in ("opp_now", "strong", "opp_max", "opp_n", "ref_ib", "rev_now")}}
     return out
 
 

@@ -473,3 +473,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - verdict.py: factors ev (25), p_tp (15), imbalance run with/against (15), first two opposite imbalances vs entry imbalance (10), reversal after opposite (10), state vs exit/cancel points (10), pair stars (8), combo stars (7); advisor factors × trust (acc/65, ≤1). ≥+10 hold, ≤−10 close.
 - Terminal: Место пары, Пара + стратегия, Тейк по цели (R · $ · вероятность), Разворот после встречного (+ «есть»), Совет popover. Pending: places + reversal. Statistics: PairRank panel (3 tabs, sortable).
 - Tested: iteration_59 (backend 12/12, frontend 100%); minor notes fixed (2★ cap R or $, no force recompute, neutral rev without data, «мало данных», sticky pair column, sort direction toggle).
+
+## 2026-11 — «Разворот после встречного»: знак «сильнее» и вероятность разворота сейчас
+- posodds V=4: OPPX column (max opposite FVG / entry imbalance; ref_imbalance = setup-bar FVG or last same-direction FVG ≤6 bars before), model "rv" arrays; rev_now(kd, st, base, strong, r_now) = share closed ≤0 among trades with opposite FVG (stronger or not, as now) that reached the current state; levels pair → kind|strategy → kind → all (≥30).
+- poscard.reversal (cache 10 min per position) used by Terminal rows and Telegram; _rev_alert: «🔻 Вероятность разворота сейчас N%» when ≥60%, ≤1 per 15 min, repeat only if +5 points or after 1 h; buttons «Ранний выход» / «Развернуть на 180°».
+- Terminal RevCell: «есть» (opposite formed), red «↓/↑ сильнее» (stronger than entry), «разворот сейчас N% · HH:MM» when ≥50%. Verdict rev factor uses the live probability vs pair's usual loss rate.
+- Tested: tests/manual_revnow.py (levels, alert thresholds), API rows, model rebuild in preview.

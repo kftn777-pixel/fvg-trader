@@ -80,6 +80,24 @@ async def _bars(sym):
 
 
 _ib = {}
+_rev = {}
+REV_EVERY, REV_TG, REV_STEP = 600, 60, 5
+
+
+async def reversal(key, closed, seq, setup_t, direction, kd, st, base, r_now):
+    """Opposite imbalances after the entry, whether one is stronger than the entry imbalance and the reversal probability now (re-counted every 10 min)."""
+    opps = [x[2] for x in seq if x[1] < 0]
+    if not opps:
+        return {"opp_now": False}
+    ref = posodds.ref_imbalance(closed, setup_t, direction) if setup_t else None
+    strong = bool(ref and max(opps) > ref)
+    hit = _rev.get(key)
+    if not hit or time.time() - hit[0] >= REV_EVERY or hit[2] != strong:
+        hit = (time.time(), await posodds.rev_now(kd, st, base, strong, r_now), strong)
+        _rev[key] = hit
+    p = hit[1]
+    return {"opp_now": True, "opp_max": round(max(opps), 2), "opp_n": len(opps), "ref_ib": ref, "strong": strong,
+            "rev_now": {**p, "at": datetime.fromtimestamp(hit[0], timezone.utc).isoformat()} if p else None}
 
 
 async def row_odds(r, price, o=None, usd_r=None):
@@ -106,13 +124,14 @@ async def row_odds(r, price, o=None, usd_r=None):
     t_in = r.get("fill_t") or (setup_t + posodds.H4 if setup_t else None)
     i = next((n for n, b in enumerate(closed) if b["t"] >= t_in), len(closed)) if t_in and r.get("status") != "pending" else len(closed)
     seq = [(k, sg_, sz) for k, sg_, sz in posodds.fvgs(closed, i - 1, r["direction"] == "long")] if i < len(closed) else []
+    rv = await reversal(r["id"], closed, seq, setup_t, r["direction"], kind_of(r["symbol"]), st, at._base(r["symbol"]), r_now) if seq else {"opp_now": False}
     per_r = (await _per_r(o, risk, r_now) if o else None) or usd_r
     ex = od.get("exit_r")
     pct = lambda p: None if p is None else round(100 * p)  # noqa: E731
     return {"p_tp": pct(od.get("p_tp")), "p_ex": pct(od.get("p_ex")), "exit_r": ex, "exit_px": round(entry + sg * ex * risk, 10) if ex else None,
             "exit_usd": round(ex * per_r, 2) if ex and per_r else None, "group": posodds.group_ru(od), "n": od.get("n"),
             "early_on": bool(((o or {}).get("pc") or {}).get("early")), "rev": bool(((o or {}).get("pc") or {}).get("rev")),
-            "opp_now": any(x[1] < 0 for x in seq), "_ctx": {"odds": od, "r_now": r_now, "rr": rr, "seq": seq, "ib": _ib[r["id"]]}}
+            **rv, "_ctx": {"odds": od, "r_now": r_now, "rr": rr, "seq": seq, "ib": _ib[r["id"]], "rv": rv}}
 
 
 async def build(o):
@@ -343,6 +362,30 @@ async def move_thr(sym):
     return lv
 
 
+async def _rev_alert(o, c, closed, head):
+    """Telegram: reversal probability now ≥ 60% after an opposite imbalance (each 15 min at most, again only when it grew by 5 points)."""
+    import autotrade as at
+    from tagdrill import kind_of
+    t = await _trade_of(o)
+    t_in = datetime.fromisoformat(next((e["at"] for e in o.get("events") or [] if e.get("status") == "filled"), o["created_at"])).timestamp()
+    i = next((n for n, b in enumerate(closed) if b["t"] >= t_in - H4), len(closed))
+    seq = posodds.fvgs(closed, i - 1, o["direction"] == "long") if i < len(closed) else []
+    rv = await reversal(o["oid"], closed, seq, t["setup_t"], o["direction"], kind_of(o["app_symbol"]), t["st"], at._base(o["app_symbol"]), c["r_now"])
+    p = (rv.get("rev_now") or {}).get("p")
+    last = (o.get("pc") or {}).get("revp") or 0
+    if p is None or p < REV_TG or (last and p < last + REV_STEP and time.time() - ((o.get("pc") or {}).get("sent") or {}).get("revp", 0) < 3600):
+        return
+    if not await _sent_once(o, "revp", ALERT_GAP_S):
+        return
+    await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"pc.revp": p}})
+    n = rv["rev_now"]
+    why = (f"встречный H4-имбаланс {rv['opp_max']:.2f} ATR сильнее входного {rv['ref_ib']:.2f} ATR" if rv["strong"] else
+           f"встречных H4-имбалансов после входа: {rv['opp_n']} (до {rv['opp_max']:.2f} ATR)")
+    kb = [[{"text": "🎯 Ранний выход", "callback_data": f"p:early_on:{o['oid']}"}, {"text": "🔄 Развернуть на 180°", "callback_data": f"p:rev_ask:{o['oid']}"}]]
+    await _send_alert(o, f"{head}\n🔻 Вероятность разворота сейчас <b>{p}%</b> — {why}.\nТак закрывались в минус {p}% из {n['n']} похожих сделок ({n['level']}), "
+                         f"дошедших до {c['r_now']:+g}R.", {"inline_keyboard": kb})
+
+
 async def alerts(o, c):
     """Emergency messages of one position; returns True when the card must be refreshed (reversal signal)."""
     import advisor_facts as facts
@@ -382,6 +425,7 @@ async def alerts(o, c):
     closed, _ = await _bars(sym)
     if len(closed) < 3 or not a4:
         return False
+    await _rev_alert(o, c, closed, head)
     ib = c["ib_val"]
     thr = max(BIG_K * ib, BIG_MIN) if ib else BIG_NONE
     fill_t = datetime.fromisoformat(next((e["at"] for e in o.get("events") or [] if e.get("status") == "filled"), o["created_at"])).timestamp()

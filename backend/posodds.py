@@ -19,13 +19,13 @@ from analysis import atr
 from core import db, now_iso
 from tenant import PerUser
 
-V = 3
+V = 4
 FLOOR, MIN_N, MIN_COND, MIN_INST, CAP = 0.3, 15, 10, 10, 0.95
 STATES = (-0.5, 0.0, 0.5, 1.0)
 IMB_RU = {"s": "малый", "m": "средний", "l": "крупный", "-": "—"}
 KIND_RU = {"forex": "Форекс", "metals": "Металлы", "commodities": "Товары", "indices": "Индексы", "stocks": "Акции", "crypto": "Крипто"}
 H4 = grid.H4
-KD, ST, IB, MFE, MAE, TP, WIN, BASE, T_IN, T_END, RR, RES, OPP = range(13)
+KD, ST, IB, MFE, MAE, TP, WIN, BASE, T_IN, T_END, RR, RES, OPP, OPPX = range(14)
 STEP = 0.1
 _job = PerUser({"task": None, "stage": "", "error": None})
 _mem = PerUser({"at": None, "m": None})
@@ -45,6 +45,16 @@ def entry_imbalance(bars, setup_t, direction):
     gap = bar["l"] - b2["h"] if direction == "long" else b2["l"] - bar["h"]
     a = atr(bars[max(0, s - 15):s + 1])
     return round(gap / a, 3) if gap > 0 and a else None
+
+
+def ref_imbalance(bars, setup_t, direction):
+    """The entry imbalance for «stronger opposite» checks: the setup bar's FVG, else the last FVG in the trade direction within 6 bars before it."""
+    ib = entry_imbalance(bars, setup_t, direction)
+    if ib or not setup_t:
+        return ib
+    s = bisect_left([b["t"] for b in bars], setup_t)
+    own = [x[2] for x in fvgs(bars, max(0, s - 7), direction == "long", min(s + 1, len(bars))) if x[1] > 0]
+    return own[-1] if own else None
 
 
 def fvgs(bars, i, lg, j=None):
@@ -187,9 +197,11 @@ def _feat(items, bars):
         mfe = max(((b["h"] - e) if lg else (e - b["l"])) for b in win) / risk
         mae = max(((e - b["l"]) if lg else (b["h"] - e)) for b in win) / risk
         ib = entry_imbalance(bars, it["setup"], it["dir"]) if it.get("setup") else None
-        opp = any(x[1] < 0 for x in fvgs(bars, i, lg, j))
+        opps = [x[2] for x in fvgs(bars, i, lg, j) if x[1] < 0]
+        ref = ref_imbalance(bars, it["setup"], it["dir"]) if it.get("setup") else None
+        opp, oppx = bool(opps), (round(max(opps) / ref, 3) if opps and ref else None)
         out.append([it["kd"], it["st"], imb_bucket(ib), round(max(mfe, 0), 3), round(max(mae, 0), 3), bool(it["tp"]), it["r"] > 0.05,
-                    it["base"], it["t_in"], it["end"], round(abs(it["tp_px"] - e) / risk, 3) if it.get("tp_px") else None, round(it["r"], 3), opp])
+                    it["base"], it["t_in"], it["end"], round(abs(it["tp_px"] - e) / risk, 3) if it.get("tp_px") else None, round(it["r"], 3), opp, oppx])
     return out
 
 
@@ -265,7 +277,7 @@ async def model():
         return None
     if _mem["at"] != m["at"]:
         doc = await db.posodds.find_one({"_id": "model"}, {"_id": 0})
-        stores, inst, rev = defaultdict(Store), defaultdict(Store), defaultdict(lambda: [0, 0])
+        stores, inst, rev, rv = defaultdict(Store), defaultdict(Store), defaultdict(lambda: [0, 0]), defaultdict(list)
         for r in doc["rows"]:
             for k in keys(r[KD], r[ST], r[IB]):
                 stores[k].add(r)
@@ -273,8 +285,33 @@ async def model():
             if len(r) > OPP and r[OPP]:
                 rev[r[BASE]][0] += 1
                 rev[r[BASE]][1] += r[RES] <= 0
-        _mem.update(at=m["at"], m={"stores": stores, "inst": inst, "acc": doc["acc"], "n": doc["n"], "at": doc["at"], "rev": dict(rev)})
+                x = r[OPPX] if len(r) > OPPX and r[OPPX] is not None else -1.0
+                for k in (f"inst|{r[BASE]}", f"{r[KD]}|{r[ST]}", r[KD], "all"):
+                    rv[k].append((r[MFE], r[MAE], r[RES], x))
+        _mem.update(at=m["at"], m={"stores": stores, "inst": inst, "acc": doc["acc"], "n": doc["n"], "at": doc["at"], "rev": dict(rev), "rv": {k: np.array(v, float) for k, v in rv.items()}})
     return _mem["m"]
+
+
+REV_MIN = 30
+REV_LVL = {"inst": "по паре", "ks": "по типу и стратегии", "k": "по типу инструмента", "all": "по всем сделкам"}
+
+
+async def rev_now(kd, st, base, strong, r_now):
+    """Reversal probability now: trades with an opposite H4 FVG after the entry (stronger than the entry imbalance or not, as now) that reached
+    the current state (r_now ≥ 0 — MFE, below — MAE) and still closed ≤ 0. Most specific level with ≥ 30 such trades."""
+    m = await model()
+    if not m:
+        return None
+    for lvl, k in (("inst", f"inst|{base}"), ("ks", f"{kd}|{st}"), ("k", kd), ("all", "all")):
+        a = m["rv"].get(k)
+        if a is None or not len(a):
+            continue
+        msk = (a[:, 3] >= 1) if strong else (a[:, 3] < 1)
+        msk &= (a[:, 0] >= r_now) if r_now >= 0 else (a[:, 1] >= -r_now)
+        n = int(msk.sum())
+        if n >= REV_MIN:
+            return {"p": round(100 * float((a[msk, 2] <= 0).mean())), "n": n, "level": REV_LVL[lvl], "strong": bool(strong)}
+    return None
 
 
 async def inst_stats():

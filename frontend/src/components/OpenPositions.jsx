@@ -45,7 +45,7 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
                     {p.realized_usd != null && <span className="block text-[10px] font-normal text-neutral-500">уже закрыто частями {money(p.realized_usd)}</span>}</td>
                   <SizeCells s={p.size} ptp={p.odds?.p_tp} testId={`${testId}-size-${i}`} />
                   <OddsCells o={p.odds} skipTp testId={`${testId}-odds-${i}`} />
-                  <RevCell k={p.rank} testId={`${testId}-rev-${i}`} />
+                  <RevCell k={p.rank} dir={p.direction} testId={`${testId}-rev-${i}`} />
                   <VerdictCell v={p.rank?.verdict} p={p} testId={`${testId}-verdict-${i}`} />
                   <td className="px-2 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500" title={p.usd_src === "calc" ? `расчёт: доход в R × риск ${d.risk_usd} $` : "плавающая прибыль со счёта"}>{SRC[p.usd_src]}{p.in_broker ? "" : " · не у брокера"}</td>
                   <td className="px-2 py-1.5"><div className="flex items-center gap-1">
