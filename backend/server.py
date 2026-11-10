@@ -2725,11 +2725,11 @@ async def health():
 
 
 @api.get("/pairrank")
-async def pairrank_get(force: bool = False):
+async def pairrank_get():
     import pairrank
     import posodds
     await posodds.ensure()
-    return {**await pairrank.get(force), "model_job": posodds.job()}
+    return {**await pairrank.get(), "model_job": posodds.job()}
 
 
 @api.get("/datacheck")

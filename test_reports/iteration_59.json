@@ -1,0 +1,37 @@
+{
+  "summary": "Iter59 (preview): tested pair rating + Terminal rank/verdict columns. Backend: 12/12 pytest pass (tests/test_pairrank_verdict_iter59.py). There are 68 pairs and 279 combos (215 ranked). No symbol contains ':' and there are no duplicate symbols. Stars are 1..5 in 0.5 steps. Every total_r<=0 pair has <=2★. Rows with n<10 have no place. Places run 1..N and follow the score. Stab_place runs 1..N. Combo n adds up to pair n. Open rows carry rank{pair,combo,rev_pct,rev_n,acc_tp,opp_now,verdict}. verdict.score == sum(pts), factors are sorted by |pts| desc, |pts|<=w, and the label matches the ±10 threshold. odds has no _ctx. Pending rows have verdict null. Frontend: Terminal open table has every required column. The verdict popover opens (EURUSD seed: 5 factors summing to -35, matching the badge) without opening the trade drawer. A normal row click still opens the drawer. The pending table has the Место пары / Пара + стратегия / Разворот columns. In Statistics, pairrank-panel has 3 tabs, sorting works, place ascending is the default and the stab tab defaults to stab_place. Terminal places match Statistics: EURUSD #49/68, EURUSD·S2 #84/215, NGAS #45/68, NGAS·R-A #78/215, GBPUSD #24, EU50 #1. No page errors. The seed was removed afterwards.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/pairrank", "issue": "The 2★ cap for a 'losing-in-total' pair only checks total_r. Pairs that are positive in R but lose in $ are not capped: AAPL is +240R / −5.7M$ at 3.5★, MSTR, XAUUSD and USDCHF are 3–3.5★. Pairs negative in R but positive in $ are capped: MA −10R / +43M$ gets 2★. Confirm whether 'losing' should mean R, $ or either."},
+      {"endpoint": "/api/pairrank?force=true", "issue": "Anyone in guest mode can force a full recompute, which ignores the 600s cache. Consider limiting force to admin."},
+      {"endpoint": "verdict.py rev factor", "issue": "When there is too little history (rev_pct None), the factor still adds −3 pts toward closing as soon as an opposite FVG exists. That pushes toward 'close' without any data; 0 may be more neutral."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Terminal open positions table (1920px)", "issues": ["18 columns overflow the container, so the table scrolls sideways. When the Совет button gets focus, the Вход/Пара columns scroll out of view. Consider a sticky Пара column or more compact columns."]},
+      {"screen": "Terminal Место пары cells", "issues": ["Pairs with fewer than 10 trades show '—' (the reason is only in a tooltip). Statistics shows «мало данных» for the same case, and the requirement asks for «мало данных»."]},
+      {"screen": "Statistics PairRank headers", "issues": ["The sort marker is always ▾, even for ascending columns (place, std_r, max_ls, rev_pct). Clicking again does not reverse the direction."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_pairrank_verdict_iter59.py", "/app/backend/tests/manual_pairrank_dump.py", "/app/test_reports/pytest/iter59.xml"],
+  "action_items": [
+    "Optional: decide whether the 2★ cap should also apply when total_usd <= 0",
+    "Optional: show «мало данных» in the Terminal Место пары cells when there is no place",
+    "Optional: sticky Пара column / ascending sort marker / restrict force recompute"
+  ],
+  "critical_code_review_comments": [
+    "positions._ranks removes _ctx by mutating the odds dicts in place (od.pop). This works because the same dict objects are returned in the response, but it is fragile; prefer building a copy.",
+    "pairrank._norm rebuilds the reverse TV map for every row. This is cheap now but is O(rows × TV); build the map once.",
+    "_rank uses argsort for places, so tied scores get an arbitrary order. Acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/test_pairrank_verdict_iter59.py", "/app/backend/tests/manual_pairrank_dump.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Seeded uitestpc01 (EURUSD S2 long) with seed_poscard_ui.py and removed it after the tests (--remove). No other data was changed. No real-row action buttons were pressed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the regression with: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_pairrank_verdict_iter59.py. The open-position tests need the seed (seed_poscard_ui.py); the NGAS R-A preview trade is also open. Seeded EURUSD verdict ≈ −35 'close' (ev −25, p_tp −12, run +2, pair −2, combo +2). NGAS verdict ≈ −4 'plan'. Pending table had 5 rows (GBPUSD, EU50, BABA, CADJPY, FRA40)."
+}

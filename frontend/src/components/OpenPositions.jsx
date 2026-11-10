@@ -34,7 +34,7 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
               {d.rows.map((p, i) => (
                 <tr key={p.id} data-testid={`${testId}-row-${i}`} onClick={() => onOpen?.(p)} className={`border-b border-[#1a1a1a] ${onOpen ? "cursor-pointer hover:bg-[#1a1a1a]" : ""}`}>
                   <td className="px-2 py-1.5 font-mono text-xs text-neutral-400 whitespace-nowrap">{fmtDate(p.setup_time)}</td>
-                  <td className="px-2 py-1.5 font-mono text-xs font-bold">{p.symbol}</td>
+                  <td className="px-2 py-1.5 font-mono text-xs font-bold sticky left-0 z-10 bg-[#111111]">{p.symbol}</td>
                   <RankCells k={p.rank} testId={`${testId}-rank-${i}`} />
                   <td className="px-2 py-1.5 font-mono text-xs">{stratLabel(p.strategy)}</td>
                   <td className={`px-2 py-1.5 font-mono text-xs ${p.direction === "long" ? "text-emerald-400" : "text-red-400"}`}>{p.direction === "long" ? "L" : "S"}</td>

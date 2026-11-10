@@ -17,7 +17,7 @@ const tip = (x) => (x ? `${x.n} сделок · итог ${signR(x.total_r)} · 
 
 const Place = ({ x, testId }) => (
   <td className="px-2 py-1.5 font-mono text-xs whitespace-nowrap" title={tip(x)} data-testid={testId}>
-    {x?.place ? <><span className="text-neutral-200">#{x.place}</span><span className="text-neutral-600">/{x.of}</span> <Stars v={x.stars} /></> : <span className="text-neutral-600">—</span>}
+    {x?.place ? <><span className="text-neutral-200">#{x.place}</span><span className="text-neutral-600">/{x.of}</span> <Stars v={x.stars} /></> : <span className="text-[10px] text-neutral-600">мало данных</span>}
   </td>
 );
 

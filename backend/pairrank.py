@@ -83,7 +83,7 @@ def _rank(table, stab=False):
     for k, sc, pl in zip(ok, score, (-score).argsort().argsort() + 1):
         v = table[k]
         stars = round((1 + 4 * sc) * 2) / 2
-        v.update(score=round(100 * float(sc)), stars=min(stars, 2.0) if v["total_r"] <= 0 else stars, place=int(pl), of=len(ok))
+        v.update(score=round(100 * float(sc)), stars=min(stars, 2.0) if v["total_r"] <= 0 or v["total_usd"] <= 0 else stars, place=int(pl), of=len(ok))
     if stab:
         sc = 0.5 * col("pos_months") + 0.25 * (1 - col("std_r")) + 0.25 * (1 - col("max_ls"))
         for k, s, pl in zip(ok, sc, (-sc).argsort().argsort() + 1):

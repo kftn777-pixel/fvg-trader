@@ -467,3 +467,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## 2026-11 — Терминал: объём, залог, тейк в R и $
 - positions._sizes → row "size": lots, value_usd (MT5: lots × tick_value / tick_size × price; Bybit: qty × price; else $/R × price ÷ risk), margin_usd (exact: EA pm per position / Bybit qty × entry ÷ leverage; else value ÷ account leverage, marked ≈), tp_r and tp_usd.
 - UI SizeCells (PosOdds.jsx): columns «Лот, $» (объём + лоты, залог) and «До цели R / $» in open positions. Self-tested in preview (seeded position).
+
+## 2026-11 — Рейтинг пар, места, стабильность, совет «держать / закрыть»
+- pairrank.py (GET /api/pairrank, cache 10 min): closed backtest+live trades + BO backfill, TV names merged to app symbols; $ = atsim.risk_at (as «Как в автоторговле»), live broker profit when known. Score = ½ percentile(avg R, avg $) + ½ percentile(total R, total $); stars 1–5 by 0.5, ≥10 trades, losing in R or $ ≤ 2★; places for pairs and pair+strategy; stability = ½ profitable months + ¼ low spread + ¼ short losing streak; per instrument advisor accuracy (posodds walk inst|base) and reversal after first opposite H4 FVG (posodds OPP column, V=3) with base loss rate.
+- verdict.py: factors ev (25), p_tp (15), imbalance run with/against (15), first two opposite imbalances vs entry imbalance (10), reversal after opposite (10), state vs exit/cancel points (10), pair stars (8), combo stars (7); advisor factors × trust (acc/65, ≤1). ≥+10 hold, ≤−10 close.
+- Terminal: Место пары, Пара + стратегия, Тейк по цели (R · $ · вероятность), Разворот после встречного (+ «есть»), Совет popover. Pending: places + reversal. Statistics: PairRank panel (3 tabs, sortable).
+- Tested: iteration_59 (backend 12/12, frontend 100%); minor notes fixed (2★ cap R or $, no force recompute, neutral rev without data, «мало данных», sticky pair column, sort direction toggle).

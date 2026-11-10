@@ -58,7 +58,7 @@ def build(c):
     f += _seq(c.get("seq") or [], c.get("ib"))
     if any(x[1] < 0 for x in c.get("seq") or []):
         rp, lp = inst.get("rev_pct"), inst.get("loss_pct")
-        f.append(("rev", "Разворот после встречного имбаланса", -_clip((rp - (lp or 50)) / 20) if rp is not None else -0.3,
+        f.append(("rev", "Разворот после встречного имбаланса", -_clip((rp - (lp or 50)) / 20) if rp is not None else 0.0,
                   f"после первого встречного сделки по паре закрывались в минус в {rp}% ({inst.get('rev_n')}), обычно — в {lp}%" if rp is not None else "истории по паре мало"))
     ex, cn, rn = od.get("exit_r"), od.get("cancel_r"), c.get("r_now") or 0
     if ex is not None and rn >= ex:

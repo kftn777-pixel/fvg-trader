@@ -19,12 +19,12 @@ const STAB = [["stab_place", "Место", (x) => x.stab_place ? `#${x.stab_plac
 const ASC = new Set(["place", "stab_place", "std_r", "max_ls", "rev_pct"]);
 const TABS = { pairs: ["Пары", PROFIT], combos: ["Пара + стратегия", PROFIT], stab: ["Стабильность и советник", STAB] };
 
-const Head = ({ cols, sort, setSort }) => (
+const Head = ({ cols, sort, asc, setSort }) => (
   <thead><tr className="text-left text-[10px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">
     <th className="px-2 py-2 font-medium">Пара</th>
     {cols.map(([k, h]) => (
       <th key={k} className="px-2 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-white transition-colors duration-150" onClick={() => setSort(k)} data-testid={`pairrank-sort-${k}`}>
-        {h}{sort === k ? " ▾" : ""}</th>))}
+        {h}{sort === k ? (asc ? " ▴" : " ▾") : ""}</th>))}
   </tr></thead>
 );
 
@@ -32,28 +32,31 @@ const Head = ({ cols, sort, setSort }) => (
 export const PairRank = () => {
   const [d, setD] = useState(null);
   const [tab, setTab] = useState("pairs");
-  const [sort, setSort] = useState("place");
+  const [sort, setSortKey] = useState("place");
+  const [flip, setFlip] = useState(false);
+  const setSort = (k) => { if (k === sort) setFlip(!flip); else { setSortKey(k); setFlip(false); } };
   useEffect(() => { api.get("/pairrank").then((r) => setD(r.data)).catch(() => {}); }, []);
   const [, cols] = TABS[tab];
+  const asc = ASC.has(sort) !== flip;
   const rows = useMemo(() => {
     const xs = [...((tab === "combos" ? d?.combos : d?.pairs) || [])];
     const k = sort in Object.fromEntries(cols) ? sort : cols[0][0];
-    const val = (x) => x[k] ?? (ASC.has(k) ? 1e12 : -1e12);
-    return xs.sort((a, b) => (ASC.has(k) ? val(a) - val(b) : val(b) - val(a)));
-  }, [d, tab, sort, cols]);
+    const val = (x) => x[k] ?? (asc ? 1e12 : -1e12);
+    return xs.sort((a, b) => (asc ? val(a) - val(b) : val(b) - val(a)));
+  }, [d, tab, sort, cols, asc]);
   return (
     <Panel title="Рейтинг пар · бэктест + реальные сигналы" testId="pairrank-panel">
       <div className="flex flex-wrap items-center gap-2 mb-3">
         {Object.entries(TABS).map(([k, [label]]) => (
-          <button key={k} data-testid={`pairrank-tab-${k}`} onClick={() => { setTab(k); setSort(k === "stab" ? "stab_place" : "place"); }}
+          <button key={k} data-testid={`pairrank-tab-${k}`} onClick={() => { setTab(k); setSortKey(k === "stab" ? "stab_place" : "place"); setFlip(false); }}
             className={`px-3 h-8 text-xs border transition-colors duration-150 ${tab === k ? "bg-[#3b82f6] border-[#3b82f6] text-white" : "border-[#262626] text-neutral-400 hover:text-white"}`}>{label}</button>))}
-        <span className="text-[11px] text-neutral-500">Звёзды: половина — средняя сделка (R и $), половина — общий итог (R и $); от {d?.min_n ?? 10} сделок, убыточная в итоге — не выше 2★. $ — как в «Как в автоторговле».</span>
+        <span className="text-[11px] text-neutral-500">Звёзды: половина — средняя сделка (R и $), половина — общий итог (R и $); от {d?.min_n ?? 10} сделок, убыточная в итоге (R или $) — не выше 2★. $ — как в «Как в автоторговле» (депозит растёт, поэтому суммы большие).</span>
       </div>
       {!d && <div className="text-xs text-neutral-500">Считаю…</div>}
       {d && (
         <div className="overflow-x-auto scroll-thin max-h-[460px]">
           <table className="w-full text-sm" data-testid={`pairrank-table-${tab}`}>
-            <Head cols={cols} sort={sort} setSort={setSort} />
+            <Head cols={cols} sort={sort} asc={asc} setSort={setSort} />
             <tbody>
               {rows.map((x, i) => (
                 <tr key={`${x.symbol}|${x.strategy || ""}`} className="border-b border-[#1a1a1a] hover:bg-[#141414]" data-testid={`pairrank-row-${i}`}>
