@@ -35,7 +35,7 @@ export default function Journal() {
   const [f, setF] = useState(() => ({ symbol: "", strategy: "", status: "", source: localStorage.getItem("journal_source") || "live" }));
   const [sp, setSp] = useSearchParams();
   const [openId, setOpenId] = useState(sp.get("trade"));
-  const [boId, setBoId] = useState(null);
+  const [boId, setBoId] = useState(sp.get("bo"));
   const load = () => {
     const params = Object.fromEntries(Object.entries(f).filter(([, v]) => v));
     api.get("/trades", { params: { ...params, limit: 500, money: true } }).then((r) => setRows(r.data));

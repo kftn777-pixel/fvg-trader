@@ -261,7 +261,7 @@ const MarketChartView = ({ symbol, tf, setTf, strategy, setStrategy, drawMode, s
     const k = (e) => e.key === "Escape" && setDrawMode(null);
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [drawMode]);
+  }, [drawMode, setDrawMode]);
   const onDragStart = (e, b, kind) => {
     e.preventDefault();
     e.stopPropagation();

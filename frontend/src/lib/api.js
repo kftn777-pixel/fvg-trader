@@ -35,7 +35,7 @@ export const stratLabel = (k) => STRATEGY_NAMES[k] || (k === "BO" ? "BO Проб
 export const PHASE_RU = { trend: "Тренд", correction: "Коррекция", range: "Боковик", undefined: "Не определена" };
 export const STATUS_RU = {
   pending: "Лимит", open: "В позиции", closed: "Закрыта", cancelled: "Отменена",
-  skipped_risk: "Пропущено по риску", skipped_vision: "Отсеяно фото-фильтром", paused: "Пауза", rejected_phase: "Фаза не определена",
+  skipped_risk: "Пропущено по риску", skipped_vision: "Отсеяно фото-фильтром", paused: "Пауза", rejected_phase: "Фаза не определена", data_error: "Ошибка данных цены",
 };
 export const COLORS = { w: "#eab308", d: "#f97316", h4: "#3b82f6", frac: "#a855f7", cb: "#2563eb", bank: "#0891b2" };
 

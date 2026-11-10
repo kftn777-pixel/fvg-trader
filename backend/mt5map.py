@@ -19,6 +19,7 @@ ALIASES = {
     "NGAS": ["NGAS", "NATGAS", "XNGUSD", "NATURALGAS", "NG"], "COPPER": ["COPPER", "XCUUSD", "COPPERUSD", "HG"],
 }
 SUFFIX = ("CASH", "ROLL", "SPOT", "ECN", "PRO", "RAW", "STD", "MICRO", "MINI", "ZERO", "PLUS", "VIP")
+STOCK_PATH = ("stock", "share", "equit")
 _cache = {}
 
 
@@ -61,8 +62,11 @@ async def _index():
         return hit[1]
     from core import get_settings
     idx, names = {}, {}
-    async for d in db.mt5_symbols.find({}, {"_id": 1, "trade_mode": 1}):
+    bad = {d["_id"] async for d in db.mt5_scale.find({"ok": False}, {"_id": 1})}
+    async for d in db.mt5_symbols.find({}, {"_id": 1, "trade_mode": 1, "path": 1}):
         names[d["_id"]] = d
+        if d["_id"] in bad:
+            continue
         for key in keys(d["_id"]):
             idx.setdefault(key, []).append(d)
     ov = ((await get_settings()).get("autotrade") or {}).get("symbol_map") or {}
@@ -84,8 +88,11 @@ async def resolve(app_sym):
     if ov.get(b):
         return ov[b]
     best = None
+    no_stock = b in ALIASES or is_fx(b)
     for i, a in enumerate(aliases(app_sym)):
         for d in idx.get(a, []):
+            if no_stock and any(w in (d.get("path") or "").lower() for w in STOCK_PATH):
+                continue
             sc = (i, d["_id"].upper() != a, d.get("trade_mode", 4) != 4, len(d["_id"]), d["_id"])
             if best is None or sc < best:
                 best = sc

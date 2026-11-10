@@ -21,7 +21,8 @@ DEFAULT = {"enabled": False, "full_auto": False, "risk_pct": 0.5, "max_open": 5,
            "wtp": False, "wtp_strats": ["S1", "S2", "S3", "R-A", "R-C", "BO"], "cgrid": False, "cgrid_cfg": dict(chartgrid.DEFAULT)}
 ACTIVE = ["queued", "confirm", "sent", "placed", "filled"]
 MSK = ZoneInfo("Europe/Moscow")
-EA_VERSION = 9
+EA_VERSION = 10
+SL_VER = 10
 TP_VER = 9
 GRID_VER = 6
 PARTIAL_VER = 8
@@ -133,7 +134,7 @@ def grid_fields(c, app_sym, source, kind, entry, sl, tp, dg):
             "trail": round(tr * abs(entry - sl), dg + 2), "trail_r": tr, "tp0": tp, "tp": round(lv[-1], dg), "grid_sig": grid_mod.sig(g)}
 
 
-async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, be_at, via):
+async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, be_at, via, force_rev=False):
     c = await config()
     test = source == "test"
     why = "halted" if c["halted"] else None
@@ -153,8 +154,17 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
             if via in ("manual", "auto"):
                 await _log(source, ref, app_sym, "not_at_broker", f"символа {_base(app_sym)} нет у брокера MT5 — включено «только символы брокера»")
             return None
+    if not test:
+        await drop_orphans()
+        if c["executor"] == "mt5":
+            bad = await db.mt5_scale.find_one({"_id": await mt5_symbol(c, app_sym), "ok": False}, {"ratio": 1})
+            if bad:
+                if via in ("manual", "auto"):
+                    await _log(source, ref, app_sym, "not_at_broker", f"символ брокера {await mt5_symbol(c, app_sym)} — другой инструмент "
+                               f"(цена ×{bad['ratio']:g} от рынка) — укажите верный в «Свои названия символов»")
+                return None
     busy = await _pair_orders(app_sym) if c.get("one_per_pair", True) and not test else []
-    if busy and (c.get("pair_mode") != "reverse" or any(o["direction"] == direction for o in busy)):
+    if busy and ((c.get("pair_mode") != "reverse" and not force_rev) or any(o["direction"] == direction for o in busy)):
         if via in ("manual", "auto"):
             same = c.get("pair_mode") == "reverse"
             await _log(source, ref, app_sym, "pair_busy", f"по паре уже есть сделка: {_busy_text(busy[0])}" +
@@ -190,6 +200,17 @@ async def _enqueue(source, ref, app_sym, name, direction, kind, entry, sl, tp, b
                      "".join(f" · {x}" for x in (wnote, cg_note) if x)}]}
     await db.ea_orders.insert_one(dict(o))
     return o
+
+
+async def drop_orphans():
+    """Queued / unconfirmed orders whose app trade is already over never go out (else they block the pair and the open limit forever)."""
+    async for o in db.ea_orders.find({"status": {"$in": ["queued", "confirm"]}, "source": {"$in": ["main", "bo"]}}, {"_id": 0, "oid": 1, "source": 1, "ref": 1}):
+        if o["source"] == "main":
+            st = ((await db.trades.find_one({"id": o["ref"]}, {"status": 1})) or {}).get("status")
+        else:
+            st = (((await db.breakouts.find_one({"id": o["ref"]}, {"trade.status": 1})) or {}).get("trade") or {}).get("status")
+        if st not in ("pending", "open"):
+            await _set(o["oid"], "cancelled", f"сделка в приложении уже завершена ({st or 'удалена'}) — ордер не отправлен")
 
 
 async def _pair_orders(app_sym):
@@ -254,7 +275,7 @@ async def _log(source, ref, app_sym, reason, note):
     await _tell(source, ref, f"⛔ <b>Ордер не отправлен · {_base(app_sym)}</b> ({SRC_RU.get(source, source)})\n{note}{tip}")
 
 
-async def on_main(tid, via):
+async def on_main(tid, via, force_rev=False):
     """Main-engine trade (pending -> limit order, open -> market). BE trigger = entry ± be_at_r × risk."""
     from engine import engine_params
     t = await db.trades.find_one({"id": tid}, {"_id": 0})
@@ -264,7 +285,7 @@ async def on_main(tid, via):
     sg = 1 if t["direction"] == "long" else -1
     be = t["entry"] + sg * P["be_at_r"] * abs(t["entry"] - t["sl"]) if P.get("be_at_r") else 0
     return await _enqueue("main", tid, t["symbol"], t["symbol"], t["direction"], "limit" if t["status"] == "pending" else "market",
-                          t["entry"], t["sl"], t["tp"], be, via)
+                          t["entry"], t["sl"], t["tp"], be, via, force_rev)
 
 
 async def on_bo(ev, via):
@@ -348,6 +369,7 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
     live = pos | split(open_ord)
     stale = (datetime.now(timezone.utc).timestamp() - 90)
     await cancel_stale_tests("советника")
+    await drop_orphans()
     async for o in db.ea_orders.find({"status": "sent", "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "sent_at": 1}):
         if o["oid"] not in live and (o.get("sent_at") or 0) < stale:
             await _set(o["oid"], "rejected", "нет подтверждения от EA за 90 с")
@@ -402,6 +424,9 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
         if cmd["action"].startswith("partial") and ver < PARTIAL_VER:
             await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": f"советник MT5 v{ver} не умеет частичное закрытие — обновите до v{PARTIAL_VER}"}})
             continue
+        if cmd["action"].startswith("sl:") and ver < SL_VER:
+            await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": f"советник MT5 v{ver} не умеет переносить стоп — обновите до v{SL_VER}"}})
+            continue
         if cmd["action"].startswith("tp:") and ver < TP_VER:
             await db.ea_commands.update_one({"id": cmd["id"]}, {"$set": {"status": "error", "note": f"советник MT5 v{ver} не умеет переносить тейк — обновите до v{TP_VER}"}})
             continue
@@ -429,6 +454,12 @@ async def _cmd_done(cid, note, who="EA"):
         ok = (note or "").startswith("tp ok")
         await db.ea_orders.update_one({"oid": cmd["oid"]}, {"$push": {"events": {"at": now_iso(), "status": "cmd" if ok else "error",
                                                                                  "note": f"тейк по графику перенесён на {cmd['action'][3:]}" if ok else f"тейк не перенесён: {(note or '').removeprefix('tp fail: ')}"}}})
+        return
+    if (cmd.get("action") or "").startswith("sl:"):
+        ok = (note or "").startswith("sl ok")
+        px = float(cmd["action"][3:])
+        await db.ea_orders.update_one({"oid": cmd["oid"]}, {**({"$set": {"sl": px}} if ok else {}), "$push": {"events": {
+            "at": now_iso(), "status": "cmd" if ok else "error", "note": f"стоп перенесён на {px:g}" if ok else f"стоп не перенесён: {(note or '').removeprefix('sl fail: ')}"}}})
         return
     if (cmd.get("action") or "").startswith("partial"):
         ok = (note or "").startswith("partial ok")

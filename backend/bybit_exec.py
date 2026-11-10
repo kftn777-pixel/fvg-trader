@@ -537,6 +537,7 @@ async def _guard(cfg, pos):
 
 async def _queue(cfg, c, equity, dd):
     active = {o.get("bybit_symbol") async for o in db.ea_orders.find({"bybit": True, "status": {"$in": LIVE}}, {"bybit_symbol": 1})}
+    await at.drop_orphans()
     async for o in db.ea_orders.find({"status": "queued"}, {"_id": 0}).sort("created_at", 1):
         if (not c["enabled"] and o["source"] != "test") or await at.waiting(o):
             continue

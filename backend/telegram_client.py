@@ -36,6 +36,13 @@ async def edit_markup(chat_id, message_id, markup):
     return await _call("editMessageReplyMarkup", {"chat_id": chat_id, "message_id": message_id, "reply_markup": markup})
 
 
+async def edit_text(chat_id, message_id, text, markup=None):
+    payload = {"chat_id": chat_id, "message_id": message_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if markup is not None:
+        payload["reply_markup"] = markup
+    return await _call("editMessageText", payload)
+
+
 async def set_webhook(url, secret):
     return await _call("setWebhook", {"url": url, "secret_token": secret, "allowed_updates": ["message", "callback_query", "channel_post", "my_chat_member", "pre_checkout_query"]})
 

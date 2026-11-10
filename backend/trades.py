@@ -149,7 +149,13 @@ async def process_event(p: dict):
         }
         exp = await exposure()
         over = [c for c in currencies(sym) if exp.get(c, 0) + tr["risk_pct"] > s["risk_limit_pct"]]
-        if s["paused"]:
+        import datacheck
+        price_ok, price_note = await datacheck.entry_ok(sym, int(setup_bar) // 1000, tr["entry"]) if tr["source"] == "live" else (True, None)
+        if not price_ok:
+            tr["status"] = "data_error"
+            tr["skip_reason"] = price_note
+            log.warning("%s %s refused: %s", sym, strat, price_note)
+        elif s["paused"]:
             tr["status"] = "paused"
         elif tr["phase"] == "undefined":
             tr["status"] = "rejected_phase"
@@ -292,6 +298,9 @@ async def handle_tg_update(u):
     if cb and (cb.get("data") or "").startswith("b:"):
         import breakout
         return await breakout.on_callback(cb)
+    if cb and (cb.get("data") or "").startswith("p:"):
+        import poscard
+        return await poscard.on_callback(cb)
     if cb and (cb.get("data") or "").startswith("x:"):
         import bybit_exec
         return await bybit_exec.on_callback(cb)

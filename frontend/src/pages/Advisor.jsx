@@ -7,6 +7,7 @@ import { AdvisorFeed } from "@/components/advisor/AdvisorFeed";
 import { AdvisorAccuracy } from "@/components/advisor/AdvisorAccuracy";
 import { AdvisorNews } from "@/components/advisor/AdvisorNews";
 import { AdvisorPositions } from "@/components/advisor/AdvisorPositions";
+import { PosCards } from "@/components/advisor/PosCards";
 
 export default function Advisor() {
   const { user } = useAuth();
@@ -37,6 +38,7 @@ export default function Advisor() {
         </div>
       </div>
       <AdvisorControls st={st} setSt={setSt} />
+      <PosCards st={st} setSt={setSt} />
       <AdvisorPositions tick={tick} />
       <AdvisorAccuracy tick={tick} tg={st.config.tg} />
       <AdvisorNews />

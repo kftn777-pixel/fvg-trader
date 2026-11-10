@@ -9,6 +9,7 @@ import { MarketChart } from "@/components/MarketChart";
 import { CloseReview } from "@/components/journal/CloseReview";
 import { ExplainButton } from "@/components/explain/TradeExplain";
 import { FullImage } from "@/components/FullImage";
+import { PosCardFor } from "@/components/poscard/PosCardFor";
 
 const Row = ({ k, v, testId }) => (
   <div className="flex justify-between py-1.5 border-b border-[#1a1a1a] text-sm">
@@ -139,6 +140,7 @@ export const TradeDrawer = ({ tradeId, onClose, onChange }) => {
                 </div>
               </div>
               <div className="space-y-4">
+                {["open", "pending"].includes(t.status) && <PosCardFor source="main" refId={t.id} testId="drawer-poscard" />}
                 <div className="bg-[#111111] border border-[#262626] p-4"><Details t={t} /></div>
                 <CloseReview t={t} />
                 {Object.keys(t.checklist || {}).length > 0 && (

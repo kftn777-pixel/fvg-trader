@@ -60,6 +60,7 @@ import bybit_diag
 import at_alerts
 import assistant
 import advisor
+import poscard
 import help_kb
 import tenant
 import auth
@@ -2657,12 +2658,19 @@ async def health():
     return {"status": "ok"}
 
 
+@api.get("/datacheck")
+async def datacheck_report():
+    import datacheck
+    return {"bad": await datacheck.audit(fix=False)}
+
+
 app.include_router(api)
 app.include_router(auth.router)
 app.include_router(billing.router)
 app.include_router(admin.router)
 app.include_router(showcase.router)
 app.include_router(advisor.router)
+app.include_router(poscard.router)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
@@ -2714,3 +2722,16 @@ async def startup():
     asyncio.create_task(bybit_exec.loop())
     asyncio.create_task(at_alerts.loop())
     asyncio.create_task(twin.loop())
+    asyncio.create_task(poscard.loop())
+    asyncio.create_task(_datacheck_loop())
+
+
+async def _datacheck_loop():
+    import datacheck
+    await asyncio.sleep(120)
+    while True:
+        try:
+            await datacheck.run_all()
+        except Exception as e:  # noqa: BLE001
+            log.warning("datacheck: %s", e)
+        await asyncio.sleep(3600)

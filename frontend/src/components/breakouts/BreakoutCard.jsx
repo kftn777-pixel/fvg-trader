@@ -5,6 +5,7 @@ import { api, BACKEND_URL, PHASE_RU } from "@/lib/api";
 import { RValue } from "@/components/Primitives";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ExplainButton } from "@/components/explain/TradeExplain";
+import { PosCardFor } from "@/components/poscard/PosCardFor";
 
 const fp = (p) => (p == null ? "—" : Number(Number(p).toPrecision(6)));
 const dt = (t) => (t ? new Date(t * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -117,6 +118,7 @@ export const BreakoutCard = ({ id, onClose, onPrev, onNext }) => {
         {ev && (
           <div className="space-y-4 mt-4">
             {ev.trade?.entry != null && <ExplainButton kind="bo" id={ev.id} testId="bo-card-explain-button" />}
+            {["open", "pending"].includes(ev.trade?.status) && <PosCardFor source="bo" refId={ev.id} testId="bo-poscard" />}
             <div className="relative group">
               <img alt="chart" data-testid="bo-card-chart" onClick={() => setFull(true)} className="w-full border border-[#262626] cursor-zoom-in"
                 src={`${BACKEND_URL}/api/breakouts/${encodeURIComponent(ev.id)}/chart.png?stage=${ev.fvg ? "fvg" : "break"}`} />

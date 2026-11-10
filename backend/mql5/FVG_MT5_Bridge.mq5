@@ -21,11 +21,13 @@
 //|     closes NN% of the position's current lot.                     |
 //| v9: «По графику» — CMD|id|oid|tp:PRICE moves the take of an open  |
 //|     position or a pending order (last level of the chart grid).   |
+//| v10: position card in Telegram — CMD|id|oid|sl:PRICE moves the    |
+//|     stop of an open position (cancel point, −10 % of profit).     |
 //| Сервис > Настройки > Советники > Разрешить WebRequest для:        |
 //|   {{HOST}}                                                         |
 //+------------------------------------------------------------------+
 #property strict
-#property version "9.00"
+#property version "10.00"
 #include <Trade/Trade.mqh>
 
 input string InpUrl      = "{{URL}}";
@@ -391,6 +393,19 @@ string SetTpOid(string oid, double tp)
    return "tp fail: позиция не найдена";
 }
 
+string SetSlOid(string oid, double sl)
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || PositionGetInteger(POSITION_MAGIC) != InpMagic || PositionGetString(POSITION_COMMENT) != oid) continue;
+      int dg = (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS);
+      if(trade.PositionModify(t, NormalizeDouble(sl, dg), PositionGetDouble(POSITION_TP))) return "sl ok " + DoubleToString(sl, dg);
+      return "sl fail: " + IntegerToString((int)trade.ResultRetcode());
+   }
+   return "sl fail: позиция не найдена";
+}
+
 void CloseOid(string oid, bool all)
 {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -630,7 +645,7 @@ void OnTimer()
    bool dd = DailyLossHit();
    string url = InpUrl + "/api/ea/poll?token=" + UrlEncode(InpToken) + "&account=" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) +
                 "&balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "&equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) +
-                "&dd=" + (dd ? "1" : "0") + "&ver=9&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
+                "&dd=" + (dd ? "1" : "0") + "&ver=10&off=" + IntegerToString(ServerOffset()) + "&ferr=" + UrlEncode(gFeedErr) + "&mode=" + AccountKind() + "&algo=" + (AlgoAllowed() ? "1" : "0") +
                 "&cur=" + UrlEncode(AccountInfoString(ACCOUNT_CURRENCY)) + "&server=" + UrlEncode(AccountInfoString(ACCOUNT_SERVER)) +
                 "&company=" + UrlEncode(AccountInfoString(ACCOUNT_COMPANY)) + "&lev=" + IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)) +
                 "&mc=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 1) + "&so=" + DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 1) +
@@ -659,6 +674,7 @@ void OnTimer()
          string res = f[3];
          if(StringFind(f[3], "partial") == 0) res = PartialOid(f[2], StringToDouble(StringSubstr(f[3], 7)) / 100.0);
          else if(StringFind(f[3], "tp:") == 0) res = SetTpOid(f[2], StringToDouble(StringSubstr(f[3], 3)));
+         else if(StringFind(f[3], "sl:") == 0) res = SetSlOid(f[2], StringToDouble(StringSubstr(f[3], 3)));
          else CloseOid(f[2], f[3] == "closeall");
          Report(f[1], "cmd_done", "", 0, 0, res);
       }

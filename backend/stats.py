@@ -66,8 +66,11 @@ def compute(trades, usd_of=None):
     bot = [t["result_r"] for t in decided]
     me = [(t["user_result_r"] if t.get("user_result_r") is not None else t["result_r"]) if t["user_decision"] == "took" else 0.0
           for t in decided] + [t["result_r"] for t in manual]
+    hand = [t for t in closed if t.get("outcome") == "manual"]
     return {
         "total": metrics([t["result_r"] for t in closed]),
+        "manual_closed": {"total": metrics([t["result_r"] for t in hand]), "auto": metrics([t["result_r"] for t in closed if t.get("outcome") != "manual"]),
+                          "by_strategy": _group(hand, lambda t: t["strategy"]), "by_symbol": _group(hand, lambda t: t["symbol"])},
         "matrix": matrix,
         "by_strategy": _group(closed, lambda t: t["strategy"]),
         "by_symbol": _group(closed, lambda t: t["symbol"]),

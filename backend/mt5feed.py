@@ -20,6 +20,7 @@ MAX_DEEP, MAX_LINES, TRIES = 6, 30, 2
 STALL_S = 75
 EA_FEED_VER = 3
 EA_LATEST = 4
+SCALE_TTL = 6 * 3600
 
 
 async def ea():
@@ -185,6 +186,29 @@ async def _fresh(key, gran):
     return now < (s.get("last_t") or 0) + 2 * SEC[gran] or ((s.get("synced_at") or 0) > now - 600 and online(await ea()))
 
 
+async def scale_ok(sym, bsym, bars):
+    """The broker symbol must be the same instrument as on TradingView: median close ratio on common bars within 0.8…1.25
+    (re-checked every 6 h). A mismatch drops the symbol from the automatic mapping (no candles, no orders)."""
+    s = await db.mt5_scale.find_one({"_id": bsym})
+    if s and s.get("app") == sym and time.time() - s["at"] < SCALE_TTL:
+        return s["ok"]
+    import datacheck
+    tv = await datacheck.tv_bars(sym, 300)
+    if not tv or not bars:
+        return True
+    tvm = {b["t"]: b["c"] for b in tv}
+    rs = [b["c"] / tvm[b["t"]] for b in bars[-300:] if tvm.get(b["t"])] or ([bars[-1]["c"] / tv[-1]["c"]] if tv[-1]["c"] else [])
+    if not rs:
+        return True
+    r = statistics.median(rs)
+    ok = 0.8 <= r <= 1.25
+    await db.mt5_scale.replace_one({"_id": bsym}, {"_id": bsym, "app": sym, "ratio": round(r, 4), "ok": ok, "n": len(rs), "at": time.time()}, upsert=True)
+    if not ok:
+        log.warning("MT5 %s is not %s: price ratio %.3f — mapping dropped", bsym, sym, r)
+        mt5map.invalidate()
+    return ok
+
+
 async def get(sym, gran, count, tv_fetch):
     """(candles, source): mt5 · mt5+tv (TradingView bars after the last MT5 bar) · tv (symbol not at the broker yet)."""
     bsym = await mt5map.resolve(sym)
@@ -193,6 +217,8 @@ async def get(sym, gran, count, tv_fetch):
         key = f"{bsym}|{gran}"
         await want(bsym, gran, count)
         bars = ((await db.mt5_candles.find_one({"_id": key}, {"c": 1})) or {}).get("c") or []
+        if bars and not own and not await scale_ok(sym, bsym, bars if gran == "H4" else ((await db.mt5_candles.find_one({"_id": f"{bsym}|H4"}, {"c": 1})) or {}).get("c") or []):
+            bars = []
         if bars:
             if own or await _fresh(key, gran):
                 return bars[-count:], "mt5"

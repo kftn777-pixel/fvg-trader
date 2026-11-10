@@ -66,7 +66,7 @@ async def pending_positions(live):
 
 async def manual_close(kind, tid, live):
     """User closed a live trade from the terminal: broker position/order (if any) gets a close command, the journal trade is closed
-    at the current price (limit → cancelled). Manual results are kept in manual_r, outside result_r, so strategy statistics ignore them."""
+    at the current price (limit → cancelled). The manual result counts in result_r (whole history) and is marked outcome=manual."""
     import autotrade
     from core import now_iso
     from trades import notify, result_r
@@ -89,11 +89,11 @@ async def manual_close(kind, tid, live):
         await db.breakouts.update_one({"id": tid}, {"$set": upd})
     else:
         upd = ({"status": "cancelled", "cancel_reason": "снято вручную", "closed_time": now, "manual": True} if pending else
-               {"status": "closed", "outcome": "manual", "manual": True, "manual_r": r, "result_r": None, "exit_price": price, "closed_time": now})
+               {"status": "closed", "outcome": "manual", "manual": True, "manual_r": r, "result_r": r, "exit_price": price, "closed_time": now})
         await db.trades.update_one({"id": tid}, {"$set": upd, "$push": {"events": {"event": "manual_cancel" if pending else "manual_close", "time": now, "price": price}}})
     sym = tr["symbol"].split(":")[-1]
     head = f"✋ <b>{'Лимит снят' if pending else 'Закрыто вручную'}</b> · <b>{sym}</b> {tr.get('strategy') or 'Пробой W'}"
-    body = "" if pending or r is None else f"\nРезультат: <b>{r:+.2f}R</b> по {price} — в статистику стратегий не входит"
+    body = "" if pending or r is None else f"\nРезультат: <b>{r:+.2f}R</b> по {price} — входит в общую статистику, отдельно виден в «Ручные закрытия»"
     try:
         await notify(head + body + (f"\nMT5/Bybit: {broker}" if broker else ""), tr.get("tg_message_id"))
     except Exception:  # noqa: BLE001

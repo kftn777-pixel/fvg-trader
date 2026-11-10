@@ -28,6 +28,7 @@ const STATUS_STYLE = {
   skipped_vision: "text-sky-300 border-sky-500/40 bg-sky-500/10",
   paused: "text-red-300 border-red-500/40 bg-red-500/10",
   rejected_phase: "text-purple-300 border-purple-500/40 bg-purple-500/10",
+  data_error: "text-red-300 border-red-500/40 bg-red-500/10",
 };
 
 export const StatusBadge = ({ status, label, testId }) => (

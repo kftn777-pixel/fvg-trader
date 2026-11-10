@@ -32,7 +32,7 @@ MODELS = {  # id: (provider, name, $ per 1M input, $ per 1M output, extra output
     "gpt-5.4-mini": ("openai", "GPT-5.4 mini · быстрый", 0.25, 2.0, 1000),
     "gemini-3-flash-preview": ("gemini", "Gemini 3 Flash · быстрый", 0.5, 3.0, 1000),
 }
-DEFAULT = {"free_on": False, "paid_on": False, "model": "claude-sonnet-5-5", "every_h": 1, "max_cost": 0.10, "tg": True, "calendar": True, "headlines": True}
+DEFAULT = {"free_on": False, "paid_on": False, "model": "claude-sonnet-5-5", "every_h": 1, "max_cost": 0.10, "tg": True, "calendar": True, "headlines": True, "cards": True}
 ADV_RU = {"hold": "Держать", "be": "Стоп в безубыток", "partial": "Зафиксировать часть", "tighten": "Ужать стоп", "close": "Закрыть"}
 ARROW = {"up": "↑", "down": "↓", "flat": "↔"}
 DIR_RU = {"long": "лонг", "short": "шорт"}
@@ -444,6 +444,7 @@ class Cfg(BaseModel):
     tg: Optional[bool] = None
     calendar: Optional[bool] = None
     headlines: Optional[bool] = None
+    cards: Optional[bool] = None
 
 
 class RunBody(BaseModel):
