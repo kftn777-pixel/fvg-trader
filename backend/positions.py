@@ -77,10 +77,12 @@ async def manual_close(kind, tid, live):
         tr = await db.trades.find_one({"id": tid}, {"_id": 0, "events": 0, "checklist": 0, "analysis": 0})
     if not tr or tr["status"] not in ("open", "pending"):
         raise ValueError("сделка уже закрыта или не найдена")
-    o = await db.ea_orders.find_one({"ref": tid, "status": {"$in": autotrade.ACTIVE}, "foreign": {"$ne": True}}, {"_id": 0, "oid": 1})
-    broker = (await autotrade.manual_close(o["oid"], 100) or "команда закрытия отправлена брокеру") if o else None
     now, pending = now_iso(), tr["status"] == "pending"
     price = None if pending else await _price(live, tr["symbol"])
+    if not pending and price is None:
+        raise ValueError("нет текущей цены инструмента — сделка не закрыта, попробуйте через минуту")
+    o = await db.ea_orders.find_one({"ref": tid, "status": {"$in": autotrade.ACTIVE}, "foreign": {"$ne": True}}, {"_id": 0, "oid": 1})
+    broker = (await autotrade.manual_close(o["oid"], 100) or "команда закрытия отправлена брокеру") if o else None
     r = result_r(tr, price) if price is not None else None
     if kind == "bo":
         upd = {"trade.status": "cancelled" if pending else "manual", "trade.manual": True, "trade.exit_t": int(datetime.now(timezone.utc).timestamp())}
@@ -93,7 +95,7 @@ async def manual_close(kind, tid, live):
         await db.trades.update_one({"id": tid}, {"$set": upd, "$push": {"events": {"event": "manual_cancel" if pending else "manual_close", "time": now, "price": price}}})
     sym = tr["symbol"].split(":")[-1]
     head = f"✋ <b>{'Лимит снят' if pending else 'Закрыто вручную'}</b> · <b>{sym}</b> {tr.get('strategy') or 'Пробой W'}"
-    body = "" if pending or r is None else f"\nРезультат: <b>{r:+.2f}R</b> по {price} — входит в общую статистику, отдельно виден в «Ручные закрытия»"
+    body = "" if pending or r is None else f"\nРезультат: <b>{r:+.2f}R</b> по {price} " + (" — входит в общую статистику, отдельно виден в «Ручные закрытия»" if kind != "bo" else "")
     try:
         await notify(head + body + (f"\nMT5/Bybit: {broker}" if broker else ""), tr.get("tg_message_id"))
     except Exception:  # noqa: BLE001

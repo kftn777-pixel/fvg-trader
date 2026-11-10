@@ -64,7 +64,11 @@ export default function Statistics() {
   const toggleAuto = (v) => { setAsAuto(v); localStorage.setItem("stats_as_auto", v ? "1" : "0"); };
   const [view, setViewS] = useState(() => localStorage.getItem("stats_view") || "main");
   const setView = (v) => { setViewS(v); localStorage.setItem("stats_view", v); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  useEffect(() => { api.get("/stats", { params: { source, group: group || undefined, as_auto: asAuto } }).then((r) => setS(r.data)); }, [source, tick, group, asAuto]);
+  useEffect(() => {
+    let live = true;
+    api.get("/stats", { params: { source, group: group || undefined, as_auto: asAuto } }).then((r) => { if (live) setS(r.data); });
+    return () => { live = false; };
+  }, [source, tick, group, asAuto]);
   const toggleCells = async (keys, off) => {
     try {
       const n = (await api.post("/heatmap/toggle", { keys, off })).data.changed.length;

@@ -1,0 +1,39 @@
+{
+  "summary": "Iter58 (preview): tested manual-closed stats (API + UI), GET /api/datacheck, position-card API actions on seeded MT5 position uitestpc01 (early_on/off, cancel_on/off, lock, rev_ask/rev_no, rev, busy-command 400), Advisor PosCards UI, and ran manual_poscard_flow.py + manual_datacheck.py. All requested features work. Found one UI race bug on the Statistics page (a stale 'Все' response overwrites the 'Форвард' tab), plus minor review notes. All seeded data cleaned up; no Telegram messages sent (publish() is skipped in preview, and the manual scripts mock it).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/datacheck", "issue": "Guests can call it without logging in (guest mode allows read-only GETs), and each call runs a full TradingView audit of every live/backtest symbol over 180 days. Unauthenticated users can trigger this expensive call, which adds to TradingView HTTP 429s (seen in backend.err.log). Suggestion: block it for guests (add to GUEST_DENY) or cache the report."},
+      {"endpoint": "positions.manual_close", "issue": "If _price() returns None for an open trade, the trade is saved as status=closed, outcome=manual with result_r=None. It then silently drops out of the stats and the manual-closed panel."},
+      {"endpoint": "positions.manual_close (breakouts)", "issue": "For kind=bo only trade.manual_r is set, not a result_r equivalent. The Telegram text still says 'входит в общую статистику'. Check that breakout stats really count manual_r."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Statistics.jsx source tabs", "issue": "Race condition. The useEffect at line 67 sets state from whichever /api/stats response arrives last, with no abort or sequence guard. source=all takes about 6s, source=live about 0.2s. Reproduced: switch to 'Форвард' while an 'all' request is still in flight. The tab is highlighted as Форвард, but the panel shows the 'all' data (manual-closed-auto N 2448 instead of 45). Clicking Форвард after the load finishes shows the correct N 45.", "selector": "[data-testid=stats-source-live]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Advisor PosCards reversal block", "issues": ["The 'Да, развернуть' button has dark-red text on a red-tinted background, which is a bit low in contrast (minor)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter58_poscard_manual_stats.py", "/app/test_reports/pytest/pytest_iter58.xml", "/app/backend/tests/manual_poscard_flow.py", "/app/backend/tests/manual_datacheck.py"],
+  "action_items": [
+    "Statistics.jsx: ignore stale /api/stats responses when source/group/asAuto changes (AbortController or request id ref)",
+    "Block GET /api/datacheck for guests or cache its result (expensive TradingView audit)",
+    "positions.manual_close: handle price=None (retry, or keep the trade open with an error) so manual closes don't silently drop out of stats"
+  ],
+  "critical_code_review_comments": [
+    "poscard.act(): build(o) is called before the action and the card is returned with only the state refreshed. Price-derived fields can be stale. Acceptable.",
+    "The UI reversal confirmation (PosCardPanel ask) is local only and does not call rev_ask, so the Telegram card state is not synced. This is fine by design, just noting it.",
+    "As_auto 'all' stats are not deterministic: n changes on every call (2616 → 2484 → 2432 → 2321 within minutes) even though the trade counts in the DB don't change. Probably atsim.as_view depends on live state. This is existing behaviour and out of scope, but worth checking.",
+    "drop_orphans: the 4 currently queued orders (EURNZD bo, EU50 main, NAS100 bo, NVDA main) were kept, so their app trades are still pending/open. That is correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter58_poscard_manual_stats.py"],
+  "success_rate": {"backend": "100% (12/12 pytest + both manual scripts as expected)", "frontend": "90% (all elements/flows work; stats tab race bug)"},
+  "seed_data_creation": "Seeded uitestpc01 / uitest-poscard-trade (seed_poscard_ui.py) plus ea_state {_id:'ea', ver:10} for the pytest and UI runs. Removed afterwards along with the reverse trade, its ea_orders and its ea_commands. Verified none remain, and ea_state was deleted (it did not exist before).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Live stats: total n 57 = 12 manual + 45 auto. /api/datacheck returns {bad: []}. Guest mode lets anonymous users make GET calls (read-only admin data); POSTs return 401. The early_on response is 'Сетка раннего выхода выставлена: 6 ордеров' with grid_levels of 5 plus tp at the 6th level. cancel_on on the seed returns 400 'точки отмены нет' (expected for the seed). manual_poscard_flow output matched every expectation, and manual_datacheck did too (NGAS 6.88 refused at 131%, resolver skips stock NG, scale_ok x2.27 False).",
+  "rca of the issue": "Stats race: Statistics.jsx useEffect calls api.get('/stats').then(setS) with no cancellation. A slow earlier request (all, about 6s) resolves after a fast later one (live), so setS overwrites the data. Fix: let cancelled=false; return () => { cancelled = true } inside the effect and only call setS if not cancelled."
+}

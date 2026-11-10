@@ -16,7 +16,7 @@ const Row = ({ icon: Icon, children, testId, tone = "text-neutral-300" }) => (
 
 const Btn = ({ on, children, onClick, busy, testId, danger }) => (
   <button data-testid={testId} disabled={busy} onClick={onClick}
-    className={`h-8 px-3 text-[11px] font-mono border transition-colors duration-150 disabled:opacity-40 ${on ? "border-emerald-500 bg-emerald-500/15 text-white" : danger ? "border-[#F23645]/50 text-[#F23645] hover:bg-[#F23645]/10" : "border-[#262626] text-neutral-300 hover:border-neutral-500"}`}>
+    className={`h-8 px-3 text-[11px] font-mono border transition-colors duration-150 disabled:opacity-40 ${on ? "border-emerald-500 bg-emerald-500/15 text-white" : danger ? "border-[#F23645] bg-[#F23645]/20 text-white hover:bg-[#F23645]/30" : "border-[#262626] text-neutral-300 hover:border-neutral-500"}`}>
     {on ? "✓ " : ""}{children}
   </button>
 );

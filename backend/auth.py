@@ -29,7 +29,7 @@ PUBLIC_PREFIX = ("/api/auth/", "/api/webhook/", "/api/telegram/update", "/api/cr
                  "/api/billing/status/", "/api/showcase", "/api/twin/remote/")
 INACTIVE_WRITE_OK = ("/api/auth/", "/api/billing/")
 GUEST_DENY = ("/api/assistant/sessions", "/api/telegram/detect-chat", "/api/telegram/chats", "/api/sync/export", "/api/autotrade/ea.mq5", "/api/billing/",
-              "/api/admin/", "/api/pine", "/api/advisor")
+              "/api/admin/", "/api/pine", "/api/advisor", "/api/datacheck")
 SECRET_KEY = re.compile(r"token|secret|api_?key|password|chat_id|proxy|sync_key|install_id|account|login|email|phone", re.I)
 GUEST_MSG = "Войдите или зарегистрируйтесь, чтобы вносить изменения — у вас будет свой кабинет"
 _cache = {}

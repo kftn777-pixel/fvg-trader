@@ -441,3 +441,14 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Full screen everywhere: MarketChart wrapped in ChartBox (state tf/strategy/drawMode lifted so it survives open/close; expand button bottom-right; first Esc cancels draw mode), MfeChart (axis+legends inside), Schematic, TradeDrawer Telegram images + breakout chart image → FullImage.
 - Telegram assistant = built-in, NO external AI (tgbrain.py): intents статистика/по стратегиям/лучшие пары/позиции/ордера/сигналы/инструмент (marketctx + price PNG)/база знаний (help_kb FAQ+PRINCIPLES+help_ui search) with charts via aicharts.render. Only paid subscribers (paid_until > now; trial refused), 30 questions/day per user (MSK day, atomic find_one_and_update, refund on failure), admin unlimited. In-app web assistant still uses Claude (unchanged). Test: PYTHONPATH=/app/backend python3 backend/tests/manual_tg_brain.py.
 - Next: redeploy production to ship this.
+
+## 2026-11 — Position cards finished, MT5 order gaps, wrong-instrument prices, manual-close stats
+- Position cards (poscard.py/posexec.py): Telegram callbacks p:* → early-exit grid (6 levels ±10% of exit), cancel point, stop −10% profit, reversal 180° with confirmation (also right under the emergency message). Alerts: TradingView calendar high+medium news ≤60 min, sharp move = hourly move above 99th pct of instrument's H1 history (warning 95th against), opposite H4 FVG; each type ≤ 1 per 15 min.
+- MT5 not opening all positions: queued orders whose app trade had already closed stayed queued forever → blocked pair (pair_busy) and max_open. autotrade.drop_orphans() in _enqueue, MT5 poll, Bybit queue.
+- Prod NGAS entry 6.88: resolver mapped NGAS → broker stock NG (NovaGold, MetaQuotes-Demo has no natural gas). Fixes: mt5map skips stock-path symbols for FX/commodity/index; mt5feed.scale_ok (price ratio vs TradingView 0.8–1.25, else mapping dropped, db.mt5_scale); setup guard in process_event (entry >15% outside TV H4 range → status data_error); datacheck.py hourly audit of live+backtest (180d) → data_error + broker orders cancelled/closed; GET /api/datacheck (no guests). Orders to a mismatched broker symbol are skipped (not_at_broker).
+- Manual closes: result_r = manual R (old ones backfilled) → counted in overall stats; Statistics panel «Ручные закрытия» (manual vs auto, by strategy). Manual close refuses without a price (before sending the broker command).
+- Tested: iteration_58 (backend 100%, UI race fixed after report).
+
+## Backlog
+- P1: user to set real NatGas symbol in «Свои названия символов» if broker has one
+- P2: breakout (bo) manual closes into BO stats; Stripe live mode on request
