@@ -49,16 +49,31 @@ async def _price(live, sym):
     return ((doc or {}).get("candles") or [{}])[-1].get("c")
 
 
+async def _odds(rows, px, orders, usd_r):
+    """Advisor odds per row (missing ones — model not built / no group — are simply absent)."""
+    import poscard
+
+    async def one(r):
+        try:
+            return await poscard.row_odds({**r, "symbol": r.get("feed_symbol", r["symbol"])}, px.get(r.get("feed_symbol", r["symbol"])), orders.get(r["id"]), usd_r)
+        except Exception:  # noqa: BLE001
+            return None
+    return dict(zip([r["id"] for r in rows], await asyncio.gather(*(one(r) for r in rows))))
+
+
 async def pending_positions(live):
     """Live limit orders (engine + W breakouts) with current price and whether the broker holds the order."""
+    import money
     main = await db.trades.find({"source": "live", "status": "pending"}, {"_id": 0, "events": 0, "checklist": 0, "analysis": 0}).to_list(200)
     rows = [{**t, "kind": "main"} for t in main] + await bo_rows(status="pending", limit=200)
     import autotrade
     held = {o["ref"] async for o in db.ea_orders.find({"ref": {"$in": [r["id"] for r in rows]}, "status": {"$in": autotrade.ACTIVE}, "foreign": {"$ne": True}}, {"_id": 0, "ref": 1})}
     syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
     px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
+    odds = await _odds([{**r, "status": "pending"} for r in rows], px, {}, await money.current_risk())
     out = [{"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
-            "sl": r.get("sl"), "tp": r.get("tp"), "price": px.get(r.get("feed_symbol", r["symbol"])), "in_broker": r["id"] in held, "setup_time": r.get("setup_time")}
+            "sl": r.get("sl"), "tp": r.get("tp"), "price": px.get(r.get("feed_symbol", r["symbol"])), "in_broker": r["id"] in held, "setup_time": r.get("setup_time"),
+            "odds": odds.get(r["id"])}
            for r in rows]
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     return {"rows": out, "n": len(out)}
@@ -111,10 +126,11 @@ async def open_positions(live):
     refs = [r["id"] for r in rows]
     orders = {o["ref"]: o async for o in db.ea_orders.find({"ref": {"$in": refs}, "status": "filled", "foreign": {"$ne": True}},
                                                              {"_id": 0, "ref": 1, "oid": 1, "float_pnl": 1, "float_at": 1, "bybit": 1, "lots": 1, "partial": 1, "profit": 1,
-                                                              "cgrid": 1})}
+                                                              "cgrid": 1, "symbol": 1, "ratio": 1, "pc.early": 1, "pc.rev": 1})}
     syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
     px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
     risk_usd = await money.current_risk()
+    odds = await _odds(rows, px, orders, risk_usd)
     out = []
     for r in rows:
         p, risk = px.get(r.get("feed_symbol", r["symbol"])), abs((r.get("entry") or 0) - (r.get("sl") or 0))
@@ -125,7 +141,7 @@ async def open_positions(live):
         out.append({"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
                     "sl": r.get("sl"), "tp": r.get("tp"), "price": p, "float_r": fr, "float_usd": usd,
                     "usd_src": ("bybit" if o.get("bybit") else "mt5") if broker else "calc", "in_broker": o is not None, "oid": o and o["oid"],
-                    "cgrid": bool(o and o.get("cgrid")),
+                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]),
                     "realized_usd": o.get("profit") if o and o.get("partial") else None, "setup_time": r.get("setup_time")})
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     rs, us = [x["float_r"] for x in out if x["float_r"] is not None], [x["float_usd"] for x in out if x["float_usd"] is not None]

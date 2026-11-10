@@ -79,6 +79,37 @@ async def _bars(sym):
     return [b for b in h4 if b["t"] + H4 <= now], h4
 
 
+_ib = {}
+
+
+async def row_odds(r, price, o=None, usd_r=None):
+    """Advisor numbers for one Terminal row (open or limit): chance of the take, of the early exit, the exit in R and $."""
+    import autotrade as at
+    from tagdrill import kind_of
+    entry, sl0, tp0 = r.get("entry"), r.get("sl0") or r.get("sl"), r.get("tp")
+    risk = abs((entry or 0) - (sl0 or 0))
+    if not risk:
+        return None
+    sg = 1 if r["direction"] == "long" else -1
+    r_now = round(sg * (price - entry) / risk, 2) if price is not None and r.get("status") != "pending" else 0.0
+    rr = round(abs(tp0 - entry) / risk, 2) if tp0 else None
+    st, setup_t = r["strategy"], int(r.get("setup_bar") or 0) // 1000
+    if r["id"] not in _ib:
+        try:
+            _ib[r["id"]] = posodds.entry_imbalance((await _bars(r["symbol"]))[0], setup_t, r["direction"]) if setup_t and st in ("S1", "S2", "S3") else None
+        except Exception:  # noqa: BLE001
+            return None
+    od = await posodds.odds(kind_of(r["symbol"]), st, _ib[r["id"]], at._base(r["symbol"]), r_now, rr)
+    if not od or not od.get("group"):
+        return None
+    per_r = (await _per_r(o, risk, r_now) if o else None) or usd_r
+    ex = od.get("exit_r")
+    pct = lambda p: None if p is None else round(100 * p)  # noqa: E731
+    return {"p_tp": pct(od.get("p_tp")), "p_ex": pct(od.get("p_ex")), "exit_r": ex, "exit_px": round(entry + sg * ex * risk, 10) if ex else None,
+            "exit_usd": round(ex * per_r, 2) if ex and per_r else None, "group": posodds.group_ru(od), "n": od.get("n"),
+            "early_on": bool(((o or {}).get("pc") or {}).get("early")), "rev": bool(((o or {}).get("pc") or {}).get("rev"))}
+
+
 async def build(o):
     """Card numbers of one open position (also stores the plan the buttons execute)."""
     import advisor_facts as facts
@@ -445,7 +476,7 @@ async def act(oid, action):
             raise px.ActError("сигнала на разворот нет")
         msg, sets = ("Подтвердите разворот" if action == "rev_ask" else "Разворот отменён"), {"pc.rev_ask": action == "rev_ask"}
     else:
-        msg, sets = await px.reverse(o, pc)
+        msg, sets = await px.reverse(o, pc, c)
         sets["pc.rev_ask"] = False
     await db.ea_orders.update_one({"oid": oid}, {"$set": {k: v for k, v in sets.items()}})
     o = await db.ea_orders.find_one({"oid": oid}, {"_id": 0})

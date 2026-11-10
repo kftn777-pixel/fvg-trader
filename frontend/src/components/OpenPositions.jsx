@@ -3,6 +3,7 @@ import { api, fmtPrice, fmtDate, stratLabel } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { CloseTradeButton } from "@/components/CloseTradeButton";
 import { ChartGridButton } from "@/components/autotrade/ChartGridButton";
+import { OddsCells, PosActions, ODDS_HEAD } from "@/components/positions/PosOdds";
 
 const SRC = { mt5: "MT5", bybit: "Bybit", calc: "≈ R×риск" };
 const money = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`);
@@ -26,7 +27,7 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
         <div className="overflow-x-auto scroll-thin max-h-80">
           <table className="w-full text-sm" data-testid={`${testId}-table`}>
             <thead><tr className="text-left text-[10px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">
-              {["Вход", "Пара", "Стратегия", "Напр.", "Цена входа", "Сейчас", "Доход R", "Доход $", "Источник $", ""].map((h) => <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}
+              {["Вход", "Пара", "Стратегия", "Напр.", "Цена входа", "Сейчас", "Доход R", "Доход $", ...ODDS_HEAD, "Источник $", ""].map((h) => <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody>
               {d.rows.map((p, i) => (
@@ -40,8 +41,10 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
                   <td className={`px-2 py-1.5 font-mono text-xs ${tone(p.float_r)}`}>{r(p.float_r)}</td>
                   <td className={`px-2 py-1.5 font-mono text-xs font-semibold ${tone(p.float_usd)}`} data-testid={`${testId}-usd-${i}`}>{money(p.float_usd)}
                     {p.realized_usd != null && <span className="block text-[10px] font-normal text-neutral-500">уже закрыто частями {money(p.realized_usd)}</span>}</td>
+                  <OddsCells o={p.odds} testId={`${testId}-odds-${i}`} />
                   <td className="px-2 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500" title={p.usd_src === "calc" ? `расчёт: доход в R × риск ${d.risk_usd} $` : "плавающая прибыль со счёта"}>{SRC[p.usd_src]}{p.in_broker ? "" : " · не у брокера"}</td>
                   <td className="px-2 py-1.5"><div className="flex items-center gap-1">
+                    <PosActions p={p} onDone={load} testId={`${testId}-act-${i}`} />
                     <ChartGridButton oid={p.oid} symbol={p.symbol} disabled={!p.oid} testId={`${testId}-cgrid-${i}`} onDone={load}
                       title={p.oid ? (p.cgrid ? "Сетка по графику уже выставлена — пересчитать" : "Закрыть частями в зоне разворота по истории") : "Нет позиции у брокера — сетку выставить некуда"} />
                     <CloseTradeButton p={p} onDone={() => { load(); onChange?.(); }} testId={`${testId}-close-${i}`} /></div></td>

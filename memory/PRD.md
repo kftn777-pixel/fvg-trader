@@ -457,3 +457,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - presetsync.py + PresetSync.jsx (panel preset-sync-panel): direction Сайт→Превью / Превью→Сайт, «Показать различия» (sitecompare.compare), then «Копировать» with confirm. Receiver saves «До синхронизации · дата» set, backup (Перенос данных → «Вернуть как было»), copies all settings + autotrade rules + photo filter (keys/tokens/enabled/executor kept), optional backtest trades + breakout history + rule packages (replaced: merge + remove missing), then saves «С сайта · …» / «Из превью · …» set.
 - Pull = read the other side by its transfer key; push = POST /api/sync/remote/receive on the other side (its key), which pulls back from here (this install's key, auto-created). Status: /api/presets/sync/status?direction=. Push requires the site to run this build (publish first).
 - Tested in preview with the test-user cabinet as the «other side»: pull (44 diffs → 0) and push with extra (trades/breakouts/rules replaced), presets created.
+
+## 2026-11 — Терминал: оценка советника по каждой позиции
+- positions.open_positions / pending_positions → row "odds" via poscard.row_odds (posodds group odds; pending at state 0R): p_tp %, p_ex %, exit_r, exit_px, exit_usd (broker $/R or R × current risk), early_on, rev.
+- UI components/positions/PosOdds.jsx: columns «До цели», «Ранний выход», «Выход R / $» in open positions and limit orders; buttons «Ранний выход»/«Отменить выход» (poscard act early_on/early_off → 6 closing orders) and «Развернуть» with confirmation (act rev). Without an opposite-imbalance signal the reversal is mirrored: market, stop 1R (original risk), take same R:R (posexec._mirror).
+- Self-tested in preview with seeded position (UI + act API), cleaned up.

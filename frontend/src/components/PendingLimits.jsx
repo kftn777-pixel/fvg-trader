@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, fmtPrice, fmtDate, stratLabel } from "@/lib/api";
 import { Panel } from "@/components/Primitives";
 import { CloseTradeButton } from "@/components/CloseTradeButton";
+import { OddsCells, ODDS_HEAD } from "@/components/positions/PosOdds";
 
 export const PendingLimits = ({ testId = "pending-limits", onOpen, tick, onChange }) => {
   const [d, setD] = useState(null);
@@ -17,7 +18,7 @@ export const PendingLimits = ({ testId = "pending-limits", onOpen, tick, onChang
       <div className="overflow-x-auto scroll-thin max-h-72">
         <table className="w-full text-sm" data-testid={`${testId}-table`}>
           <thead><tr className="text-left text-[10px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">
-            {["Сигнал", "Пара", "Стратегия", "Напр.", "Лимит", "Сейчас", "SL", "TP", "У брокера", ""].map((h) => <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}
+            {["Сигнал", "Пара", "Стратегия", "Напр.", "Лимит", "Сейчас", "SL", "TP", ...ODDS_HEAD, "У брокера", ""].map((h) => <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}
           </tr></thead>
           <tbody>
             {d.rows.map((p, i) => (
@@ -30,6 +31,7 @@ export const PendingLimits = ({ testId = "pending-limits", onOpen, tick, onChang
                 <td className="px-2 py-1.5 font-mono text-xs text-neutral-300">{fmtPrice(p.price, p.symbol)}</td>
                 <td className="px-2 py-1.5 font-mono text-xs text-red-300">{fmtPrice(p.sl, p.symbol)}</td>
                 <td className="px-2 py-1.5 font-mono text-xs text-emerald-300">{fmtPrice(p.tp, p.symbol)}</td>
+                <OddsCells o={p.odds} testId={`${testId}-odds-${i}`} />
                 <td className="px-2 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500">{p.in_broker ? "да" : "нет"}</td>
                 <td className="px-2 py-1.5"><CloseTradeButton p={p} pending onDone={() => { load(); onChange?.(); }} testId={`${testId}-close-${i}`} /></td>
               </tr>

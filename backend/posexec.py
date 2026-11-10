@@ -166,19 +166,30 @@ async def lock(o, pc, price):
     return f"Стоп перенесён на {px:g} (−10% от прибыли)", {"pc.sl_orig": pc.get("sl_orig") or o["sl"], "pc.sl_mode": "lock", "pc.lock_done": px}
 
 
-async def reverse(o, pc):
-    """Close the position and open the opposite one with the engine's stop / take (S3 rules) at the market."""
+def _mirror(o, c):
+    """Reversal without the opposite-imbalance signal: at the market, stop 1R away (the risk of the original trade), take at the same R:R."""
+    import time
+    if not c or not c.get("price") or not c.get("sl0"):
+        raise ActError("нет текущей цены или исходного стопа — разворот не рассчитать")
+    nd = "short" if o["direction"] == "long" else "long"
+    sg, dg = (1 if nd == "long" else -1), c.get("dg") or 5
+    risk, rr, p = abs(c["entry"] - c["sl0"]), c.get("rr") or 2.0, c["price"]
+    return {"dir": nd, "entry": round(p, dg), "sl": round(p - sg * risk, dg), "tp": round(p + sg * rr * risk, dg), "rr": rr, "bar": int(time.time()), "manual": True}
+
+
+async def reverse(o, pc, c=None):
+    """Close the position and open the opposite one at the market: by the opposite-imbalance signal (S3 rules) or, without it, mirrored."""
     import autotrade as at
-    rv = pc.get("rev")
-    if not rv:
-        raise ActError("сигнала на разворот нет")
+    rv = pc.get("rev") or _mirror(o, c)
     tid = new_id()
     nd = rv["dir"]
+    why = ({"Ручной разворот из терминала": True, "Стоп 1R от цены": True, "Тейк на тот же R:R": True} if rv.get("manual") else
+           {"Противоположный H4 FVG ≥ 2× имбаланса входа": True, "Стоп за FVG": True, "Цель по правилам S3": True})
     tr = {"id": tid, "key": f"rev|{o['app_symbol']}|{o['oid']}", "symbol": o["app_symbol"], "strategy": pc.get("st") or "S3", "direction": nd,
           "order_type": "market", "entry": rv["entry"], "sl": rv["sl"], "tp": rv["tp"], "rr": rv["rr"], "source": "live", "origin": "reverse",
           "reverse_of": o["oid"], "setup_bar": rv["bar"] * 1000, "setup_time": now_iso(), "status": "open", "created_at": now_iso(),
-          "checklist": {"Противоположный H4 FVG ≥ 2× имбаланса входа": True, "Стоп за FVG": True, "Цель по правилам S3": True},
-          "events": [{"at": now_iso(), "status": "open", "note": f"разворот на 180° из Telegram: {DIR_RU[o['direction']]} → {DIR_RU[nd]}"}]}
+          "checklist": why,
+          "events": [{"at": now_iso(), "status": "open", "note": f"разворот на 180°{' (ручной)' if rv.get('manual') else ''}: {DIR_RU[o['direction']]} → {DIR_RU[nd]}"}]}
     await db.trades.insert_one(dict(tr))
     new = await at.on_main(tid, "manual", force_rev=True)
     if not new:
