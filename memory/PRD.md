@@ -462,3 +462,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - positions.open_positions / pending_positions → row "odds" via poscard.row_odds (posodds group odds; pending at state 0R): p_tp %, p_ex %, exit_r, exit_px, exit_usd (broker $/R or R × current risk), early_on, rev.
 - UI components/positions/PosOdds.jsx: columns «До цели», «Ранний выход», «Выход R / $» in open positions and limit orders; buttons «Ранний выход»/«Отменить выход» (poscard act early_on/early_off → 6 closing orders) and «Развернуть» with confirmation (act rev). Without an opposite-imbalance signal the reversal is mirrored: market, stop 1R (original risk), take same R:R (posexec._mirror).
 - Self-tested in preview with seeded position (UI + act API), cleaned up.
+
+
+## 2026-11 — Терминал: объём, залог, тейк в R и $
+- positions._sizes → row "size": lots, value_usd (MT5: lots × tick_value / tick_size × price; Bybit: qty × price; else $/R × price ÷ risk), margin_usd (exact: EA pm per position / Bybit qty × entry ÷ leverage; else value ÷ account leverage, marked ≈), tp_r and tp_usd.
+- UI SizeCells (PosOdds.jsx): columns «Лот, $» (объём + лоты, залог) and «До цели R / $» in open positions. Self-tested in preview (seeded position).

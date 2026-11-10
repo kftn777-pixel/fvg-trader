@@ -118,6 +118,36 @@ async def manual_close(kind, tid, live):
     return {"ok": True, "status": "cancelled" if pending else "closed", "manual_r": r, "price": price, "broker": broker}
 
 
+async def _sizes(rows, px, orders, usd_r):
+    """Per row: lots, position value in $, margin in $ (exact from the EA / Bybit, else value ÷ leverage) and the take in R and $."""
+    import atsim
+    import bybit_exec
+    import poscard
+    pm = ((await db.ea_state.find_one({"_id": "ea"}, {"pm": 1})) or {}).get("pm") or {}
+    lev_mt5 = float((await atsim.margin_cfg()).get("lev") or 0)
+    lev_by = float((await bybit_exec.config()).get("leverage") or 0)
+    out = {}
+    for r in rows:
+        o, p = orders.get(r["id"]), px.get(r.get("feed_symbol", r["symbol"]))
+        risk = abs((r.get("entry") or 0) - (r.get("sl") or 0))
+        if not risk:
+            continue
+        sg = 1 if r["direction"] == "long" else -1
+        r_now = sg * (p - r["entry"]) / risk if p is not None else 0.0
+        per_r = (await poscard._per_r(o, risk, r_now) if o else None) or usd_r
+        d = await db.mt5_symbols.find_one({"_id": o.get("symbol")}, {"tick_value": 1, "tick_size": 1}) if o and not o.get("bybit") and o.get("lots") else None
+        if d and d.get("tick_size") and d.get("tick_value"):
+            per_r = o["lots"] * d["tick_value"] / d["tick_size"] * risk
+        value = per_r * (p or r["entry"]) / risk if per_r else None
+        lev = lev_by if o and o.get("bybit") else lev_mt5
+        exact = bool(o and (o["oid"] in pm or (o.get("bybit") and o.get("b_entry") and lev)))
+        margin = (pm[o["oid"]] if o and o["oid"] in pm else o["lots"] * o["b_entry"] / lev if exact else (value / lev if value and lev else None))
+        tp_r = round(abs(r["tp"] - r["entry"]) / risk, 2) if r.get("tp") else None
+        out[r["id"]] = {"lots": o.get("lots") if o else None, "value_usd": round(value, 2) if value else None, "margin_usd": round(margin, 2) if margin else None,
+                        "margin_exact": exact, "tp_r": tp_r, "tp_usd": round(tp_r * per_r, 2) if tp_r and per_r else None}
+    return out
+
+
 async def open_positions(live):
     """Open live trades (engine + W breakouts): current price, floating R, floating $ (broker when the EA / Bybit reports it, else R × risk)."""
     import money
@@ -126,11 +156,12 @@ async def open_positions(live):
     refs = [r["id"] for r in rows]
     orders = {o["ref"]: o async for o in db.ea_orders.find({"ref": {"$in": refs}, "status": "filled", "foreign": {"$ne": True}},
                                                              {"_id": 0, "ref": 1, "oid": 1, "float_pnl": 1, "float_at": 1, "bybit": 1, "lots": 1, "partial": 1, "profit": 1,
-                                                              "cgrid": 1, "symbol": 1, "ratio": 1, "pc.early": 1, "pc.rev": 1})}
+                                                              "cgrid": 1, "symbol": 1, "ratio": 1, "b_entry": 1, "pc.early": 1, "pc.rev": 1})}
     syms = list({r.get("feed_symbol", r["symbol"]) for r in rows})
     px = dict(zip(syms, await asyncio.gather(*(_price(live, s) for s in syms))))
     risk_usd = await money.current_risk()
     odds = await _odds(rows, px, orders, risk_usd)
+    sizes = await _sizes(rows, px, orders, risk_usd)
     out = []
     for r in rows:
         p, risk = px.get(r.get("feed_symbol", r["symbol"])), abs((r.get("entry") or 0) - (r.get("sl") or 0))
@@ -141,7 +172,7 @@ async def open_positions(live):
         out.append({"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
                     "sl": r.get("sl"), "tp": r.get("tp"), "price": p, "float_r": fr, "float_usd": usd,
                     "usd_src": ("bybit" if o.get("bybit") else "mt5") if broker else "calc", "in_broker": o is not None, "oid": o and o["oid"],
-                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]),
+                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]), "size": sizes.get(r["id"]),
                     "realized_usd": o.get("profit") if o and o.get("partial") else None, "setup_time": r.get("setup_time")})
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     rs, us = [x["float_r"] for x in out if x["float_r"] is not None], [x["float_usd"] for x in out if x["float_usd"] is not None]
