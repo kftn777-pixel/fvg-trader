@@ -486,3 +486,8 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Limit orders shown per pair (entry, ATR distance, in/out of expected range, TP odds). Stored older docs re-rendered on read.
 - Day news limited to the current MSK calendar day (datetime compare); on_tick marks «sent» only after a successful run.
 - Top nav: labels shown only when they fit (ResizeObserver), otherwise icons — no clipping at any desktop width.
+
+## 2026-06 — Branding / SEO cleanup
+- index.html: title «QuantumTrade», lang=ru, ru meta description + og/twitter tags, own favicon.svg (logo squares).
+- Platform scripts (emergent-main.js, posthog → ap.emergent.sh) wrapped in <% if NODE_ENV !== production %> — present only in preview dev server, absent from production build (verified via yarn build).
+- Remaining (functional, not public text): Google login redirect via auth.emergentagent.com.
