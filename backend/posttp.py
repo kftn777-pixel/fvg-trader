@@ -206,7 +206,7 @@ async def for_rows(rows):
         if not pick:
             continue
         lvl, ru, s = pick
-        risk = abs((r.get("entry") or 0) - (r.get("sl_initial") or r.get("sl") or 0))
+        risk = abs((r.get("entry") or 0) - (r.get("sl_initial") or r.get("sl") or r.get("entry") or 0))
         sg = 1 if r["direction"] == "long" else -1
         tgt = r["tp"] + sg * s["hold"]["x"] * risk if s["hold"] and r.get("tp") and risk else None
         out[r["id"]] = {**s, "level": lvl, "level_ru": ru, "target": tgt, "be_stop": r.get("entry"), "model_at": m["at"],

@@ -491,3 +491,9 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - index.html: title «QuantumTrade», lang=ru, ru meta description + og/twitter tags, own favicon.svg (logo squares).
 - Platform scripts (emergent-main.js, posthog → ap.emergent.sh) wrapped in <% if NODE_ENV !== production %> — present only in preview dev server, absent from production build (verified via yarn build).
 - Remaining (functional, not public text): Google login redirect via auth.emergentagent.com.
+
+## 2026-06 — «После тейка» analysis (iter62)
+- posttp.py: per pair / strategy / pair×strategy from backtest+live+BO backfill take-hit trades: share that ran ≥1R beyond the take in 5 trading days, avg/median extra move, % back below take (≥0.1R) and depth, % back to entry, price after 5 days, replay of holding (target = take + avg extra move, stop at BE) → advice hold/close. Daily rebuild (ensure 24h), GET /api/self/post-tp, POST /api/self/post-tp/refresh.
+- UI: Самоанализ panel (tabs pairs/strategies/combos, click row → conclusion); Terminal/Stats open positions column «После тейка» with popover, new target price & BE stop.
+## 2026-06 — Breakeven on/off (main engine)
+- engine.be_on (default True). Off: engine.walk emits no breakeven (live journal, backtest, self-analysis), autotrade sends be=0 for new MT5/Bybit orders, EA poll stops sending MANAGE lines, Bybit BE move skipped — applies to already open positions too. UI switch in Settings → Движок (engine-be-on). Labels added to presets/sitecompare.

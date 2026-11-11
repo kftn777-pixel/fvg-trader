@@ -21,7 +21,7 @@ export const PostTpCell = ({ s, p, testId }) => {
           <button data-testid={`${testId}-btn`} className="text-left transition-opacity duration-150 hover:opacity-80">
             <span className={`inline-block border px-1.5 font-mono text-[11px] whitespace-nowrap ${grpTone(s.p_grp)}`} data-testid={`${testId}-p`}>≥1R · {s.p_grp}%</span>
             <span className={`block text-[10px] mt-0.5 whitespace-nowrap ${hold ? "text-emerald-300" : "text-neutral-400"}`} data-testid={`${testId}-advice`}>
-              {hold ? `держать → +${s.hold.x}R` : "закрывать на тейке"}</span>
+              {hold ? `на тейке: держать → +${s.hold.x.toFixed(1)}R` : "на тейке: закрыть"}</span>
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-[440px] bg-[#0e0e0e] border-[#262626] p-3 space-y-1.5" data-testid={`${testId}-pop`}>
@@ -38,7 +38,7 @@ export const PostTpCell = ({ s, p, testId }) => {
             {hold ? `Держать дальше тейка: новая цель ${fmtPrice(s.target, p.symbol)} (тейк +${s.hold.x}R), стоп перенести в безубыток ${fmtPrice(s.be_stop, p.symbol)}.`
               : `Закрывать на тейке: удержание по истории ${s.hold ? `даёт в среднем ${sr(s.hold.gain)}` : "не даёт прибавки"}.`}
           </div>
-          <div className="text-[11px] text-neutral-500">Ожидать после тейка в среднем {sr(s.avg_post)} · по истории: {s.level_ru}, {s.n} сделок с тейком{s.low ? " (мало)" : ""}</div>
+          <div className="text-[11px] text-neutral-500">Совет относится к моменту, когда цена дойдёт до тейка (колонка «Совет» — что делать сейчас). Ожидать после тейка в среднем {sr(s.avg_post)} · по истории: {s.level_ru}, {s.n} сделок с тейком{s.low ? " (мало)" : ""}</div>
         </PopoverContent>
       </Popover>
     </td>

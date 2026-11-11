@@ -1,0 +1,37 @@
+{
+  "summary": "Tested «После тейка» feature end-to-end. Backend: GET /api/self/post-tp shape + per-row consistency for all/pairs(68)/strategies(6)/combos(235) (p_grp 0..100, low==n<8, hit+be+rest≈100, advice=='hold' only when !low && hold.gain>=0.1, hold.x≈avg_post, conclusion text matches advice, sort order (low, -p_grp, -n), n sums across levels == model.n=1169). POST refresh: 1st started=true running=true, 2nd started=false, rebuild finished in ~25s with new model.at and no error. /api/positions/open: NGAS R-A short → combo level n=18, p_grp 83, hold x=5.0, target 2.4055 == tp 2.61 − 5.0×risk 0.0409 ✓, be_stop=entry 3.108 ✓; GBPCAD BO short → pair level n=20, p_grp 85, target 1.86378, be_stop 1.89347 ✓. Independent recompute (posttp._items + grid._bars + posttp._path) for MSTR, AAPL, GBPCAD, NGAS: n, p_grp, avg_post, ret_pct, entry_pct all match the stored model. Frontend: /self panel self-posttp renders summary, 3 tabs, rows, row click toggles -text conclusion (open/close), advice badges, refresh button. Terminal (/) and /stats open positions: column «После тейка» present, badge '≥1R · NN%', advice 'держать → +XR', popover shows all lines and plan box 'Держать дальше тейка: новая цель … стоп перенести в безубыток …'; clicking the cell does NOT open the trade drawer. No close/reverse/early-exit buttons pressed, no Telegram sent.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "uvicorn hot reload (infra)", "issue": "Creating a file in /app/backend/tests triggered WatchFiles reload and the backend hung at 'Waiting for background tasks to complete' (all requests 502 for >1 min) — needed `supervisorctl restart backend`. Background tasks are not cancelled on shutdown. A second reload afterwards completed fine."},
+      {"endpoint": "posttp.for_rows", "issue": "risk = |entry − (sl_initial or sl or 0)| — if a row has no sl, risk becomes ≈entry and target is absurd. Should skip target when no sl."},
+      {"endpoint": "posttp._hold / advice", "issue": "Hold target x is the in-sample mean of the same trades it is then replayed on (look-ahead / overfit), so hold.gain and 'держать' advice are optimistic; consider leave-one-out or median."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Terminal open positions", "issues": ["NGAS row shows «Совет: Закрыть / ранний выход» next to «После тейка: держать → +5R» — conflicting advice without explanation that the latter applies only once the take is reached", "Number formatting inconsistent: '+5R' vs '+2.2R' (sr() prints raw number; consider toFixed(1))"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_posttp_iter62.py", "/app/tests/posttp_sanity.py", "/app/test_reports/pytest/posttp_iter62.xml"],
+  "action_items": [
+    "Guard posttp.for_rows target when sl/sl_initial missing",
+    "Optional: clarify in Terminal that «После тейка» advice applies after take hit (conflict with «Совет» column)",
+    "Optional: make background tasks cancellable on shutdown so hot-reload doesn't hang"
+  ],
+  "critical_code_review_comments": [
+    "_path ignores the remainder of the take H4 bar (starts at j+1) — extra move within the take bar is not counted (conservative, acceptable)",
+    "_hold treats same-bar stop+target as stop (conservative, OK)",
+    "Hold x derived in-sample from same trades → optimistic gain",
+    "for_rows risk fallback `or 0` can produce bogus target"
+  ],
+  "updated_files": ["/app/backend/tests/test_posttp_iter62.py", "/app/tests/posttp_sanity.py"],
+  "success_rate": {"backend": "100% (6/6 after fixing my test's rounding tolerance)", "frontend": "100%"},
+  "seed_data_creation": "None. Only triggered one post-tp model rebuild via refresh endpoint.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_posttp_iter62.py -n0. Sanity: set -a; . backend/.env; PYTHONPATH=/app/backend python /app/tests/posttp_sanity.py. Note hold.x=round(mean,1) and avg_post=round(mean,2) can differ by 0.05 (3.05 vs 3.1) — not a bug. Writing files under backend/ triggers backend reload which can hang.",
+  "rca of the issue": ""
+}

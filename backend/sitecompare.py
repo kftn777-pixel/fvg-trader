@@ -14,7 +14,7 @@ LABELS = {
     "disabled_pairs": "Выключенные пары", "pruned_blocked": "Отсечённые связки", "groups": "Группы инструментов", "bt_deposit": "Депозит бэктеста",
     "bt_vision": "Фото-фильтр в бэктесте", "usd_compound": "Сложный процент $",
     "engine.arm_bars": "Движок · ожидание сетапа, баров", "engine.min_fvg_atr": "Движок · мин. FVG, ATR", "engine.sl_buf_atr": "Движок · буфер стопа, ATR",
-    "engine.be_at_r": "Движок · безубыток при, R", "engine.dev_atr": "Движок · допуск, ATR", "engine.blocked": "Движок · заблокированные связки",
+    "engine.be_on": "Движок · безубыток вкл.", "engine.be_at_r": "Движок · безубыток при, R", "engine.dev_atr": "Движок · допуск, ATR", "engine.blocked": "Движок · заблокированные связки",
     "engine.enabled": "Движок · включённые стратегии", "engine.range_tp_cap": "Движок · потолок тейка боковика", "engine.lookback_w": "Движок · глубина W, недель",
     "engine.frac_period": "Движок · период фракталов", "engine.spread_pips": "Движок · спред, пипсы", "engine.range_len": "Движок · длина боковика",
     "risk_pct": "Риск на сделку, %", "max_open": "Макс. открытых позиций", "daily_loss_pct": "Дневной стоп-лосс, %", "sources": "Источники сигналов",

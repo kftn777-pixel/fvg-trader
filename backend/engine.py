@@ -11,7 +11,7 @@ log = logging.getLogger("engine")
 H4, D1, W1 = 14400, 86400, 604800
 DEFAULT_ENGINE = {
     "frac_period": 2, "lookback_w": 52, "min_fvg_atr": 0.1, "dev_atr": 0.15, "sl_buf_atr": 0.1,
-    "spread_pips": 1.2, "arm_bars": 30, "range_len": 30, "be_at_r": 1.0,
+    "spread_pips": 1.2, "arm_bars": 30, "range_len": 30, "be_on": True, "be_at_r": 1.0,
     "enabled": {"S1": True, "S2": True, "S3": True, "R-C": True, "R-A": True}, "blocked": [],
 }
 
@@ -219,7 +219,7 @@ def walk(tr, h4, P, cancel_bars):
                     and (c["c"] - (frac - 0.1 * sum(rng) / len(rng) * sign)) * sign > 0:
                 sl = frac - 0.1 * sum(rng) / len(rng) * sign
                 ev = ("trail", sl, None)
-            elif not be and ((c["h"] if long_ else c["l"]) - e) * sign >= P["be_at_r"] * abs(e - sl0):
+            elif P.get("be_on", True) and not be and ((c["h"] if long_ else c["l"]) - e) * sign >= P["be_at_r"] * abs(e - sl0):
                 ev, be = ("breakeven", e, None), True
                 sl = e if (e - sl) * sign > 0 else sl
         if ev:

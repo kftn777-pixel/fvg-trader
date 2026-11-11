@@ -25,7 +25,7 @@ export const EnginePanel = ({ signalSource, onSource }) => {
   if (!p) return null;
   const save = async () => {
     try {
-      const engine = { ...Object.fromEntries(FIELDS.map(([k]) => [k, Number(p[k])])), enabled: p.enabled };
+      const engine = { ...Object.fromEntries(FIELDS.map(([k]) => [k, Number(p[k])])), be_on: p.be_on !== false, enabled: p.enabled };
       await api.put("/settings", { engine });
       toast.success("Параметры движка сохранены");
       load();
@@ -48,13 +48,20 @@ export const EnginePanel = ({ signalSource, onSource }) => {
         <button data-testid="engine-scan-button" onClick={scan} className="ml-auto flex items-center gap-2 h-8 px-3 text-xs bg-[#3b82f6] hover:bg-blue-500 text-white rounded-sm"><Play className="w-3.5 h-3.5" />Сканировать сейчас</button>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-3 mb-4">
-        {FIELDS.map(([k, l, step]) => (
-          <label key={k} className="block">
-            <span className="text-xs text-neutral-400">{l}</span>
+        {FIELDS.map(([k, l, step]) => { const W = k === "be_at_r" ? "div" : "label"; return (
+          <W key={k} className="block">
+            <span className="text-xs text-neutral-400 flex items-center justify-between gap-2">{l}
+              {k === "be_at_r" && (
+                <span className="flex items-center gap-1.5 text-[11px]">
+                  <span className={p.be_on !== false ? "text-emerald-400" : "text-neutral-500"} data-testid="engine-be-on-label">{p.be_on !== false ? "вкл" : "выкл"}</span>
+                  <Switch data-testid="engine-be-on" checked={p.be_on !== false} onCheckedChange={(v) => setP({ ...p, be_on: v })} />
+                </span>)}
+            </span>
             <input data-testid={`engine-${k}`} type="number" step={step} value={p[k]} onChange={(e) => setP({ ...p, [k]: e.target.value })}
-              className="mt-1 w-full h-9 bg-[#0a0a0a] border border-[#262626] px-3 font-mono text-sm outline-none focus:border-[#3b82f6]" />
-          </label>
-        ))}
+              disabled={k === "be_at_r" && p.be_on === false}
+              className="mt-1 w-full h-9 bg-[#0a0a0a] border border-[#262626] px-3 font-mono text-sm outline-none focus:border-[#3b82f6] disabled:opacity-40" />
+          </W>
+        ); })}
       </div>
       <div className="flex flex-wrap gap-4 mb-4">
         {STRATEGIES.map((s) => (
@@ -71,7 +78,8 @@ export const EnginePanel = ({ signalSource, onSource }) => {
           {run?.setups?.length > 0 && <span className="text-neutral-300"> — {run.setups.map((x) => `${x.symbol} ${stratLabel(x.strategy)}: ${x.status}`).join(", ")}</span>}
         </div>
       </div>
-      <p className="text-[11px] text-neutral-600 mt-3">Автоскан каждые 15 минут (после публикации). Новые сетапы ищутся только на только что закрытой свече H4; открытые сделки и лимиты сопровождаются по каждой новой свече.</p>
+      <p className="text-[11px] text-neutral-600 mt-3">Безубыток выключен — стоп не переносится на вход ни у новых, ни у уже открытых сделок (MT5 и Bybit); бэктест и самоанализ тоже считаются без него. Уже перенесённые стопы остаются как есть.</p>
+      <p className="text-[11px] text-neutral-600 mt-1">Автоскан каждые 15 минут (после публикации). Новые сетапы ищутся только на только что закрытой свече H4; открытые сделки и лимиты сопровождаются по каждой новой свече.</p>
     </Panel>
   );
 };

@@ -17,7 +17,7 @@ MAX = 100
 LABELS = {
     "engine.lookback_w": "Глубина поиска W фракталов, недель", "engine.frac_period": "Фрактал Williams, period", "engine.min_fvg_atr": "Мин. размер FVG, ×ATR",
     "engine.dev_atr": "Мин. фитиль девиации, ×ATR H4", "engine.sl_buf_atr": "Буфер стопа, ×ATR H4", "engine.spread_pips": "Спред, пунктов",
-    "engine.arm_bars": "Окно ожидания H4 FVG, свечей", "engine.range_len": "Длина боковика H4, свечей", "engine.be_at_r": "Безубыток при движении, R",
+    "engine.arm_bars": "Окно ожидания H4 FVG, свечей", "engine.range_len": "Длина боковика H4, свечей", "engine.be_on": "Безубыток включён", "engine.be_at_r": "Безубыток при движении, R",
     "engine.blocked": "Отключённые связки пара × стратегия", "pairs": "Пары", "disabled_pairs": "Отключённые пары",
     "pruned_blocked": "Связки, отключённые по убыточности", "limit_cancel_bars": "Отмена лимитки через, свечей H4", "risk_limit_pct": "Лимит риска на валюту, %",
     "default_risk_pct": "Риск сигнала по умолчанию, %", "bt_deposit": "Депозит бэктеста «как в автоторговле»", "bt_vision": "Фото-фильтр ИИ в бэктесте", "bt_margin.on": "Бэктест: учитывать маржу", "bt_margin.lev": "Бэктест: плечо (вручную)", "bt_margin.mc": "Бэктест: Margin Call, % (вручную)",
