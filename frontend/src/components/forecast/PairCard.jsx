@@ -4,7 +4,7 @@ import { stratLabel } from "@/lib/api";
 const dg = (x) => (x >= 100 ? 2 : x >= 1 ? 4 : 5);
 export const fx = (x) => (x == null ? "—" : Number(x).toFixed(dg(Math.abs(x))));
 const strip = (s) => (s || "").replace(/<\/?b>/g, "");
-const BIAS = { up: [ArrowUp, "text-emerald-400", "вверх"], down: [ArrowDown, "text-red-400", "вниз"], flat: [MoveHorizontal, "text-neutral-400", "без знака"] };
+const BIAS = { up: [ArrowUp, "text-emerald-400", "вверх"], down: [ArrowDown, "text-red-400", "вниз"], flat: [MoveHorizontal, "text-neutral-400", "без смещения"] };
 const VOL = { "бурный": "text-red-300 border-red-500/40", "обычный": "text-neutral-300 border-[#333]", "спокойный": "text-sky-300 border-sky-500/40" };
 const VERDICT = { hold: ["держать", "text-emerald-300"], close: ["закрыть", "text-red-300"], plan: ["по плану", "text-neutral-300"] };
 const msk = (iso) => new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -68,7 +68,7 @@ export const PairCard = ({ it, bright, testId }) => {
       })}
       {bright && (it.limits || []).map((l, i) => (
         <div key={`${l.strategy}${l.entry}`} data-testid={`${testId}-limit-${i}`} className="mt-2 text-xs font-mono text-neutral-400 border-t border-[#1f1f1f] pt-2">
-          {stratLabel(l.strategy)} лимит {l.direction === "long" ? "лонг" : "шорт"} · вход {fx(l.entry)}{l.dist_atr != null && ` · ${l.dist_atr} ATR`} · <span className={l.in_range ? "text-emerald-300" : "text-neutral-500"}>{l.in_range ? "в диапазоне дня" : "вне диапазона"}</span>
+          {stratLabel(l.strategy)} лимит {l.direction === "long" ? "лонг" : "шорт"} · вход {fx(l.entry)}{l.dist_atr != null && ` · ${l.dist_atr} ATR`} · <span className={l.in_range ? "text-emerald-300" : "text-neutral-500"}>{l.in_range ? "в диапазоне" : "вне диапазона"}</span>
           {l.p_tp != null && ` · тейк ${l.p_tp}%`}
         </div>))}
       {bright && it.note && <div className="mt-2 text-[11px] text-amber-300">{it.note}</div>}

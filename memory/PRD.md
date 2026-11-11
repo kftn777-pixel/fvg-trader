@@ -479,3 +479,10 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - poscard.reversal (cache 10 min per position) used by Terminal rows and Telegram; _rev_alert: «🔻 Вероятность разворота сейчас N%» when ≥60%, ≤1 per 15 min, repeat only if +5 points or after 1 h; buttons «Ранний выход» / «Развернуть на 180°».
 - Terminal RevCell: «есть» (opposite formed), red «↓/↑ сильнее» (stronger than entry), «разворот сейчас N% · HH:MM» when ≥50%. Verdict rev factor uses the live probability vs pair's usual loss rate.
 - Tested: tests/manual_revnow.py (levels, alert thresholds), API rows, model rebuild in preview.
+
+## 2026-06 — Forecast scope & wording (iter61)
+- Daily/weekly forecast now covers ONLY pairs with open positions and live limit orders (scope=positions); fallback to main pairs (scope=all) when none.
+- Joke/metaphor phrases removed; texts = numbers + 1–2 business phrases; strict mode localised (лонг/шорт, держать/закрыть); UI toggle «Кратко/Подробно».
+- Limit orders shown per pair (entry, ATR distance, in/out of expected range, TP odds). Stored older docs re-rendered on read.
+- Day news limited to the current MSK calendar day (datetime compare); on_tick marks «sent» only after a successful run.
+- Top nav: labels shown only when they fit (ResizeObserver), otherwise icons — no clipping at any desktop width.

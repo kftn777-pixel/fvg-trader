@@ -148,8 +148,9 @@ async def pair_view(sym, horizon, news_all, positions, cnt, pending=()):
     a14, a5 = _atr(b, len(b) - 1), _atr(b, len(b) - 1, 5)
     vr = a5 / a14 if a14 else 1
     tz = _msk()
-    end = tz.replace(hour=23, minute=59, second=59) if horizon == "day" else tz + timedelta(days=7 - tz.weekday())
-    evs = [e for e in await news.calendar(sym) if e["imp"] in ("high", "medium") and tz.isoformat() <= e["at"] <= end.isoformat()] if news_all else []
+    end = tz.replace(hour=23, minute=59, second=59) + timedelta(days=0 if horizon == "day" else 6 - tz.weekday())
+    evs = [e for e in await news.calendar(sym) if e["imp"] in ("high", "medium")
+           and tz <= datetime.fromisoformat(e["at"].replace("Z", "+00:00")) <= end] if news_all else []
     hi_news = any(e["imp"] == "high" for e in evs)
     width = a14 * max(0.7, min(1.5, vr)) * (1.15 if hi_news else 1)
     skew = 0.15 * s
@@ -184,6 +185,7 @@ DIR_RU = {"up": "вверх", "down": "вниз", "flat": "без смещени
 BIAS_TXT = {"up": "Перевес у покупателей", "down": "Перевес у продавцов", "flat": "Явного перевеса нет, вероятна работа внутри диапазона"}
 VOL_TXT = {"бурный": "волатильность выше нормы, возможны резкие движения", "спокойный": "волатильность ниже нормы, ход ограничен",
            "обычный": "волатильность в норме"}
+VOL_F = {"бурный": "высокая", "обычный": "обычная", "спокойный": "низкая"}
 SIDE = {"long": "лонг", "short": "шорт"}
 VERD = {"hold": "держать", "close": "закрыть"}
 
@@ -215,7 +217,7 @@ def texts(it, horizon):
         brief += f" Лимит {lm['strategy']} {SIDE.get(lm['direction'], lm['direction'])} по {d(lm['entry'])}: {_lim_txt(lm, when)}."
     strict = [f"Смещение {when}: {DIR_RU[it['bias']]} · {it['p']}%"
               + (f" (предиктор «{it['predictor']}», верен в {it['pred_acc']}% из {it['pred_n']})" if it["predictor"] else ""),
-              f"Ожидаемый диапазон: {d(lo)} — {d(hi)} (ATR {d(it['atr'])}, волатильность {it['vol']} ×{it['vol_ratio']})",
+              f"Ожидаемый диапазон: {d(lo)} — {d(hi)} (ATR {d(it['atr'])}, волатильность {VOL_F[it['vol']]} ×{it['vol_ratio']})",
               f"Уровни: прошлый бар {d(lv['prev_l'])} / {d(lv['prev_h'])}"
               + (f"; FVG сверху {d(lv['fvg_up'][0])}–{d(lv['fvg_up'][1])}" if lv["fvg_up"] else "")
               + (f"; FVG снизу {d(lv['fvg_dn'][0])}–{d(lv['fvg_dn'][1])}" if lv["fvg_dn"] else "")]
@@ -256,6 +258,8 @@ def render(doc):
     if not doc:
         return doc
     scope = doc.get("scope") or ("positions" if doc.get("open") else "all")
+    if scope == "positions":
+        doc["items"] = [i for i in doc["items"] if i.get("open") or i.get("limit")]
     for it in doc["items"]:
         it["bright"], it["strict"] = texts(it, doc["horizon"])
     doc["scope"], doc["summary"] = scope, summary(doc["items"], scope)

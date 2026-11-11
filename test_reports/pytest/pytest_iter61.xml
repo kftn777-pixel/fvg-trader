@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="18" time="10.086" timestamp="2026-11-11T08:07:47.116884+00:00" hostname="agent-env-c989ae37-ec10-423c-b496-404b5ae18fff"><testcase classname="tests.test_forecast_scope_iter61" name="test_scope_positions_only[day]" time="2.411" /><testcase classname="tests.test_forecast_scope_iter61" name="test_scope_positions_only[week]" time="0.082" /><testcase classname="tests.test_forecast_scope_iter61" name="test_no_jokes_and_localised[day]" time="0.077" /><testcase classname="tests.test_forecast_scope_iter61" name="test_no_jokes_and_localised[week]" time="0.090" /><testcase classname="tests.test_forecast_scope_iter61" name="test_limit_items[day]" time="0.078" /><testcase classname="tests.test_forecast_scope_iter61" name="test_limit_items[week]" time="0.086" /><testcase classname="tests.test_forecast_scope_iter61" name="test_day_news_today_only" time="0.082" /><testcase classname="tests.test_forecast_memory_iter60" name="test_forecast_refresh[day]" time="5.146" /><testcase classname="tests.test_forecast_memory_iter60" name="test_forecast_refresh[week]" time="0.297"><failure message="AssertionError: {&quot;started&quot;:true}&#10;assert 200 == 409&#10; +  where 200 = &lt;Response [200]&gt;.status_code">s = &lt;requests.sessions.Session object at 0xfaa0c9d87690&gt;, h = 'week'
+
+    @pytest.mark.parametrize("h", ["day", "week"])
+    def test_forecast_refresh(s, h):
+        d0 = _wait_idle(s, h)
+        at0 = (d0.get("doc") or {}).get("at")
+        r = s.post(f"{BASE_URL}/api/forecast/refresh", json={"horizon": h}, timeout=30)
+        assert r.status_code == 200 and r.json() == {"started": True}
+        r2 = s.post(f"{BASE_URL}/api/forecast/refresh", json={"horizon": h}, timeout=30)
+        busy = s.get(f"{BASE_URL}/api/forecast", params={"horizon": h}, timeout=60).json()["busy"]
+        if busy:
+&gt;           assert r2.status_code == 409, r2.text
+E           AssertionError: {"started":true}
+E           assert 200 == 409
+E            +  where 200 = &lt;Response [200]&gt;.status_code
+
+tests/test_forecast_memory_iter60.py:53: AssertionError</failure></testcase><testcase classname="tests.test_forecast_memory_iter60" name="test_forecast_items[day]" time="0.084" /><testcase classname="tests.test_forecast_memory_iter60" name="test_forecast_items[week]" time="0.068" /><testcase classname="tests.test_forecast_memory_iter60" name="test_forecast_report" time="0.070" /><testcase classname="tests.test_forecast_memory_iter60" name="test_forecast_bad_horizon" time="0.136" /><testcase classname="tests.test_forecast_memory_iter60" name="test_memory_crud" time="0.395" /><testcase classname="tests.test_forecast_memory_iter60" name="test_memory_validation" time="0.204" /><testcase classname="tests.test_forecast_memory_iter60" name="test_memory_ai_lessons" time="0.071" /><testcase classname="tests.test_forecast_memory_iter60" name="test_memory_learn" time="0.150" /><testcase classname="tests.test_forecast_memory_iter60" name="test_guest_cannot_write" time="0.430" /></testsuite></testsuites>

@@ -1,0 +1,42 @@
+{
+  "summary": "Iter61: tested the forecast scope change (only open positions + limit orders, with fallback to the main pairs), the business-style wording, localisation, limit items, tg_text, on_tick busy guard, tgbrain answers, the /forecast UI and the top-nav label fitting. Almost everything works: API scope=positions with NGAS/GBPCAD (open) and GBPUSD (limit), no joke phrases in any text, лонг/шорт and держать/закрыть used, the GBPUSD limits[] has every field, the fallback (stubbed _book) gives scope=all with 10 pairs and the 'Открытых позиций и лимитных ордеров нет' header (real doc restored afterwards), tg_text gives the 📌/⏳ prefixes and a 14-item limit, on_tick does not write state while busy, notify was never called, and tgbrain answers use the new wording. UI: Кратко/Подробно, 'позиции и лимитки', amber borders, the limit badge and row are correct, the nav has no clipping at 1920/1700/1440/1280 and labels come back when widened. One real bug: the day-news window filter compares ISO strings with different timezone offsets.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "forecast.pair_view news filter (line 152)", "issue": "BUG: `tz.isoformat() <= e['at'] <= end.isoformat()` compares MSK ISO strings (+03:00) with calendar 'at' strings in UTC ('2026-11-11T09:08:42.000Z'). This is a lexicographic comparison. It (a) drops today's events in the next ~3h (e.g. an event at now+1h, 09:08Z, is EXCLUDED because 'T09' < 'T11') and (b) includes tomorrow's events between 00:00 and 02:59 MSK (21:00–23:59Z of today pass the check). Reproduced in tests/_forecast_unit_iter61.py (2 FAIL lines). Fix: parse e['at'] with datetime.fromisoformat(e['at'].replace('Z','+00:00')) and compare datetimes. The week horizon has the same problem."},
+      {"endpoint": "forecast.render on stale docs", "issue": "Docs saved before this change (e.g. the week doc) are re-rendered with scope='positions' but still hold the old 10 main pairs, until they are rebuilt (the week doc rebuilds only on Monday or on manual refresh). This caused 2 initial failures before the refresh. Consider filtering items to open+limits in render, or rebuilding once."},
+      {"endpoint": "forecast.texts strict", "issue": "Gender agreement: 'волатильность бурный ×1.37' / 'волатильность обычный' — should be бурная/обычная/спокойная (the vol label is reused as is)."},
+      {"endpoint": "forecast.pair_view week window", "issue": "end = tz + timedelta(days=7-weekday) is not normalised to 23:59 Sunday / 00:00 Monday (minor)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PairCard limit row", "issue": "Says 'в диапазоне дня' even on the week horizon (it should be 'в диапазоне недели' or just 'в диапазоне').", "selector": "[data-testid=forecast-card-N-limit-0]", "priority": "LOW"},
+      {"component": "PairCard bias label", "issue": "The flat bias shows 'без знака' while the backend texts say 'без смещения' (inconsistent wording).", "selector": "[data-testid=forecast-card-N-bias]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Top nav at 768px (tablet)", "issues": ["Even icons-only overflows (scrollWidth 644 > clientWidth 522), so nav-pine/settings/help/admin are hidden behind a horizontal scroll and there is no scroll affordance. Acceptable per the request (only 390 was mentioned), but worth noting."]},
+      {"screen": "Top nav at 1700px", "issues": ["Labels are all-or-nothing: at 1700 every label is hidden even though there is ~1450px of space. A partial/compact label mode could be nicer (optional)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_forecast_scope_iter61.py", "/app/backend/tests/_forecast_unit_iter61.py", "/app/backend/tests/test_forecast_memory_iter60.py", "/app/test_reports/pytest/pytest_iter61.xml"],
+  "action_items": [
+    "Fix the news time-window filter in forecast.pair_view: compare parsed datetimes, not ISO strings with mixed offsets (today's events in the next 3h are dropped; tomorrow's events from 00:00 to 03:00 MSK leak into the day forecast)",
+    "Optional: in render(), drop non-open/non-limit items from older docs when scope is positions",
+    "Optional: fix the agreement 'волатильность бурный' → бурная, and the 'в диапазоне дня' wording on the week horizon"
+  ],
+  "critical_code_review_comments": [
+    "pair_view news filter mixes timezone formats in string comparison (see the bug above)",
+    "useLabelsFit: full.current is measured only while fit=true; if the nav length (n) changes while fit=false, the stored width is stale. Minor, because n changes only on login/logout",
+    "test_forecast_memory_iter60::test_forecast_refresh is slightly flaky (_wait_idle can return before the spawned job sets busy, so doc.at is unchanged); it passed on retry"
+  ],
+  "updated_files": ["/app/backend/tests/test_forecast_memory_iter60.py (items >=5 → >=1)", "/app/backend/tests/test_forecast_scope_iter61.py (new)", "/app/backend/tests/_forecast_unit_iter61.py (new)"],
+  "success_rate": {"backend": "95% (pytest 18/18 after updating the obsolete assert and one flaky retry; unit script 30/32 — the 2 news-window checks fail)", "frontend": "100%"},
+  "flaky_tests": ["test_forecast_memory_iter60.py::test_forecast_refresh[week] failed 1 of 3 runs (timing in the test)"],
+  "seed_data_creation": "None. The fallback test overwrote day:2026-11-11 temporarily and it was rebuilt (scope=positions verified). forecast_state 'sent' was saved and restored. No Telegram sent, no positions or limits touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && PYTHONPATH=/app/backend REACT_APP_BACKEND_URL=<url> pytest tests/test_forecast_scope_iter61.py tests/test_forecast_memory_iter60.py -p no:xdist -o addopts=''. Unit: PYTHONPATH=/app/backend python tests/_forecast_unit_iter61.py (stubs _book and trades.notify, PREVIEW on, restores the day doc). The last 2 lines check the news window and should PASS after the fix. System date 2026-11-11 (Wed). Open: NGAS R-A short, GBPCAD BO short; limit: GBPUSD S2 short @1.3433.",
+  "rca of the issue": "News window: advisor_news calendar 'at' = '...Z' (UTC, ms); forecast compares it to datetime.now(MSK).isoformat() ('...+03:00') as strings. Lexicographic order ignores the offset, so the window is shifted by 3h. Mitigation: datetime.fromisoformat(e['at'].replace('Z','+00:00')) and compare with the tz-aware tz/end."
+}
