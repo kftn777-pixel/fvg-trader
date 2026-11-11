@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { Suspense, useEffect, useState } from "react";
-import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle, Shield, Trophy, Layers, Compass, ScrollText } from "lucide-react";
+import { Activity, BookOpen, BarChart3, Upload, Settings as Cog, Code2, Brain, Radar, OctagonPause, Play, Bot, HelpCircle, Shield, Trophy, Layers, Compass, ScrollText, Sparkles, Library } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -19,6 +19,8 @@ const NAV = [
   { to: "/breakouts", label: "Пробои", icon: Radar, id: "nav-breakouts" },
   { to: "/autotrade", label: "Автоторговля", icon: Bot, id: "nav-autotrade" },
   { to: "/advisor", label: "Советник", icon: Compass, id: "nav-advisor" },
+  { to: "/forecast", label: "Прогноз", icon: Sparkles, id: "nav-forecast" },
+  { to: "/memory", label: "Память", icon: Library, id: "nav-memory" },
   { to: "/self", label: "Самоанализ", icon: Brain, id: "nav-self" },
   { to: "/import", label: "Импорт CSV", icon: Upload, id: "nav-import" },
   { to: "/pine", label: "Pine Script", icon: Code2, id: "nav-pine", admin: true },

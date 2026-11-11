@@ -15,9 +15,13 @@ STOP = {"что", "как", "где", "это", "такое", "почему", "�
 MENU = ("Я встроенный помощник FVG Trader — отвечаю по данным платформы, без внешнего ИИ. Примеры вопросов:\n"
         "• <b>статистика</b> / <b>баланс</b> / <b>статистика форварда</b>\n• <b>по стратегиям</b> · <b>лучшие пары</b>\n"
         "• <b>открытые позиции</b> · <b>ордера автоторговли</b> · <b>сигналы за неделю</b>\n"
-        "• <b>EURUSD</b>, <b>золото</b>, <b>биткоин</b> — цена, уровни FVG и график\n• любые вопросы о платформе: <b>что такое FVG</b>, <b>где включить автоторговлю</b>")
+        "• <b>EURUSD</b>, <b>золото</b>, <b>биткоин</b> — цена, уровни FVG и график\n• <b>прогноз на день</b> · <b>прогноз по золоту на неделю</b>\n"
+        "• <b>что ты выучил</b> · <b>запомни: …</b> — память системы\n• любые вопросы о платформе: <b>что такое FVG</b>, <b>где включить автоторговлю</b>")
 INTENTS = [
+    ("remember", r"^(запомни|запомнить|учти)\b"),
     ("menu", r"^(меню|помощь|help|start|привет|что (ты )?умеешь)\b"),
+    ("memory", r"что ты (знаешь|выучил|запомнил|понял)|чему (ты )?(научил|выучил)|памят|уроки"),
+    ("forecast", r"прогноз|что будет|куда пойд|чего ждать|что ждать|ожида"),
     ("strategies", r"по стратеги|стратеги[июя]\b.*(лучш|худш|результ|статист)|(лучш|худш|результ|статист).*стратеги"),
     ("pairs", r"по пар|по инструмент|(лучш|худш|топ)\w* (пар|инструмент)"),
     ("stats", r"статистик|результат|баланс|кривая|капитал|доходн|прибыл|убыт|просадк|винрейт|эквити|итог|матожид"),
@@ -208,13 +212,50 @@ async def market_answer(syms):
     return text, [{"type": "price", "symbol": s, "tf": "D", "bars": 120, "fvg": True} for s in syms]
 
 
+async def forecast_answer(text, syms):
+    import forecast
+    h = "week" if re.search(r"недел", text.lower()) else "day"
+    tz = forecast._msk()
+    date = tz.date().isoformat() if h == "day" else (tz.date() - timedelta(days=tz.weekday())).isoformat()
+    doc = await db.forecasts.find_one({"_id": f"{h}:{date}"}) or await forecast.build(h)
+    items = {i["symbol"]: i for i in doc["items"]}
+    if syms:
+        out = []
+        for s in syms:
+            it = items.get(s) or await forecast.pair_view(s, h, True, [], {})
+            if it and "bright" not in it:
+                it["bright"], it["strict"] = forecast.texts(it, h)
+            out.append(f"{it['bright']}\n" + "\n".join(f"• {_e(x)}" for x in it["strict"]) if it else f"По {s} данных для прогноза нет.")
+        return f"🔮 <b>Прогноз на {'день' if h == 'day' else 'неделю'}</b>\n\n" + "\n\n".join(out), []
+    rep = await forecast.report()
+    return forecast.tg_text(doc, rep), []
+
+
+async def memory_answer():
+    rows = await db.memory.find({}, {"_id": 0, "kind": 1, "text": 1}).to_list(300)
+    order = {"user": 0, "ai": 1, "auto": 2}
+    rows.sort(key=lambda r: order.get(r["kind"], 3))
+    if not rows:
+        return "Память пока пуста: уроки появятся после первого разбора (08:00 и 20:00 МСК). Скажите «запомни: …», чтобы добавить своё указание.", []
+    label = {"user": "ваше указание", "ai": "урок", "auto": "из данных"}
+    return "<b>Что я знаю о вашей торговле</b>\n" + "\n".join(f"• {_e(r['text'])} <i>({label[r['kind']]})</i>" for r in rows[:12]), []
+
+
 async def answer(text):
     """(html text, chart specs) for one Telegram question."""
     import marketctx
+    import memory
     syms = await marketctx.symbols(text)
     it = intent(text)
+    if it == "remember":
+        doc = await memory.remember(re.sub(r"^(запомни|запомнить|учти)\b[\s:,—-]*", "", text.strip(), flags=re.I), "telegram")
+        return f"Запомнил: «{_e(doc['text'])}». Учту в разборах и ответах; удалить можно на странице «Память».", []
     if it == "menu":
         return MENU, []
+    if it == "memory":
+        return await memory_answer()
+    if it == "forecast":
+        return await forecast_answer(text, syms)
     if re.search(HOWTO, text.lower().strip()) and (kb := knowledge(text)):
         return kb, []
     if it == "strategies":
@@ -230,8 +271,13 @@ async def answer(text):
     if it == "signals" and not syms:
         return await signals_answer()
     kb = knowledge(text)
+    mem = await memory.find(text, 3, syms)
+    tail = ("\n\n<b>Из памяти системы</b>\n" + "\n".join(f"• {_e(m['text'])}" for m in mem)) if mem else ""
     if syms and not (kb and re.search(r"что такое|как работает|зачем", text.lower())):
-        return await market_answer(syms)
+        body, specs = await market_answer(syms)
+        return body + tail, specs
     if kb:
-        return kb, []
-    return "Не нашёл ответа в данных платформы. Я отвечаю только по системе FVG Trader и рынкам в ней.\n\n" + MENU, []
+        return kb + tail, []
+    if mem:
+        return tail.strip(), []
+    return "Я отвечаю только на вопросы о трейдинге и системе FVG Trader — по её справке, вашим данным и памяти системы.\n\n" + MENU, []

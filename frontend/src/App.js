@@ -24,6 +24,8 @@ const PaymentResult = lazy(() => import("@/pages/PaymentResult"));
 const Admin = lazy(() => import("@/pages/Admin"));
 const Showcase = lazy(() => import("@/pages/Showcase"));
 const Advisor = lazy(() => import("@/pages/Advisor"));
+const Forecast = lazy(() => import("@/pages/Forecast"));
+const Memory = lazy(() => import("@/pages/Memory"));
 const Loading = () => <div className="min-h-screen flex items-center justify-center font-mono text-xs text-neutral-500 animate-pulse" data-testid="auth-loading">загрузка…</div>;
 
 const Protected = ({ children, admin, strict = admin }) => {
@@ -53,6 +55,8 @@ function AppRouter() {
         <Route path="/breakouts" element={<Breakouts />} />
         <Route path="/autotrade" element={<Autotrade />} />
         <Route path="/advisor" element={<Advisor />} />
+        <Route path="/forecast" element={<Forecast />} />
+        <Route path="/memory" element={<Memory />} />
         <Route path="/self" element={<SelfAnalysis />} />
         <Route path="/import" element={<ImportCsv />} />
         <Route path="/settings" element={<Settings />} />

@@ -809,9 +809,17 @@ async def _scan_user(rid):
 
 async def _scan_all(rid):
     await tenant.each(_scan_user, rid)
+    _spawn(tenant.each(_morning))
     await billing.check_all_usdt()
     await billing.remind_all()
     await billing.award_top()
+
+
+async def _morning():
+    import forecast
+    import memory
+    await forecast.on_tick()
+    await memory.on_tick()
 
 
 def _cron_auth(authorization):
@@ -2722,6 +2730,61 @@ async def assistant_chat(body: AskBody):
 @api.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@api.get("/forecast")
+async def forecast_get(horizon: Literal["day", "week"] = "day"):
+    import forecast
+    doc = await db.forecasts.find_one({"horizon": horizon}, {"_id": 0}, sort=[("date", -1)])
+    return {"doc": doc, "report": await forecast.report(), "busy": forecast._job["busy"]}
+
+
+class ForecastRun(BaseModel):
+    horizon: Literal["day", "week"] = "day"
+
+
+@api.post("/forecast/refresh")
+async def forecast_refresh(body: ForecastRun):
+    import forecast
+    if forecast._job["busy"]:
+        raise HTTPException(409, "прогноз уже составляется")
+    _spawn(forecast.run((body.horizon,), send=False))
+    return {"started": True}
+
+
+class MemoryNote(BaseModel):
+    text: str = Field(..., min_length=5, max_length=400)
+
+
+@api.get("/memory")
+async def memory_get():
+    import memory
+    return await memory.listing()
+
+
+@api.post("/memory")
+async def memory_add(body: MemoryNote):
+    import memory
+    try:
+        d = await memory.remember(body.text, "site")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    d["id"] = d.pop("_id")
+    return {"item": d}
+
+
+@api.delete("/memory/{fid}")
+async def memory_del(fid: str):
+    import memory
+    if not await memory.forget(fid):
+        raise HTTPException(404, "нет такой записи")
+    return {"ok": True}
+
+
+@api.post("/memory/learn")
+async def memory_learn():
+    import memory
+    return {"n": len(await memory.learn_auto())}
 
 
 @api.get("/pairrank")
