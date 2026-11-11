@@ -217,7 +217,7 @@ async def forecast_answer(text, syms):
     h = "week" if re.search(r"недел", text.lower()) else "day"
     tz = forecast._msk()
     date = tz.date().isoformat() if h == "day" else (tz.date() - timedelta(days=tz.weekday())).isoformat()
-    doc = await db.forecasts.find_one({"_id": f"{h}:{date}"}) or await forecast.build(h)
+    doc = forecast.render(await db.forecasts.find_one({"_id": f"{h}:{date}"})) or await forecast.build(h)
     items = {i["symbol"]: i for i in doc["items"]}
     if syms:
         out = []
@@ -226,7 +226,7 @@ async def forecast_answer(text, syms):
             if it and "bright" not in it:
                 it["bright"], it["strict"] = forecast.texts(it, h)
             out.append(f"{it['bright']}\n" + "\n".join(f"• {_e(x)}" for x in it["strict"]) if it else f"По {s} данных для прогноза нет.")
-        return f"🔮 <b>Прогноз на {'день' if h == 'day' else 'неделю'}</b>\n\n" + "\n\n".join(out), []
+        return f"📊 <b>Прогноз на {'день' if h == 'day' else 'неделю'}</b>\n\n" + "\n\n".join(out), []
     rep = await forecast.report()
     return forecast.tg_text(doc, rep), []
 

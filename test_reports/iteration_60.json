@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the «Прогноз» and «Память системы» features end to end. Backend: 11/11 pytest pass (tests/test_forecast_memory_iter60.py). Covered: GET /api/forecast day and week, with the structure checked for each item (bias, p, predictor, learned, range lo<price<hi, levels, news, positions, bright/strict, open; open pairs NGAS and GBPCAD listed first). Refresh returns started, a second call returns 409 while busy, and doc.at changes afterwards. Also covered the report shape with 3 calibration buckets, 422 on a bad horizon, memory CRUD with Create→GET→Delete→GET checks and a 404 on a second delete, 422 for text that is too short or too long, POST /memory/learn n matching the auto count, and guests getting 401 on POST/DELETE/learn/refresh. tgbrain answered 12 questions; on_tick was checked for idempotency with notify stubbed and PREVIEW true. Frontend: the Forecast page (horizon and style switches, strict shows a UL list and bright a P, news and positions only in bright, refresh button turns busy→enabled, all 7 accuracy testids present) and the Memory page (add by button and Enter, button disabled under 5 chars, delete, recompute) work with no page errors. All test notes were cleaned up.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tgbrain.answer('запомни')", "issue": "A bare «запомни» (or one with fewer than 5 chars) raises ValueError('слишком коротко'). assistant._answer catches it and replies «Не получилось собрать ответ: слишком коротко», which reads like a crash. Better to return a friendly hint such as «Напишите: запомни: <указание>»."},
+      {"endpoint": "tgbrain.answer('кто президент США')", "issue": "The off-topic question is not refused. knowledge() matches the token «США» and answers «Это в приложении на странице: Статистика · индексы через ETF». 'какая погода в Москве' and 'расскажи анекдот' are refused correctly. Suggestion: require more than one matching token, or a higher score, for UI-only hits."},
+      {"endpoint": "forecast.on_tick", "issue": "forecast_state 'sent' is written before run(). If run() returns None because a manual «Обновить» is in progress (_job busy), or if build crashes, that day's 07:30 Telegram forecast is silently skipped and never retried. Suggestion: write the state after a successful run, or wait/retry when busy."},
+      {"endpoint": "forecast.pair_view (day)", "issue": "The news window is a rolling now→now+24h, not the calendar day. The day forecast for 11.11 shows 12.11 10:00 GBP GDP as «Берегитесь». The user asked for «новости дня»."},
+      {"endpoint": "forecast.evaluate", "issue": "The day window starts at 00:00 MSK, but ref/price is taken at build time (07:30 or later). hi/lo include the bars before the forecast, which inflates the range ratio. Week: the range uses the full weekly ATR even when the forecast is built mid-week. This only affects the accuracy stats."},
+      {"endpoint": "GET /api/forecast, GET /api/memory (guest)", "issue": "Guests (no cookie) read the admin's open positions (strategy, direction, float_r, verdict) in forecast items, and the admin's own «запомни» notes in /api/memory. This is consistent with the existing guest-showcase design, but the private notes may deserve redaction."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Forecast mobile 390px", "issues": ["The controls row (horizon + style + Обновить) overflows: documentElement.scrollWidth is 413 against a 390 viewport and «Обновить» is cut off. It needs flex-wrap or full-width controls.", "The 'уровни: … FVG ↓ …' mono line overflows the card on mobile."]},
+      {"screen": "Top nav desktop 1920", "issues": ["Now that «Прогноз» and «Память» are added, the last nav item («Помощь») is clipped at the right edge."]},
+      {"screen": "Forecast strict style", "issues": ["Mixed languages: 'Позиция R-A short … совет close (-13)'. Bright style uses лонг/шорт and закрыть, so strict should localise direction and verdict too."]},
+      {"screen": "Memory", "issues": ["Delete has no confirmation; the button sits at opacity-40. Minor."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_forecast_memory_iter60.py", "/app/backend/tests/_tgbrain_iter60.py", "/app/backend/tests/_ontick_iter60.py", "/app/test_reports/pytest/iter60.xml"],
+  "action_items": [
+    "tgbrain: handle an empty or too-short «запомни» gracefully instead of raising ValueError",
+    "tgbrain: refuse off-topic questions that only weakly match UI labels (e.g. 'кто президент США')",
+    "forecast.on_tick: mark the day as sent only after a successful run; handle _job busy (wait or retry next tick)",
+    "Day forecast news: limit to the current MSK calendar day (or label it 'ближайшие 24ч')",
+    "Forecast page mobile: wrap the controls row; fix the levels line overflow",
+    "Strict text: localise direction (лонг/шорт) and verdict (держать/закрыть/по плану)",
+    "Nav: the last item is clipped at 1920px after adding the 2 new tabs"
+  ],
+  "critical_code_review_comments": [
+    "forecast.PREVIEW reads APP_URL from the process env. APP_URL is not in backend/.env (it is injected by the supervisor/container env). Standalone scripts (e.g. the tgbrain snippet in the review request) therefore run with PREVIEW=False. on_tick/run from a shell would send to Telegram in preview.",
+    "_job busy is in-memory per process (PerUser). Hot reload or a restart during a build resets it, which is fine. But tgbrain.forecast_answer calls forecast.build() directly without the busy guard, so it can race with a refresh.",
+    "memory.on_tick in preview calls learn_auto, which does delete_many({'kind':'auto'}) followed by insert_many. A reader in between sees 0 auto facts. Minor.",
+    "AI lessons are now 22 (not 23 as stated), ai_at 11.11.2026 07:32. distill was NOT called by the tester."
+  ],
+  "updated_files": ["/app/backend/tests/test_forecast_memory_iter60.py", "/app/backend/tests/_tgbrain_iter60.py", "/app/backend/tests/_ontick_iter60.py"],
+  "success_rate": {"backend": "100% (11/11 pytest); tgbrain 10/12 questions as expected", "frontend": "100% functional; minor design issues"},
+  "seed_data_creation": "None persisted. TEST_ memory notes (API, UI) and the Telegram «тестовое указание для проверки» were created and deleted by id. Running memory.on_tick set memory_state slot=2026-11-11-8 and recomputed auto facts (16); /memory/learn also recomputed auto facts.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && PYTHONPATH=/app/backend REACT_APP_BACKEND_URL=<url> pytest tests/test_forecast_memory_iter60.py -p no:xdist -o addopts=''. The conftest needs PYTHONPATH. tgbrain checks: python tests/_tgbrain_iter60.py (cleans its own note). on_tick idempotency: python tests/_ontick_iter60.py (sets APP_URL to preview and stubs trades.notify). Creating files under /app/backend triggers a backend hot reload. Open positions: NGAS R-A short, GBPCAD BO short. Accuracy report empty (0 evaluated) as expected."
+}

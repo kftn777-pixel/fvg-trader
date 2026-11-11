@@ -2736,7 +2736,7 @@ async def health():
 async def forecast_get(horizon: Literal["day", "week"] = "day"):
     import forecast
     doc = await db.forecasts.find_one({"horizon": horizon}, {"_id": 0}, sort=[("date", -1)])
-    return {"doc": doc, "report": await forecast.report(), "busy": forecast._job["busy"]}
+    return {"doc": forecast.render(doc), "report": await forecast.report(), "busy": forecast._job["busy"]}
 
 
 class ForecastRun(BaseModel):

@@ -126,7 +126,7 @@ async def _record(sym, horizon):
     return sum(xs), len(xs)
 
 
-async def pair_view(sym, horizon, news_all, positions, cnt):
+async def pair_view(sym, horizon, news_all, positions, cnt, pending=()):
     import advisor_news as news
     from candles import get_candles
     gran, sec, n = GRAN[horizon]
@@ -144,11 +144,11 @@ async def pair_view(sym, horizon, news_all, positions, cnt):
     note = None
     if nrec >= 10 and hits / nrec < 0.45 and s:
         p = round(50 + (p - 50) * 0.5)
-        note = f"мои прогнозы по паре ошибались: {hits} из {nrec} — уверенность снижена"
+        note = f"Прогнозы по паре чаще ошибались ({hits} верных из {nrec}) — уверенность снижена"
     a14, a5 = _atr(b, len(b) - 1), _atr(b, len(b) - 1, 5)
     vr = a5 / a14 if a14 else 1
     tz = _msk()
-    end = tz + timedelta(days=1 if horizon == "day" else 7 - tz.weekday())
+    end = tz.replace(hour=23, minute=59, second=59) if horizon == "day" else tz + timedelta(days=7 - tz.weekday())
     evs = [e for e in await news.calendar(sym) if e["imp"] in ("high", "medium") and tz.isoformat() <= e["at"] <= end.isoformat()] if news_all else []
     hi_news = any(e["imp"] == "high" for e in evs)
     width = a14 * max(0.7, min(1.5, vr)) * (1.15 if hi_news else 1)
@@ -160,12 +160,15 @@ async def pair_view(sym, horizon, news_all, positions, cnt):
     pos = [{"strategy": r["strategy"], "direction": r["direction"], "float_r": r.get("float_r"), "verdict": ((r.get("rank") or {}).get("verdict") or {}).get("label"),
             "score": ((r.get("rank") or {}).get("verdict") or {}).get("score"), "rev_now": ((r.get("rank") or {}).get("rev_now") or {}).get("p"),
             "p_tp": (r.get("odds") or {}).get("p_tp")} for r in positions if r["symbol"] == sym]
+    lim = [{"strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"], "sl": r.get("sl"), "tp": r.get("tp"),
+            "p_tp": (r.get("odds") or {}).get("p_tp"), "in_range": rng[0] <= r["entry"] <= rng[1],
+            "dist_atr": round(abs(r["entry"] - price) / a14, 2) if a14 else None} for r in pending if r["symbol"] == sym and r.get("entry")]
     return {"symbol": sym, "price": price, "ref": price, "bias": "up" if s > 0 else "down" if s < 0 else "flat", "p": p, "predictor": best if s else None,
             "pred_acc": round(100 * acc) if best else None, "pred_n": nsig, "learned": {k: [round(100 * v[0]), v[1]] for k, v in res.items()},
             "range": [rng[0], rng[1]], "width": width, "atr": a14, "vol": vol, "vol_ratio": round(vr, 2),
             "levels": {"fvg_up": up, "fvg_dn": dn, "prev_h": prev["h"], "prev_l": prev["l"]},
             "news": [{"at": e["at"], "title": e["title"], "ccy": e["ccy"], "imp": e["imp"]} for e in evs[:6]],
-            "positions": pos, "traded": cnt.get(sym, 0), "record": [hits, nrec], "note": note}
+            "positions": pos, "limits": lim, "traded": cnt.get(sym, 0), "record": [hits, nrec], "note": note}
 
 
 def _dg(x):
@@ -177,71 +180,122 @@ def _fmt(x):
 
 
 ARROW = {"up": "⬆️", "down": "⬇️", "flat": "↔️"}
-BRIGHT_BIAS = {"up": ["звёзды благоволят быкам", "ветер дует вверх", "небо обещает подъём"],
-               "down": ["медведи выходят на охоту", "тучи сгущаются над ценой", "звёзды тянут цену вниз"],
-               "flat": ["светила молчат — рынок в раздумьях", "день равновесия", "звёзды не дают знака"]}
-VOL_RU = {"бурный": "день бурный — держите стопы ближе", "обычный": "колебания в привычных пределах", "спокойный": "рынок дремлет, ходы короткие"}
+DIR_RU = {"up": "вверх", "down": "вниз", "flat": "без смещения"}
+BIAS_TXT = {"up": "Перевес у покупателей", "down": "Перевес у продавцов", "flat": "Явного перевеса нет, вероятна работа внутри диапазона"}
+VOL_TXT = {"бурный": "волатильность выше нормы, возможны резкие движения", "спокойный": "волатильность ниже нормы, ход ограничен",
+           "обычный": "волатильность в норме"}
+SIDE = {"long": "лонг", "short": "шорт"}
+VERD = {"hold": "держать", "close": "закрыть"}
+
+
+def _t(iso):
+    return f"{datetime.fromisoformat(iso).astimezone(_msk().tzinfo):%d.%m %H:%M}"
+
+
+def _lim_txt(lm, when):
+    if lm["in_range"]:
+        return "вход в пределах ожидаемого диапазона — исполнение вероятно"
+    return f"вход за ожидаемым диапазоном ({lm['dist_atr']} ATR от цены) — исполнение {when} маловероятно"
 
 
 def texts(it, horizon):
-    d = _fmt
-    lv, when = it["levels"], "сегодня" if horizon == "day" else "на этой неделе"
-    phrase = BRIGHT_BIAS[it["bias"]][hash(it["symbol"]) % 3]
-    bright = (f"{ARROW[it['bias']]} <b>{it['symbol']}</b>: {phrase} ({it['p']}%). {VOL_RU[it['vol']].capitalize()}; "
-              f"ждите путь {d(it['range'][0])} — {d(it['range'][1])}.")
+    """(brief, strict): numbers + 1–2 business phrases, and the detailed list."""
+    d, lv = _fmt, it["levels"]
+    when = "сегодня" if horizon == "day" else "на этой неделе"
+    lo, hi = it["range"]
+    brief = (f"{ARROW[it['bias']]} <b>{it['symbol']}</b>: {DIR_RU[it['bias']]} {it['p']}% · диапазон {d(lo)} — {d(hi)} · волатильность ×{it['vol_ratio']}. "
+             f"{BIAS_TXT[it['bias']]}; {VOL_TXT[it['vol']]}.")
     if it["news"]:
         e = it["news"][0]
-        bright += f" Берегитесь {datetime.fromisoformat(e['at']).astimezone(_msk().tzinfo):%d.%m %H:%M} — «{e['title']}» ({e['ccy']})."
+        brief += f" Важное событие: {_t(e['at'])} — «{e['title']}» ({e['ccy']})."
     for p in it["positions"]:
-        bright += (f" Ваша позиция {p['strategy']} {'лонг' if p['direction'] == 'long' else 'шорт'}: "
-                   f"{'звёзды за то, чтобы держать' if p['verdict'] == 'hold' else 'знаки зовут фиксировать' if p['verdict'] == 'close' else 'держитесь плана'}"
-                   + (f", разворот {p['rev_now']}%" if p.get("rev_now") else "") + ".")
-    strict = [f"Смещение {when}: {'вверх' if it['bias'] == 'up' else 'вниз' if it['bias'] == 'down' else 'нет'} · {it['p']}%"
+        brief += (f" Позиция {p['strategy']} {SIDE.get(p['direction'], p['direction'])}" + (f" {p['float_r']:+.2f}R" if p.get("float_r") is not None else "")
+                  + f": совет — {VERD.get(p['verdict'], 'по плану')}" + (f", разворот {p['rev_now']}%" if p.get("rev_now") else "") + ".")
+    for lm in it.get("limits") or []:
+        brief += f" Лимит {lm['strategy']} {SIDE.get(lm['direction'], lm['direction'])} по {d(lm['entry'])}: {_lim_txt(lm, when)}."
+    strict = [f"Смещение {when}: {DIR_RU[it['bias']]} · {it['p']}%"
               + (f" (предиктор «{it['predictor']}», верен в {it['pred_acc']}% из {it['pred_n']})" if it["predictor"] else ""),
-              f"Ожидаемый диапазон: {d(it['range'][0])} — {d(it['range'][1])} (ATR {d(it['atr'])}, волатильность {it['vol']} ×{it['vol_ratio']})",
+              f"Ожидаемый диапазон: {d(lo)} — {d(hi)} (ATR {d(it['atr'])}, волатильность {it['vol']} ×{it['vol_ratio']})",
               f"Уровни: прошлый бар {d(lv['prev_l'])} / {d(lv['prev_h'])}"
               + (f"; FVG сверху {d(lv['fvg_up'][0])}–{d(lv['fvg_up'][1])}" if lv["fvg_up"] else "")
               + (f"; FVG снизу {d(lv['fvg_dn'][0])}–{d(lv['fvg_dn'][1])}" if lv["fvg_dn"] else "")]
     if it["news"]:
-        strict.append("Новости: " + "; ".join(f"{datetime.fromisoformat(e['at']).astimezone(_msk().tzinfo):%d.%m %H:%M} {e['ccy']} {e['title']}" for e in it["news"][:3]))
+        strict.append("Новости: " + "; ".join(f"{_t(e['at'])} {e['ccy']} {e['title']}" for e in it["news"][:3]))
     for p in it["positions"]:
-        strict.append(f"Позиция {p['strategy']} {p['direction']}: {p['float_r']:+.2f}R · совет {p['verdict'] or '—'} ({p['score']:+d})" if p.get("score") is not None
-                      else f"Позиция {p['strategy']} {p['direction']}")
+        side = SIDE.get(p["direction"], p["direction"])
+        strict.append(f"Позиция {p['strategy']} {side}: {p['float_r']:+.2f}R · совет {VERD.get(p['verdict'], 'по плану')} ({p['score']:+d})"
+                      if p.get("score") is not None and p.get("float_r") is not None else f"Позиция {p['strategy']} {side}")
+    for lm in it.get("limits") or []:
+        strict.append(f"Лимит {lm['strategy']} {SIDE.get(lm['direction'], lm['direction'])}: вход {d(lm['entry'])}"
+                      + (f" · SL {d(lm['sl'])}" if lm.get("sl") else "") + (f" · TP {d(lm['tp'])}" if lm.get("tp") else "")
+                      + (f" · до входа {lm['dist_atr']} ATR" if lm.get("dist_atr") is not None else "")
+                      + f" · {'в диапазоне' if lm['in_range'] else 'вне диапазона'}" + (f" · тейк {lm['p_tp']}%" if lm.get("p_tp") is not None else ""))
     if it["note"]:
         strict.append(it["note"])
-    return bright, strict
+    return brief, strict
+
+
+def summary(items, scope):
+    ups, dns = sum(i["bias"] == "up" for i in items), sum(i["bias"] == "down" for i in items)
+    flat = len(items) - ups - dns
+    storm = [i["symbol"] for i in items if i["vol"] == "бурный"]
+    nnews = len({(e["at"], e["title"]) for i in items for e in i["news"] if e["imp"] == "high"})
+    no, nl = sum(bool(i.get("open")) for i in items), sum(bool(i.get("limit")) for i in items)
+    head = (f"Пар в прогнозе: {len(items)} — с открытыми позициями {no}, с лимитными ордерами {nl}. " if scope == "positions"
+            else "Открытых позиций и лимитных ордеров нет — прогноз по основным парам. ")
+    brief = (head + f"Смещение: вверх {ups}, вниз {dns}, без смещения {flat}. "
+             + (f"Повышенная волатильность: {', '.join(storm)}. " if storm else "Повышенной волатильности не ожидается. ")
+             + (f"Важных новостей: {nnews} — в эти часы возможны резкие движения." if nnews else "Важных новостей нет."))
+    strict = (f"Охват: {'позиции и лимиты' if scope == 'positions' else 'основные пары'} ({len(items)}); смещение: вверх {ups}, вниз {dns}, "
+              f"без смещения {flat}; высокая волатильность: {', '.join(storm) or 'нет'}; важных новостей: {nnews}.")
+    return {"ups": ups, "downs": dns, "storm": storm, "high_news": nnews, "bright": brief, "strict": strict}
+
+
+def render(doc):
+    """Re-renders the texts of a stored forecast (older docs get the current wording)."""
+    if not doc:
+        return doc
+    scope = doc.get("scope") or ("positions" if doc.get("open") else "all")
+    for it in doc["items"]:
+        it["bright"], it["strict"] = texts(it, doc["horizon"])
+    doc["scope"], doc["summary"] = scope, summary(doc["items"], scope)
+    return doc
+
+
+async def _book():
+    """Open positions and live limit orders."""
+    import positions as pos
+    out = []
+    for f in (pos.open_positions, pos.pending_positions):
+        try:
+            out.append((await f(True))["rows"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("forecast %s: %s", f.__name__, e)
+            out.append([])
+    return out
 
 
 async def build(horizon):
-    import positions as pos
-    try:
-        rows = (await pos.open_positions(True))["rows"]
-    except Exception as e:  # noqa: BLE001
-        log.warning("forecast positions: %s", e)
-        rows = []
-    opened, syms, cnt = await key_pairs(rows)
+    rows, pend = await _book()
+    opened = list(dict.fromkeys(r["symbol"] for r in rows))
+    limited = list(dict.fromkeys(r["symbol"] for r in pend))
+    _, keys, cnt = await key_pairs([])
+    syms = list(dict.fromkeys(opened + limited))
+    scope = "positions" if syms else "all"
     items = []
-    for s in syms:
+    for s in syms or keys:
         try:
-            it = await pair_view(s, horizon, True, rows, cnt)
+            it = await pair_view(s, horizon, True, rows, cnt, pend)
         except Exception as e:  # noqa: BLE001
             log.warning("forecast %s %s: %s", horizon, s, e)
             continue
         if it:
-            it["open"] = s in opened
-            it["bright"], it["strict"] = texts(it, horizon)
+            it["open"], it["limit"] = s in opened, s in limited
             items.append(it)
     tz = _msk()
     date = tz.date().isoformat() if horizon == "day" else (tz.date() - timedelta(days=tz.weekday())).isoformat()
-    ups, dns = sum(i["bias"] == "up" for i in items), sum(i["bias"] == "down" for i in items)
-    storm = [i["symbol"] for i in items if i["vol"] == "бурный"]
-    nnews = len({(e["at"], e["title"]) for i in items for e in i["news"] if e["imp"] == "high"})
-    summary = {"ups": ups, "downs": dns, "storm": storm, "high_news": nnews,
-               "bright": (f"{'Быки правят бал' if ups > dns + 1 else 'Медвежьи звёзды восходят' if dns > ups + 1 else 'Силы в равновесии'}: вверх {ups}, вниз {dns}. "
-                          f"{'Бурю сулят: ' + ', '.join(storm) + '. ' if storm else 'Бурь не видно. '}"
-                          f"{f'Важных новостей: {nnews} — в эти часы рынок может сорваться с цепи.' if nnews else 'Важных новостей нет — рынок предоставлен сам себе.'}"),
-               "strict": f"Смещение: вверх {ups}, вниз {dns}, без знака {len(items) - ups - dns}; высокая волатильность: {', '.join(storm) or 'нет'}; важных новостей: {nnews}."}
-    doc = {"_id": f"{horizon}:{date}", "horizon": horizon, "date": date, "at": now_iso(), "items": items, "summary": summary, "open": opened}
+    doc = render({"_id": f"{horizon}:{date}", "horizon": horizon, "date": date, "at": now_iso(), "items": items, "scope": scope,
+                  "open": opened, "limits": limited})
     old = await db.forecasts.find_one({"_id": doc["_id"]}, {"eval": 1})
     if old and old.get("eval"):
         return old
@@ -327,14 +381,21 @@ async def report():
     return out
 
 
+TG_MAX = 14
+
+
 def tg_text(doc, rep):
-    head = f"🔮 <b>Прогноз на {'день' if doc['horizon'] == 'day' else 'неделю'}</b> · {datetime.fromisoformat(doc['date']):%d.%m}"
+    doc = render(doc)
+    head = f"📊 <b>Прогноз на {'день' if doc['horizon'] == 'day' else 'неделю'}</b> · {datetime.fromisoformat(doc['date']):%d.%m}"
     lines = [head, doc["summary"]["bright"], ""]
-    for it in sorted(doc["items"], key=lambda x: (not x["open"], -x["traded"]))[:8]:
-        lines.append(("📌 " if it["open"] else "") + it["bright"])
+    its = sorted(doc["items"], key=lambda x: (not x.get("open"), not x.get("limit"), -x["traded"]))
+    for it in its[:TG_MAX]:
+        lines.append(("📌 " if it.get("open") else "⏳ " if it.get("limit") else "") + it["bright"])
+    if len(its) > TG_MAX:
+        lines.append(f"…и ещё {len(its) - TG_MAX} — на странице «Прогноз».")
     r = rep.get(doc["horizon"]) or {}
     if r.get("dir_n"):
-        lines.append(f"\n<i>Точность моих прогнозов: направление {r['dir']}% ({r['dir_n']}), диапазон {r['range']}% ({r['range_n']}). Подробно — на странице «Прогноз».</i>")
+        lines.append(f"\n<i>Точность прогнозов: направление {r['dir']}% ({r['dir_n']}), диапазон {r['range']}% ({r['range_n']}). Подробно — на странице «Прогноз».</i>")
     return "\n".join(lines)
 
 
@@ -356,7 +417,7 @@ async def run(horizons=("day",), send=True):
 
 
 async def on_tick():
-    """From the 15-min engine cron: the day forecast at 07:30 MSK (Monday — also the week), once per day."""
+    """From the 15-min engine cron: the day forecast at 07:30 MSK (Monday — also the week), once per day; retried next tick if it did not run."""
     tz = _msk()
     if (tz.hour, tz.minute) < (7, 30) or tz.weekday() >= 5:
         return
@@ -364,7 +425,7 @@ async def on_tick():
     st = await db.forecast_state.find_one({"_id": "sent"}) or {}
     if st.get("day") == day:
         return
-    await db.forecast_state.replace_one({"_id": "sent"}, {"_id": "sent", "day": day, "at": now_iso()}, upsert=True)
     week = (tz.date() - timedelta(days=tz.weekday())).isoformat()
     need_week = tz.weekday() == 0 or not await db.forecasts.find_one({"_id": f"week:{week}"}, {"_id": 1})
-    await run(("day", "week") if need_week else ("day",))
+    if await run(("day", "week") if need_week else ("day",)):
+        await db.forecast_state.replace_one({"_id": "sent"}, {"_id": "sent", "day": day, "at": now_iso()}, upsert=True)
