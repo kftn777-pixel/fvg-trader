@@ -6,6 +6,7 @@ import { SummaryMetrics, Recommendations, TagBreakdown, DimTable, TargetCompare 
 import { PackagesPanel } from "@/components/self/PackagesPanel";
 import { TagDrill } from "@/components/self/TagDrill";
 import { ChartGrid } from "@/components/self/ChartGrid";
+import { PostTpPanel } from "@/components/self/PostTpPanel";
 
 const SOURCES = [["all", "Все"], ["live", "Живые"], ["backtest", "Бэктест"]];
 
@@ -79,6 +80,7 @@ export default function SelfAnalysis() {
           </div>
         </>
       )}
+      <PostTpPanel />
       <ChartGrid />
       <PackagesPanel items={pkgs} onDone={load} />
     </div>

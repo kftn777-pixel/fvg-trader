@@ -192,6 +192,12 @@ async def open_positions(live):
     odds = await _odds(rows, px, orders, risk_usd)
     sizes = await _sizes(rows, px, orders, risk_usd)
     ranks = await _ranks(rows, odds, sizes)
+    try:
+        import posttp
+        post = await posttp.for_rows(rows)
+    except Exception as e:  # noqa: BLE001
+        log.warning("posttp: %s", e)
+        post = {}
     out = []
     for r in rows:
         p, risk = px.get(r.get("feed_symbol", r["symbol"])), abs((r.get("entry") or 0) - (r.get("sl") or 0))
@@ -202,7 +208,7 @@ async def open_positions(live):
         out.append({"id": r["id"], "kind": r["kind"], "symbol": r["symbol"], "strategy": r["strategy"], "direction": r["direction"], "entry": r["entry"],
                     "sl": r.get("sl"), "tp": r.get("tp"), "price": p, "float_r": fr, "float_usd": usd,
                     "usd_src": ("bybit" if o.get("bybit") else "mt5") if broker else "calc", "in_broker": o is not None, "oid": o and o["oid"],
-                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]), "size": sizes.get(r["id"]), "rank": ranks.get(r["id"]),
+                    "cgrid": bool(o and o.get("cgrid")), "odds": odds.get(r["id"]), "size": sizes.get(r["id"]), "rank": ranks.get(r["id"]), "post": post.get(r["id"]),
                     "realized_usd": o.get("profit") if o and o.get("partial") else None, "setup_time": r.get("setup_time")})
     out.sort(key=lambda x: x["setup_time"] or "", reverse=True)
     rs, us = [x["float_r"] for x in out if x["float_r"] is not None], [x["float_usd"] for x in out if x["float_usd"] is not None]

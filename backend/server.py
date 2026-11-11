@@ -894,6 +894,18 @@ async def self_tag(tag: str, source: Literal["all", "live", "backtest"] = "all")
     return await tagdrill.drill(tag, source)
 
 
+@api.get("/self/post-tp")
+async def self_post_tp():
+    import posttp
+    return await posttp.report()
+
+
+@api.post("/self/post-tp/refresh")
+async def self_post_tp_refresh():
+    import posttp
+    return {"started": await posttp.ensure(force=True), "job": posttp.job()}
+
+
 @api.get("/self/history")
 async def self_history(limit: int = Query(30, le=200)):
     return await db.self_analysis.find({}, {"_id": 0, "id": 1, "at": 1, "source": 1, "total": 1, "avg_mae": 1, "avg_mfe": 1}) \

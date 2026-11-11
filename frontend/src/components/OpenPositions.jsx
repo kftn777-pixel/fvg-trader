@@ -5,6 +5,7 @@ import { CloseTradeButton } from "@/components/CloseTradeButton";
 import { ChartGridButton } from "@/components/autotrade/ChartGridButton";
 import { OddsCells, PosActions, ODDS_HEAD, SizeCells, SIZE_HEAD } from "@/components/positions/PosOdds";
 import { RankCells, RevCell, VerdictCell, RANK_HEAD } from "@/components/positions/RankCells";
+import { PostTpCell, POST_HEAD } from "@/components/positions/PostTpCell";
 
 const SRC = { mt5: "MT5", bybit: "Bybit", calc: "≈ R×риск" };
 const money = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`);
@@ -28,7 +29,7 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
         <div className="overflow-x-auto scroll-thin max-h-80">
           <table className="w-full text-sm" data-testid={`${testId}-table`}>
             <thead><tr className="text-left text-[10px] uppercase tracking-[0.12em] text-neutral-500 border-b border-[#262626]">
-              {["Вход", "Пара", ...RANK_HEAD, "Стратегия", "Напр.", "Цена входа", "Сейчас", "Доход R", "Доход $", ...SIZE_HEAD, ...ODDS_HEAD.slice(1), "Разворот после встречного", "Совет", "Источник $", ""].map((h) => <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}
+              {["Вход", "Пара", ...RANK_HEAD, "Стратегия", "Напр.", "Цена входа", "Сейчас", "Доход R", "Доход $", ...SIZE_HEAD, ...ODDS_HEAD.slice(1), "Разворот после встречного", "Совет", POST_HEAD, "Источник $", ""].map((h) => <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody>
               {d.rows.map((p, i) => (
@@ -47,6 +48,7 @@ export const OpenPositions = ({ testId = "open-positions", onOpen, tick, onChang
                   <OddsCells o={p.odds} skipTp testId={`${testId}-odds-${i}`} />
                   <RevCell k={p.rank} dir={p.direction} testId={`${testId}-rev-${i}`} />
                   <VerdictCell v={p.rank?.verdict} p={p} testId={`${testId}-verdict-${i}`} />
+                  <PostTpCell s={p.post} p={p} testId={`${testId}-posttp-${i}`} />
                   <td className="px-2 py-1.5 text-[10px] uppercase tracking-wider text-neutral-500" title={p.usd_src === "calc" ? `расчёт: доход в R × риск ${d.risk_usd} $` : "плавающая прибыль со счёта"}>{SRC[p.usd_src]}{p.in_broker ? "" : " · не у брокера"}</td>
                   <td className="px-2 py-1.5"><div className="flex items-center gap-1">
                     <PosActions p={p} onDone={load} testId={`${testId}-act-${i}`} />
