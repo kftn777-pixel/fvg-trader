@@ -52,6 +52,7 @@ export const TradeChart = ({ rid, symbols }) => {
       <select data-testid="tester-chart-symbol" value={sym} onChange={(e) => setSym(e.target.value)} className="h-8 bg-[#0a0a0a] border border-[#262626] px-2 text-sm">
         {symbols.map((s) => <option key={s}>{s}</option>)}</select>}>
       <Chart data={data} />
+      {data?.cut && <div data-testid="tester-chart-cut" className="text-[11px] text-neutral-500 mt-2">На графике последние {data.candles.length} свечей — более ранние сделки есть в таблице ниже.</div>}
       <div className="mt-3 max-h-64 overflow-y-auto scroll-thin">
         <table className="w-full text-xs font-mono" data-testid="tester-trades">
           <thead><tr className="text-neutral-500 text-left"><th className="py-1">Вход</th><th>Сторона</th><th>Цена</th><th>Стоп</th><th>Тейк</th><th>Выход</th><th>Исход</th><th className="text-right">R</th></tr></thead>

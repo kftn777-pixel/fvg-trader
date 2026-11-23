@@ -10,9 +10,9 @@ const ST_RU = { queued: "в очереди", placed: "ордер выставл�
 const inp = "h-9 w-full bg-[#0a0a0a] border border-[#262626] px-3 text-sm outline-none focus:border-[#3b82f6]";
 
 const Config = ({ cfg, strategies, onSaved }) => {
-  const [f, setF] = useState({ ...cfg, key: "", secret: "", proxy: "" });
-  const cfgSig = JSON.stringify(cfg);
-  useEffect(() => { setF({ ...JSON.parse(cfgSig), key: "", secret: "", proxy: "" }); }, [cfgSig]);
+  const [f, setF] = useState({ ...cfg, proxy: "" });
+  const cfgSig = JSON.stringify([cfg.env, cfg.mode, cfg.strategies, cfg.leverage, cfg.proxy]);
+  useEffect(() => { setF((x) => ({ ...x, ...cfg, proxy: "" })); }, [cfgSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => {
     try { await api.put("/testnet/config", f); toast("Сохранено"); onSaved(); } catch (e) { toast.error(errMsg(e)); }
   };

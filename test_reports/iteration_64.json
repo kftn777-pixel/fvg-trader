@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 64 retest of the Testnet tab, the keys window, the testnet check and the tester/self-toggle minor fixes. Backend: 9 of 10 pytest tests pass (/app/backend/tests/test_testnet_keys_iter64.py). Both HIGH bugs from iteration 63 are fixed. (1) POST /api/testnet/check now returns the real error 'нет связи с Bybit через прокси: ConnectError', and the same error comes back on a repeat call, so no empty instrument list is cached. (2) The Testnet form keeps unsaved edits (leverage, proxy, env=demo, mode=both) after 21 s of polling. Keys API: PUT returns 422 when key or secret is under 8 chars. PUT with fake keys gives keys_source=app, keys_at set, the key masked as '…ABCD', the secret never returned, and check.ok=false with the error. DELETE goes back to the vault. Guests get 401 with a Russian message on PUT/DELETE keys, check and config. Tester: coverage now has an 'open' count, and the sum of trades equals metrics.n (16+28=44, with 1 open each). Two parallel POSTs to /history insert only once (both returned added=44, and 44 were removed). The chart returns 6000 candles with cut=true on the 5y run. Frontend: tester-strategy-<id> and its delete button (opacity 0.6) are visible without hover. The 'Исход' column is in Russian (тейк/стоп/открыта). The equity curve starts at 0, uses stepAfter and a real time axis. tn-check shows an error toast. The keys dialog shows the source label and the masked key; save stays disabled until both fields have ≥8 chars, show/hide works, and the error is shown inside the dialog. There are 1 backend bug and 2 frontend bugs, listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "selftoggles.toggle_rec (POST /api/self/toggles/rec)", "issue": "Steps: early_tp ON, then rec:target:S3 ON, then early_tp OFF (S3 correctly stays fractal), then target:S3 OFF. Result: engine.target.S3 stays 'fractal' (it should be null) and no switch is on. Cause: target:S3 was applied while early_tp already held S3=fractal, so plan() recorded the change as old='fractal', new='fractal'. Its revert therefore restores 'fractal'. Fix: when a rec is applied while another enabled rec already holds the same path, take 'old' from that held change. Alternatively, on revert, use the oldest 'old' among the toggles that held this path. The reverse order (target:S3 first, then early_tp) works correctly."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TestnetKeys clear", "issue": "After clicking 'Удалить ключи из приложения', DELETE /api/testnet/keys returns check for the vault keys. That check is not null and not ok, because the proxy is down. The dialog therefore stays open with the red text 'Ключи сохранены, но проверка не прошла: …'. That message is wrong after a delete, and no 'Ключи удалены' toast appears. Fix: track the action in KeysForm.run (save or clear). After a clear, always show the toast 'Ключи удалены (используются ключи из хранилища)' and close the dialog, or show a clear-specific message.", "selector": "[data-testid='tn-keys-clear'],[data-testid='tn-keys-error']", "priority": "MEDIUM"},
+      {"component": "TestnetPanel Config", "issue": "Saving or clearing keys calls onSaved, which runs load(). cfgSig changes (key and keys_at), so the useEffect resets the main form and wipes unsaved edits there. Verified: leverage 9 (unsaved) went back to 5 after saving keys. Fix: merge only the changed key fields, or skip the reset when the form is dirty.", "selector": "[data-testid='tn-leverage']", "priority": "LOW"},
+      {"component": "TradeChart", "issue": "The backend returns a 'cut' flag (true on the 5y run: only the last 6000 bars are sent), but the UI does not use it. Older trades lose their markers without any notice. Show a note such as 'показаны последние 6000 свечей'.", "selector": "[data-testid='tester-chart']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_testnet_keys_iter64.py", "/app/backend/tests/probe_iter64.py", "/app/test_reports/pytest/pytest_iter64.xml"],
+  "action_items": [
+    "selftoggles: give an 'old' value that is already held by another enabled rec the original value, so that turning everything off restores engine.target.S3=null.",
+    "TestnetKeys: handle the clear action separately (toast, close the dialog, no 'Ключи сохранены' message).",
+    "TestnetPanel: do not wipe unsaved form edits when keys are saved or cleared.",
+    "Optional: show the chart 'cut' notice."
+  ],
+  "critical_code_review_comments": [
+    "testnet.set_keys(None) runs check() whenever vault keys exist, so its result is shown as a 'save' failure in the UI.",
+    "Guests can GET /api/testnet (read-only showcase by design). The proxy is redacted, but the masked key tail '…zb6V' and keys_source are visible to guests. This is acceptable, but note that the SECRET_KEY regex does not match a plain 'key' field.",
+    "testnet.specs(): if the first page succeeds and a later symbolType page fails, a partial list is cached for 6 h. This is low risk."
+  ],
+  "updated_files": ["/app/backend/tests/test_testnet_keys_iter64.py", "/app/backend/tests/probe_iter64.py"],
+  "success_rate": {"backend": "90% (9/10; the failure is the self-toggle held-old bug)", "frontend": "~90% (all requested flows work; the clear-keys message is wrong and key saves reset unsaved edits)"},
+  "test_credentials": "admin kftn777@gmail.com / Fvg-djAsnjlSIrtm",
+  "seed_data_creation": "I created 1 run (182933a3, EURUSD+XAUUSD, 1y) on the existing strategy 'D1 EMA50 + H4 FVG'. The auto AI review ran on it. Its 44 trades were added to history and then removed, and I deleted the run by id from tester_runs. Trades total is 7723 as before, and 0 tester trades remain. Fake keys were cleared, so keys_source is vault again. Testnet config is restored (off, testnet, leverage 5, strategies []). The self-toggle bug left engine.target.S3='fractal'; I restored it with PUT /api/settings {engine:{target:{all null}}}. All recs are off.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_testnet_keys_iter64.py -n 0 -v -s. It starts a 1y run on the existing strategy, which triggers an LLM review; delete that run by id afterwards. Its teardown restores engine.target from a snapshot. probe_iter64.py prints the testnet, strategies, runs and toggles state ('check' arg runs the testnet check). The proxy still refuses connections (ConnectError).",
+  "rca of the issue": "Self toggle: plan() reads the live P.target, which already holds early_tp's change, so the target:S3 change is stored as old=fractal, new=fractal. When target:S3 is turned off, _revert sees current == new and writes old (fractal). Clear keys message: set_keys(None) returns check() for the vault keys, and KeysForm.run treats any not-ok check as a save failure."
+}

@@ -127,6 +127,8 @@ async def toggle_rec(key, on):
         ch = plan(r, engine_params(s), (doc or {}).get("target_compare"))
         if not ch:
             raise ValueError("этот совет нельзя применить автоматически")
+        held = {c["path"]: c for k2, v in tg.items() if k2 != key and v.get("on") for c in v.get("changes") or [] if "add" not in c}
+        ch = [{**c, "old": held[c["path"]]["old"]} if "add" not in c and c["path"] in held else c for c in ch]
         await _apply(ch)
         tg[key] = {"on": True, "changes": ch, "text": r["text"], "at": now_iso()}
     elif not on and cur.get("on"):

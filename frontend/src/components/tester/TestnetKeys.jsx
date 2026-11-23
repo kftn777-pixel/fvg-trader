@@ -13,17 +13,18 @@ const KeysForm = ({ cfg, onChanged, onClose }) => {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState(null);
-  const run = async (fn) => {
+  const run = async (fn, clearing) => {
     setBusy(true); setRes(null);
     try {
       const r = await fn();
-      setRes(r.data.check);
       onChanged();
-      if (!r.data.check || r.data.check.ok) { toast(r.data.check ? `Ключи работают · баланс ${r.data.check.equity?.toFixed(2)} USDT` : "Ключи удалены"); onClose(); }
+      if (clearing) { toast(cfg.from_env || r.data.config?.keys_source === "vault" ? "Ключи удалены — используются ключи из хранилища" : "Ключи удалены"); onClose(); return; }
+      setRes(r.data.check);
+      if (r.data.check?.ok) { toast(`Ключи работают · баланс ${r.data.check.equity?.toFixed(2)} USDT`); onClose(); }
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
-  const save = () => run(() => api.put("/testnet/keys", { key, secret }));
-  const clear = () => run(() => api.delete("/testnet/keys"));
+  const save = () => run(() => api.put("/testnet/keys", { key, secret }), false);
+  const clear = () => run(() => api.delete("/testnet/keys"), true);
   return (
     <div className="space-y-3">
       <label className="block text-xs text-neutral-400">API Key

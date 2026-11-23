@@ -497,3 +497,20 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - UI: Самоанализ panel (tabs pairs/strategies/combos, click row → conclusion); Terminal/Stats open positions column «После тейка» with popover, new target price & BE stop.
 ## 2026-06 — Breakeven on/off (main engine)
 - engine.be_on (default True). Off: engine.walk emits no breakeven (live journal, backtest, self-analysis), autotrade sends be=0 for new MT5/Bybit orders, EA poll stops sending MANAGE lines, Bybit BE move skipped — applies to already open positions too. UI switch in Settings → Движок (engine-be-on). Labels added to presets/sitecompare.
+
+## 2026-06 — Self-analysis toggles (iter63/64)
+- selftoggles.py: per-recommendation switch, «применить всё», weakness (leak) off switches → engine.skip / target / be_skip; act on live engine, backtest and self-analysis. Shared changes held by another enabled advice are not reverted (old value inherited).
+- PostTpPanel: auto-apply all positive «после тейка» advice (POST /api/self/post-tp/apply).
+
+## 2026-06 — Strategy tester by words (iter63/64)
+- tester_dsl.py (safe JSON DSL: indicators, FVG, fractals, HTF filters, stop/target/BE/time exits) + tester.py (Claude builds/refines spec from Russian text, TradingView history up to 5 years selectable, simulate, metrics, equity, R histogram, slices, strengths/weaknesses, AI review, chart with trades capped at 6000 candles, add/remove trades to common history atomically as a separate strategy).
+- Routes /api/tester/* in tester_routes.py; UI /tester (tab «Стратегии»). TradingView limits: H4 ≈ 3.9 years, D1 full 5 years — coverage shown per symbol.
+
+## 2026-06 — Bybit testnet scoring (iter63/64)
+- testnet.py: independent executor (tn_orders), modes off/main/tester/both, main-engine setups (trades.process_event) and tester live signals (15-min scan) → market/limit with exchange SL/TP, BE move, closes on app exit, PnL/R per source. One trade per symbol. Proxy: own or main Bybit proxy.
+- Keys: vault BYBIT_TESTNET_API_KEY/SECRET (owner fallback) + in-app keys window (PUT/DELETE /api/testnet/keys, checked immediately, app keys override vault).
+- KNOWN: preview cannot reach Bybit — stored proxy 81.199.113.232:3696 refuses connections (main Bybit last OK 2026-10-25), direct is geo-blocked. Executor verified only with fake Bybit (tests/manual_testnet_mock.py).
+
+## Backlog
+- P1: working proxy for Bybit (main + testnet) — user to supply new proxy.
+- P2: testnet trailing stop for tester strategies; compare testnet vs journal results per strategy.
