@@ -61,6 +61,7 @@ import at_alerts
 import assistant
 import advisor
 import poscard
+import tester_routes
 import help_kb
 import tenant
 import auth
@@ -805,6 +806,11 @@ async def _scan_user(rid):
     if (await get_settings())["signal_source"] == "backend":
         await engine_scan(rid)
     await bo.scan(rid)
+    try:
+        import tester
+        await tester.live_tick()
+    except Exception as e:  # noqa: BLE001
+        log.warning("tester live: %s", e)
 
 
 async def _scan_all(rid):
@@ -894,10 +900,52 @@ async def self_tag(tag: str, source: Literal["all", "live", "backtest"] = "all")
     return await tagdrill.drill(tag, source)
 
 
+class SelfToggle(BaseModel):
+    on: bool
+    key: Optional[str] = None
+    dim: Optional[str] = Field(None, max_length=60)
+    value: Optional[str] = Field(None, max_length=120)
+
+
+@api.get("/self/toggles")
+async def self_toggles():
+    import selftoggles
+    return await selftoggles.state()
+
+
+@api.post("/self/toggles/rec")
+async def self_toggle_rec(body: SelfToggle):
+    import selftoggles
+    try:
+        return await selftoggles.toggle_rec(body.key or "", body.on)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@api.post("/self/toggles/all")
+async def self_toggle_all(body: SelfToggle):
+    import selftoggles
+    return await selftoggles.toggle_all(body.on)
+
+
+@api.post("/self/toggles/leak")
+async def self_toggle_leak(body: SelfToggle):
+    import selftoggles
+    if not body.dim or not body.value:
+        raise HTTPException(400, "нужны dim и value")
+    return await selftoggles.toggle_leak(body.dim, body.value, body.on)
+
+
 @api.get("/self/post-tp")
 async def self_post_tp():
     import posttp
     return await posttp.report()
+
+
+@api.post("/self/post-tp/apply")
+async def self_post_tp_apply(body: SelfToggle):
+    import posttp
+    return await posttp.apply(body.on)
 
 
 @api.post("/self/post-tp/refresh")
@@ -2820,6 +2868,8 @@ app.include_router(admin.router)
 app.include_router(showcase.router)
 app.include_router(advisor.router)
 app.include_router(poscard.router)
+app.include_router(tester_routes.router)
+app.include_router(tester_routes.tn)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
@@ -2869,6 +2919,8 @@ async def startup():
         await db.breakouts.update_many({"symbol": t}, {"$set": {"name": bo.label(t)}})
     asyncio.create_task(housekeeping_loop())
     asyncio.create_task(bybit_exec.loop())
+    import testnet
+    asyncio.create_task(testnet.loop())
     asyncio.create_task(at_alerts.loop())
     asyncio.create_task(twin.loop())
     asyncio.create_task(poscard.loop())

@@ -146,6 +146,7 @@ async def process_event(p: dict):
             "be": False, "result_r": None, "events": [{"event": "setup", "time": _t(p["bar_time"])}],
             "user_decision": None, "user_result_r": None, "charts_status": "none", "tg_message_id": None,
             "origin": p.get("origin", "pine"), "range_key": p.get("range_key"), "tp_capped": p.get("tp_capped"),
+            "hold_tp0": p.get("hold_tp0"), "hold_x": p.get("hold_x"),
         }
         exp = await exposure()
         over = [c for c in currencies(sym) if exp.get(c, 0) + tr["risk_pct"] > s["risk_limit_pct"]]
@@ -171,6 +172,12 @@ async def process_event(p: dict):
                 tr["status"] = "skipped_vision"
                 tr["skip_reason"] = f"фото-фильтр: вероятность тейка раньше стопа {round(vi['p'] * 100)}%"
         await db.trades.insert_one(dict(tr))
+        if tr["status"] in ACTIVE and tr["source"] == "live":
+            try:
+                import testnet
+                await testnet.on_main(tr)
+            except Exception as e:  # noqa: BLE001
+                log.warning("testnet: %s", e)
         if tr["status"] in ACTIVE:
             import vision
             vt = vision.text(tr.get("vision"))

@@ -1,4 +1,5 @@
 import { Panel, Metric, LowSample, RValue } from "@/components/Primitives";
+import { Switch } from "@/components/ui/switch";
 import { STRATEGY_NAMES, PHASE_RU } from "@/lib/api";
 
 const SEV = { high: "border-red-500/50 text-red-300", mid: "border-amber-500/40 text-amber-200" };
@@ -16,12 +17,23 @@ export const SummaryMetrics = ({ d }) => (
   </div>
 );
 
-export const Recommendations = ({ items }) => (
-  <Panel title="Выводы и рекомендации" testId="self-recommendations">
+export const Recommendations = ({ items, tog, onRec, onAll }) => (
+  <Panel title="Выводы и рекомендации" testId="self-recommendations"
+    right={tog && tog.recs.some((x) => x.applicable) && (
+      <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">Применить все
+        <Switch data-testid="self-rec-all" checked={tog.all_on} onCheckedChange={onAll} /></label>)}>
     {items.length === 0 ? <div className="text-sm text-neutral-500">Систематических ошибок не найдено.</div> : (
-      <ul className="space-y-2">{items.map((r, i) => (
-        <li key={i} data-testid={`self-rec-${i}`} className={`border-l-2 pl-3 py-1 text-sm ${SEV[r.severity] || SEV.mid}`}>{r.text}</li>
-      ))}</ul>
+      <ul className="space-y-2">{items.map((r, i) => {
+        const t = tog?.recs[i];
+        return (
+          <li key={i} data-testid={`self-rec-${i}`} className={`border-l-2 pl-3 py-1 text-sm flex items-start gap-3 ${SEV[r.severity] || SEV.mid}`}>
+            <div className="flex-1">{r.text}
+              {t?.applicable && <div className="text-[11px] text-neutral-500 mt-0.5" data-testid={`self-rec-${i}-changes`}>{t.on ? "применено: " : "применит: "}{t.changes.join(" · ")}</div>}
+              {t && !t.applicable && <div className="text-[11px] text-neutral-600 mt-0.5">только совет — автоматически не применяется</div>}
+            </div>
+            {t?.applicable && <Switch data-testid={`self-rec-${i}-switch`} checked={t.on} onCheckedChange={(v) => onRec(t.key, v)} className="mt-0.5 shrink-0" />}
+          </li>);
+      })}</ul>
     )}
   </Panel>
 );
@@ -42,16 +54,19 @@ export const TagBreakdown = ({ tags, n, onPick }) => (
   </Panel>
 );
 
-export const DimTable = ({ title, rows, testId, minSample }) => (
-  <Panel title={title} testId={testId}>
+export const DimTable = ({ title, rows, testId, minSample, skip, onSkip }) => (
+  <Panel title={title} testId={testId} right={onSkip && <span className="text-[11px] text-neutral-500">выкл — движок не берёт такие сделки (живая торговля и бэктест)</span>}>
     {rows.length === 0 ? <div className="text-sm text-neutral-500">Нет групп с достаточной выборкой.</div> : (
       <table className="w-full text-sm">
         <thead><tr className="text-[11px] uppercase tracking-wider text-neutral-500 text-left">
           <th className="py-1 font-normal">Срез</th><th className="font-normal">Значение</th><th className="font-normal text-right">N</th>
           <th className="font-normal text-right">Винрейт</th><th className="font-normal text-right">БУ</th><th className="font-normal text-right">Ожид.</th><th className="font-normal text-right">Итог</th>
+          {onSkip && <th className="font-normal text-right">Торговать</th>}
         </tr></thead>
-        <tbody>{rows.map((r, i) => (
-          <tr key={i} data-testid={`${testId}-row-${i}`} className="border-t border-[#1a1a1a]">
+        <tbody>{rows.map((r, i) => {
+          const off = skip?.includes(`skip:${r.dim}:${r.value}`);
+          return (
+          <tr key={i} data-testid={`${testId}-row-${i}`} className={`border-t border-[#1a1a1a] transition-opacity duration-150 ${off ? "opacity-50" : ""}`}>
             <td className="py-1.5 text-neutral-500 text-xs">{r.dim}</td>
             <td>{valueLabel(r.dim, r.value)}<LowSample n={r.n} min={minSample} /></td>
             <td className="text-right font-mono text-xs">{r.n}</td>
@@ -59,11 +74,21 @@ export const DimTable = ({ title, rows, testId, minSample }) => (
             <td className="text-right font-mono text-xs text-neutral-500">{r.be}</td>
             <td className="text-right font-mono text-xs">{r.expectancy}</td>
             <td className="text-right text-xs"><RValue r={r.total_r} /></td>
-          </tr>
-        ))}</tbody>
+            {onSkip && <td className="text-right"><Switch data-testid={`${testId}-row-${i}-switch`} checked={!off} onCheckedChange={(v) => onSkip(r.dim, r.value, v)} /></td>}
+          </tr>);
+        })}</tbody>
       </table>
     )}
   </Panel>
+);
+
+export const SkipChips = ({ skip, onSkip }) => !skip?.length ? null : (
+  <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="self-skip-chips">
+    <span className="text-neutral-500">Выключено в движке:</span>
+    {skip.map((x, i) => (
+      <button key={`${x.dim}${x.value}`} data-testid={`self-skip-chip-${i}`} onClick={() => onSkip(x.dim, x.value, true)} title="включить обратно"
+        className="border border-red-500/40 text-red-300 px-2 h-6 hover:bg-red-500/10 transition-colors duration-150">{x.dim}: {valueLabel(x.dim, x.value)} ✕</button>))}
+  </div>
 );
 
 export const TargetCompare = ({ tc, variants }) => (

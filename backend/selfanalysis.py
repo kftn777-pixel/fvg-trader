@@ -168,11 +168,11 @@ def _recommend(rows, tags, tc, leaks):
             continue
         best, act = v["best"], v["actual"]
         if best != "actual" and act["n"] >= MIN_SAMPLE and v[best]["total_r"] - act["total_r"] >= 3:
-            rec.append({"kind": "target", "strategy": st, "severity": "mid",
+            rec.append({"kind": "target", "strategy": st, "variant": best, "severity": "mid",
                         "text": f"{st}: вариант «{VARIANTS[best]}» дал бы {v[best]['total_r']:+.1f}R против факта {act['total_r']:+.1f}R на {act['n']} сделках."})
     for lk in leaks[:3]:
         if lk["dim"] == "Пара × стратегия" and lk["n"] >= MIN_SAMPLE:
-            rec.append({"kind": "leak", "severity": "high",
+            rec.append({"kind": "leak", "severity": "high", "dim": lk["dim"], "value": lk["value"],
                         "text": f"Утечка: {lk['value']} — {lk['total_r']:+.1f}R за {lk['n']} сделок. Кандидат на отключение (оптимизатор проверит на out-of-sample)."})
     return rec
 

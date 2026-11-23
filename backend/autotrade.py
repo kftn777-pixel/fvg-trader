@@ -275,10 +275,12 @@ async def _log(source, ref, app_sym, reason, note):
     await _tell(source, ref, f"⛔ <b>Ордер не отправлен · {_base(app_sym)}</b> ({SRC_RU.get(source, source)})\n{note}{tip}")
 
 
-async def be_on():
-    """Main-engine breakeven switch (Settings → engine): off — no new BE triggers and open positions are not moved to BE."""
+async def be_on(kind=None):
+    """Main-engine breakeven switch (Settings → engine) and per-strategy off list (self-analysis advice): off — no new BE triggers and
+    open positions are not moved to BE."""
     from engine import engine_params
-    return bool(engine_params(await get_settings()).get("be_on", True))
+    P = engine_params(await get_settings())
+    return bool(P.get("be_on", True)) and kind not in (P.get("be_skip") or [])
 
 
 async def on_main(tid, via, force_rev=False):
@@ -289,9 +291,14 @@ async def on_main(tid, via, force_rev=False):
         return None
     P = engine_params(await get_settings())
     sg = 1 if t["direction"] == "long" else -1
-    be = t["entry"] + sg * P["be_at_r"] * abs(t["entry"] - t["sl"]) if P.get("be_on", True) and P.get("be_at_r") else 0
-    return await _enqueue("main", tid, t["symbol"], t["symbol"], t["direction"], "limit" if t["status"] == "pending" else "market",
-                          t["entry"], t["sl"], t["tp"], be, via, force_rev)
+    cands = [t["entry"] + sg * P["be_at_r"] * abs(t["entry"] - t["sl"])] if await be_on(t["strategy"]) and P.get("be_at_r") else []
+    cands += [t["hold_tp0"]] if t.get("hold_tp0") else []
+    be = min(cands, key=lambda x: abs(x - t["entry"])) if cands else 0
+    o = await _enqueue("main", tid, t["symbol"], t["symbol"], t["direction"], "limit" if t["status"] == "pending" else "market",
+                       t["entry"], t["sl"], t["tp"], be, via, force_rev)
+    if o and t.get("hold_tp0"):
+        await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"hold": True}})
+    return o
 
 
 async def on_bo(ev, via):
@@ -310,7 +317,12 @@ async def auto(source, obj):
 
 
 async def app_exit(source, ref, action, note):
-    """App cancelled / closed the trade (limit expired, timeout, rule exit) -> command to the EA."""
+    """App cancelled / closed the trade (limit expired, timeout, rule exit) -> command to the EA (and the testnet mirror)."""
+    try:
+        import testnet
+        await testnet.exit_ref(source, ref, note)
+    except Exception as e:  # noqa: BLE001
+        log.warning("testnet exit: %s", e)
     o = await db.ea_orders.find_one({"source": source, "ref": ref, "status": {"$in": ACTIVE}}, {"_id": 0})
     if not o:
         return
@@ -414,8 +426,8 @@ async def poll(token, account="", balance=0.0, equity=0.0, open_oids="", dd=0, i
                 approved += need or 0
             lines.append("|".join(["ORDER", o["oid"], o["symbol"], o["direction"], o["type"], _f(o["entry"]), _f(o["sl"]), _f(o["tp"])]))
             await _set(o["oid"], "sent", "отправлено в EA", sent_at=datetime.now(timezone.utc).timestamp())
-    if await be_on():
-        async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "be_at": 1}):
+    async for o in db.ea_orders.find({"status": "filled", "be_at": {"$gt": 0}, "bybit": {"$ne": True}}, {"_id": 0, "oid": 1, "be_at": 1, "kind": 1, "hold": 1}):
+        if o.get("hold") or await be_on(o.get("kind")):
             lines.append(f"MANAGE|{o['oid']}|{_f(o['be_at'])}")
     ver = int((info or {}).get("ver") or 0)
     for oid, v in ((info or {}).get("pp") or {}).items():

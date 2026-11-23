@@ -68,7 +68,7 @@ def simulate(sym, h4, d, w, P, cancel_bars):
             "closed_time": _iso(tr["_end"]), "status": "closed", "be": tr["be"], "result_r": tr["result_r"],
             "exit_price": tr["exit_price"], "outcome": tr["outcome"], "events": [], "user_decision": None,
             "user_result_r": None, "charts_status": "none", "tg_message_id": None, "created_at": now_iso(),
-            "range_key": tr.get("range_key"), "fill_t": tr.get("_fill"), "close_t": tr["_end"],
+            "range_key": tr.get("range_key"), "fill_t": tr.get("_fill"), "close_t": tr["_end"], "hold_tp0": tr.get("hold_tp0"), "hold_x": tr.get("hold_x"),
         })
     return docs
 

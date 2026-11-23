@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 import grid
-from core import db, now_iso
+from core import db, get_settings, now_iso, save_settings
 from tenant import PerUser
 
 log = logging.getLogger("posttp")
@@ -143,6 +143,8 @@ async def _run():
         agg = await asyncio.to_thread(_aggregate, rows)
         await db.posttp.replace_one({"_id": "model"}, {"v": V, "at": now_iso(), "n": len(rows), "n_items": len(items), **agg}, upsert=True)
         _mem.update(at=None, m=None)
+        if (await applied())["on"]:
+            await apply(True)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -186,7 +188,44 @@ async def report():
     rows = lambda lvl, f: sorted([{**f(k), **v} for k, v in m.get(lvl, {}).items()], key=lambda r: (r["low"], -r["p_grp"], -r["n"]))  # noqa: E731
     return {"model": {"at": m["at"], "n": m["n"], "all": m["all"].get("all"), "pairs": rows("pair", lambda k: {"symbol": k}),
                       "strategies": rows("strategy", lambda k: {"strategy": k}),
-                      "combos": rows("combo", lambda k: {"symbol": k.split("|")[0], "strategy": k.split("|")[1]})}, "job": job()}
+                      "combos": rows("combo", lambda k: {"symbol": k.split("|")[0], "strategy": k.split("|")[1]})}, "job": job(),
+            "applied": await applied(), "positive": len(await hold_map(m))}
+
+
+def _pick(m, base, kd, st):
+    keys = {"combo": f"{base}|{st}", "pair": base, "kind_st": f"{kd}|{st}", "kind": kd, "all": "all"}
+    return next(((lvl, ru, m.get(lvl, {}).get(keys[lvl])) for lvl, ru in LEVELS if (m.get(lvl, {}).get(keys[lvl]) or {}).get("n", 0) >= MIN_N), None)
+
+
+async def hold_map(m):
+    """Engine pairs × strategies whose most specific level (≥ 8 trades) says «hold» → extra R beyond the take."""
+    import autotrade as at
+    from engine import engine_params
+    from tagdrill import kind_of
+    s = await get_settings()
+    sts = [k for k, on in engine_params(s)["enabled"].items() if on]
+    out = {}
+    for sym in s["pairs"]:
+        for st in sts:
+            pk = _pick(m, at._base(sym), kind_of(sym), st)
+            if pk and pk[2]["advice"] == "hold" and pk[2]["hold"]:
+                out[f"{sym}|{st}"] = pk[2]["hold"]["x"]
+    return out
+
+
+async def apply(on):
+    """«Применять все положительные»: engine.hold_tp — take = take + X R from the start, stop to the entry once the old take is reached.
+    While on, the list is rebuilt after every recount of the model."""
+    m = await model()
+    hm = await hold_map(m) if on and m else {}
+    await save_settings({"engine.hold_tp": hm, "posttp_auto": {"on": bool(on), "at": now_iso(), "n": len(hm)}})
+    return await applied()
+
+
+async def applied():
+    s = await get_settings()
+    a = s.get("posttp_auto") or {}
+    return {"on": bool(a.get("on")), "at": a.get("at"), "keys": sorted(((s.get("engine") or {}).get("hold_tp") or {}).keys())}
 
 
 async def for_rows(rows):
@@ -201,8 +240,7 @@ async def for_rows(rows):
     for r in rows:
         sym = r.get("feed_symbol", r["symbol"])
         base, kd, st = at._base(sym), kind_of(sym), r["strategy"]
-        keys = {"combo": f"{base}|{st}", "pair": base, "kind_st": f"{kd}|{st}", "kind": kd, "all": "all"}
-        pick = next(((lvl, ru, m.get(lvl, {}).get(keys[lvl])) for lvl, ru in LEVELS if (m.get(lvl, {}).get(keys[lvl]) or {}).get("n", 0) >= MIN_N), None)
+        pick = _pick(m, base, kd, st)
         if not pick:
             continue
         lvl, ru, s = pick

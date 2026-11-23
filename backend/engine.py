@@ -1,6 +1,7 @@
 """Backend strategy engine: S1/S2/S3/R-C/R-A on closed H4 bars from TradingView candles + trade lifecycle."""
 import asyncio
 import logging
+from datetime import datetime, timezone
 from core import db, get_settings, pip_size, now_iso
 from candles import get_candles
 from analysis import fractals, fvgs, market_phase, atr
@@ -17,6 +18,27 @@ DEFAULT_ENGINE = {
 
 
 RANGE = ("R-A", "R-C")
+WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+
+
+def setup_dims(sym, st, direction, phase, t, tgt, checks):
+    """Slices of a setup — the same ones self-analysis shows as weak sides (engine.skip switches them off)."""
+    dt = datetime.fromtimestamp(t, timezone.utc)
+    out = {("Стратегия", st), ("Пара", sym), ("Пара × стратегия", f"{sym} · {st}"), ("Фаза", phase), ("Направление", "long" if direction == 1 else "short"),
+           ("Свеча H4 (UTC)", f"{dt.hour:02d}:00"), ("День недели", WEEKDAYS[dt.weekday()]), ("Тип цели", tgt)}
+    return out | {("Не выполнен пункт", k) for k, v in (checks or {}).items() if not v}
+
+
+def _retarget(mode, e, sl, tp, d, highs, lows, start):
+    """engine.target[strategy]: fixed2 / fixed3 — take at 2R / 3R; fractal — nearest unswept W fractal beyond the entry (≥ 1R), else as is."""
+    risk = abs(e - sl)
+    if mode in ("fixed2", "fixed3"):
+        return e + d * (2 if mode == "fixed2" else 3) * risk
+    if mode == "fractal":
+        c = [f["price"] for f in (highs if d == 1 else lows) if f["i"] >= start and not f["swept"] and (f["price"] - e) * d > 0]
+        lv = (min(c) if d == 1 else max(c)) if c else None
+        return lv if lv is not None and abs(lv - e) / risk >= 1 else tp
+    return tp
 
 
 def engine_params(s):
@@ -78,6 +100,8 @@ def evaluate(sym, h4, d, w, P, history, cache=None):
     def setup(st, direction, e, sl, tp, market, checks, tgt="fixed", tight=False, **extra):
         if not P["enabled"].get(st) or f"{sym}|{st}" in P["blocked"] or _active(history, st) or abs(e - sl) <= 0:
             return
+        if P.get("skip") and {(r["dim"], r["value"]) for r in P["skip"]} & setup_dims(sym, st, direction, phase, bar["t"], tgt, checks):
+            return
         sp = (P.get("stop_pair") or {}).get(f"{sym}|{st}") or (P.get("stop") or {}).get(st)
         if sp and (sp.get("buf") or sp.get("mult", 1) != 1):
             r0, rr0 = abs(e - sl), abs(tp - e) / abs(e - sl)
@@ -85,10 +109,17 @@ def evaluate(sym, h4, d, w, P, history, cache=None):
             sl = e - direction * r1
             if sp.get("tp") == "rr":
                 tp = e + direction * rr0 * r1
+        mode = (P.get("target") or {}).get(st)
+        if mode:
+            tp = _retarget(mode, e, sl, tp, direction, w_highs, w_lows, start)
         cap = (P.get("range_tp_cap") or {}).get(st) if st in RANGE else None
         if cap and abs(tp - e) > cap * abs(e - sl):
             tp = e + direction * cap * abs(e - sl)
             extra = {**extra, "tp_capped": cap}
+        hx = (P.get("hold_tp") or {}).get(f"{sym}|{st}")
+        if hx:
+            extra = {**extra, "hold_tp0": tp, "hold_x": hx}
+            tp = tp + direction * hx * abs(e - sl)
         out.append({"symbol": sym, "strategy": st, "event": "setup", "bar_time": bar["t"] * 1000,
                     "direction": "long" if direction == 1 else "short", "order_type": "market" if market else "limit",
                     "entry": e, "sl": sl, "tp": tp, "rr": round(abs(tp - e) / abs(e - sl), 3),
@@ -219,7 +250,8 @@ def walk(tr, h4, P, cancel_bars):
                     and (c["c"] - (frac - 0.1 * sum(rng) / len(rng) * sign)) * sign > 0:
                 sl = frac - 0.1 * sum(rng) / len(rng) * sign
                 ev = ("trail", sl, None)
-            elif P.get("be_on", True) and not be and ((c["h"] if long_ else c["l"]) - e) * sign >= P["be_at_r"] * abs(e - sl0):
+            elif not be and (((P.get("be_on", True) and tr["strategy"] not in (P.get("be_skip") or [])) and ((c["h"] if long_ else c["l"]) - e) * sign >= P["be_at_r"] * abs(e - sl0))
+                             or (tr.get("hold_tp0") and ((c["h"] if long_ else c["l"]) - e) * sign >= abs(tr["hold_tp0"] - e))):
                 ev, be = ("breakeven", e, None), True
                 sl = e if (e - sl) * sign > 0 else sl
         if ev:

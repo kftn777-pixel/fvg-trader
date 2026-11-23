@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Brain, Sparkles, Send } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
-import { SummaryMetrics, Recommendations, TagBreakdown, DimTable, TargetCompare } from "@/components/self/SelfAnalysisPanels";
+import { SummaryMetrics, Recommendations, TagBreakdown, DimTable, TargetCompare, SkipChips } from "@/components/self/SelfAnalysisPanels";
 import { PackagesPanel } from "@/components/self/PackagesPanel";
 import { TagDrill } from "@/components/self/TagDrill";
 import { ChartGrid } from "@/components/self/ChartGrid";
@@ -15,10 +15,17 @@ export default function SelfAnalysis() {
   const [pkgs, setPkgs] = useState([]);
   const [source, setSource] = useState("all");
   const [tag, setTag] = useState(null);
+  const [tog, setTog] = useState(null);
   const timer = useRef(null);
-  const load = useCallback(() => Promise.all([api.get("/self/status"), api.get("/self/packages")]).then(([a, b]) => {
-    setSt(a.data); setPkgs(b.data);
+  const load = useCallback(() => Promise.all([api.get("/self/status"), api.get("/self/packages"), api.get("/self/toggles")]).then(([a, b, c]) => {
+    setSt(a.data); setPkgs(b.data); setTog(c.data);
   }), []);
+  const flip = async (url, body, msg) => {
+    try { const r = await api.post(url, body); setTog(r.data); toast(msg); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const onRec = (key, on) => flip("/self/toggles/rec", { key, on }, on ? "Совет применён — действует в живой торговле и бэктесте" : "Совет отменён, параметры возвращены");
+  const onAll = (on) => flip("/self/toggles/all", { on }, on ? "Все советы применены" : "Все советы отменены");
+  const onSkip = (dim, value, on) => flip("/self/toggles/leak", { dim, value, on }, on ? `${dim}: ${value} — снова торгуется` : `${dim}: ${value} — выключено в движке`);
   useEffect(() => { load(); return () => clearInterval(timer.current); }, [load]);
   const busy = st?.analysis_running || st?.optimizer?.running;
   useEffect(() => {
@@ -68,14 +75,20 @@ export default function SelfAnalysis() {
       {d && (
         <>
           <SummaryMetrics d={d} />
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-500 border-l-2 border-sky-500/40 pl-3" data-testid="self-toggles-note">
+            Тумблеры действуют сразу в живой торговле движка; бэктест учитывает их при следующем пересчёте.
+            <button data-testid="self-rerun-backtest" onClick={() => post("/backtest/run", "Бэктест запущен с текущими тумблерами")}
+              className="h-7 px-3 border border-[#262626] text-neutral-300 hover:border-neutral-500 transition-colors duration-150">Пересчитать бэктест</button>
+            <SkipChips skip={tog?.skip} onSkip={onSkip} />
+          </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Recommendations items={d.recommendations} />
+            <Recommendations items={d.recommendations} tog={tog} onRec={onRec} onAll={onAll} />
             <TagBreakdown tags={d.tags} n={d.total.n} onPick={setTag} />
           </div>
           <TagDrill tag={tag} source={d.source || "all"} onClose={() => setTag(null)} />
           <TargetCompare tc={d.target_compare} variants={d.variants} />
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <DimTable title={`Утечки результата · группы от ${d.leak_min} сделок`} rows={d.leaks} testId="self-leaks" minSample={d.min_sample} />
+            <DimTable title={`Утечки результата · группы от ${d.leak_min} сделок`} rows={d.leaks} testId="self-leaks" minSample={d.min_sample} skip={tog?.skip_keys} onSkip={onSkip} />
             <DimTable title="Сильные стороны" rows={d.edges} testId="self-edges" minSample={d.min_sample} />
           </div>
         </>

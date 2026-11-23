@@ -419,7 +419,7 @@ async def reconcile(cfg):
                 await _tp_move(cfg, o)
             if o.get("grid"):
                 await _grid(cfg, o, p)
-            if not o.get("b_be") or o.get("be_done") or not await at.be_on():
+            if not o.get("b_be") or o.get("be_done") or not (o.get("hold") or await at.be_on(o.get("kind"))):
                 continue
             last = float(p.get("markPrice") or 0)
             if last and ((o["direction"] == "long" and last >= o["b_be"]) or (o["direction"] == "short" and last <= o["b_be"])):
