@@ -130,7 +130,9 @@ async def toggle_rec(key, on):
         await _apply(ch)
         tg[key] = {"on": True, "changes": ch, "text": r["text"], "at": now_iso()}
     elif not on and cur.get("on"):
-        await _revert(cur.get("changes") or [])
+        val = lambda c: (c["path"], repr(c.get("new", c.get("add"))))  # noqa: E731
+        held = {val(c) for k2, v in tg.items() if k2 != key and v.get("on") for c in v.get("changes") or []}
+        await _revert([c for c in cur.get("changes") or [] if val(c) not in held])
         tg[key] = {**cur, "on": False, "off_at": now_iso()}
     await save_settings({"self_toggles": tg})
     return await state()

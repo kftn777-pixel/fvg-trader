@@ -4,6 +4,7 @@ import { api, fmtPrice } from "@/lib/api";
 import { Panel, RValue } from "@/components/Primitives";
 
 const UP = "#22c55e", DN = "#ef4444";
+const OUTCOME_RU = { tp: "тейк", sl: "стоп", be: "безубыток", exit: "по условию", time: "по времени", open: "открыта" };
 const markers = (trades) => trades.flatMap((t) => {
   const lg = t.direction === "long";
   return [
@@ -28,7 +29,7 @@ const Chart = ({ data }) => {
     const c = data.candles.map((b) => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c }));
     s.setData(c);
     const times = c.map((x) => x.time);
-    s.setMarkers(markers(data.trades).map((m) => ({ ...m, time: snap(times, m.time) })));
+    s.setMarkers(markers(data.trades).filter((m) => m.time >= times[0]).map((m) => ({ ...m, time: snap(times, m.time) })));
     const last = data.trades[data.trades.length - 1];
     if (last) ch.timeScale().setVisibleRange({ from: snap(times, last.entry_t - 86400 * 40), to: times[times.length - 1] });
     const ro = new ResizeObserver(() => ch.applyOptions({ width: box.current.clientWidth }));
@@ -59,7 +60,7 @@ export const TradeChart = ({ rid, symbols }) => {
               <td className="py-1">{new Date(t.entry_t * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}</td>
               <td className={t.direction === "long" ? "text-emerald-400" : "text-red-400"}>{t.direction === "long" ? "лонг" : "шорт"}</td>
               <td>{fmtPrice(t.entry, sym)}</td><td>{fmtPrice(t.sl, sym)}</td><td>{fmtPrice(t.tp, sym)}</td><td>{fmtPrice(t.exit, sym)}</td>
-              <td className="text-neutral-400">{t.outcome}</td><td className="text-right"><RValue r={t.r} /></td>
+              <td className="text-neutral-400">{OUTCOME_RU[t.outcome] || t.outcome}</td><td className="text-right"><RValue r={t.r} /></td>
             </tr>))}</tbody>
         </table>
       </div>

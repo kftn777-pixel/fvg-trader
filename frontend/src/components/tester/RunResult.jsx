@@ -58,11 +58,11 @@ export const RunResult = ({ rid, onChange }) => {
     <div className="space-y-4" data-testid="tester-result">
       <Metrics m={res.metrics} />
       <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-500" data-testid="tester-coverage">
-        <span>История:</span>{cov.map(([s, c]) => <span key={s} className="font-mono">{s} {c.error ? `— ${c.error}` : `${day(c.from)}–${day(c.to)} · ${c.trades} сд.`}</span>)}
+        <span>История:</span>{cov.map(([s, c]) => <span key={s} className="font-mono">{s} {c.error ? `— ${c.error}` : `${day(c.from)}–${day(c.to)} · ${c.trades} сд.${c.open ? ` (+${c.open} открыта)` : ""}`}</span>)}
         <span className="ml-auto"><HistoryBtn r={r} reload={reload} /></span>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-[2fr_1fr] gap-4">
-        <EquityChart data={res.equity} />
+        <EquityChart data={res.equity} start={Math.min(...cov.filter(([, c]) => c.from).map(([, c]) => c.from))} />
         <RHist h={res.hist} />
       </div>
       <Panel title="Анализ стратегии · ИИ" testId="tester-review">

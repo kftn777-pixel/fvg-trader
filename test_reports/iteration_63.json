@@ -1,0 +1,50 @@
+{
+  "summary": "I tested the strategy tester, the Bybit testnet config and the self-analysis toggles end to end, on both the backend and the frontend. Backend: 21 of 21 pytest tests pass in /app/backend/tests/test_tester_testnet_iter63.py. Exactly 1 new strategy was built and refined once with Claude. Building, the AI review and refine all work. Runs, years coverage, chart, trades, adding/removing trades to/from history, spec PUT validation, testnet config and check, self toggles, leak toggles and post-TP apply all work. Coverage per period: 1y = 1y, H4 5y = 3.89y (TradingView limit), D1 5y = 4.99y. Frontend: the Lab, run via UI, metrics, coverage, equity, hist, review, strengths/weaknesses, slices, chart, trades and the history add/remove toasts all work. The Testnet tab and /self switches, apply-all, leak switches and post-TP auto switch work with toasts. No page errors. There are 2 real bugs in the testnet part: (1) the Testnet form loses unsaved edits every 15 s; (2) the testnet check hides a failed instruments request and caches an empty instrument list for 6 h. Everything was restored afterwards (see seed_data_creation).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/testnet/check + testnet.specs()", "issue": "specs() catches BybitError and breaks out of the loop. It then caches an EMPTY instrument dict in _spec for 6 hours. check() then returns ok:false, instruments:0 with the message 'рыночные данные доступны; для торговли укажите API-ключ…' even though market data failed. Reproduced: the current proxy http://user446417:***@81.199.113.232:3696 gives 'нет связи с Bybit через прокси: ConnectError', but the UI says market data is available. Worse, after the user fixes the proxy or keys, every order is 'skipped: такого инструмента нет на Bybit' until the 6 h cache expires (or the backend restarts).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "tester._run coverage", "issue": "coverage[sym].trades counts trades still open at the end of history, but metrics.n excludes them. Example: USDJPY shows '3 сд.' while Сделок = 2. Add an 'open' count or exclude open trades for consistency."},
+      {"endpoint": "selftoggles (apply-all)", "issue": "If early_tp is applied first, the target recs for S1/S3/R-C store changes with old='fractal', new='fractal'. Turning off early_tp alone then resets S3 to null while rec:target:S3 still shows on=true. The rec is shown as on but its change is no longer in effect."},
+      {"endpoint": "POST /api/tester/runs/{rid}/history", "issue": "No lock or unique index: two quick POSTs (double click) can both pass the in_history check and insert the trades twice. DELETE removes both copies, so this is recoverable."},
+      {"endpoint": "GET /api/tester/runs/{rid}/chart", "issue": "Returns every candle in the period (up to 20000 H1 bars for 5y), which makes the payload heavy. Consider downsampling or windowing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TestnetPanel Config", "issue": "TestnetPanel polls load() every 15 s, which creates a new cfg object. useEffect([cfg]) then resets the form with setF, wiping unsaved edits. Verified: I typed an API key, set leverage to 7 and picked mode 'Вместе'; after 17 s the key was '', leverage was back to 5 and the mode was reverted. Users pasting key+secret+proxy will lose their input. Fix: reset the form only on save or when the user is not editing (e.g. a dirty flag, or depend on a JSON string of cfg).", "selector": "[data-testid='tn-key'],[data-testid='tn-leverage'],[data-testid^='tn-mode-']", "priority": "HIGH"},
+      {"component": "Lab strategy list", "issue": "List items use data-testid 'tester-item-<i>' (index) instead of 'tester-strategy-<id>' as in the brief. This works but the ids are not stable.", "selector": "[data-testid^='tester-item-']", "priority": "LOW"},
+      {"component": "TradeChart trades table", "issue": "The 'Исход' column shows raw English codes (tp/sl/be/exit/time) in an otherwise Russian UI. Use the OUTCOME_RU mapping.", "selector": "[data-testid='tester-trades']", "priority": "LOW"},
+      {"component": "TestnetPanel check()", "issue": "api.post('/testnet/check') has no try/catch. A network error or 5xx would be an unhandled promise with no toast.", "selector": "[data-testid='tn-check']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tester result – equity curve", "issues": ["The curve starts at the first trade's cumulative R instead of 0. With 2 trades (+2.98, −1) it looks like a decline from 3 to 2.", "type='monotone' smooths the step equity and the X axis is categorical, so dates are spaced unevenly and repeat (07.26, 07.26). Consider prepending {t:start, r:0}, using type='linear' or 'stepAfter', and a numeric time axis."]},
+      {"screen": "Tester Lab", "issues": ["The strategy delete icon only shows on hover (opacity-0), so touch devices cannot find it."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_tester_testnet_iter63.py", "/app/test_reports/pytest/pytest_iter63.xml"],
+  "action_items": [
+    "testnet.specs(): do not cache an empty or failed result, and raise or propagate the BybitError. check() must report the real connection error (proxy ConnectError) instead of 'рыночные данные доступны' when instruments == 0.",
+    "TestnetPanel: stop the 15 s poll from overwriting unsaved form edits (keep a dirty state, or reset only after save or a real config change).",
+    "Tester coverage: make the trades count match metrics.n, or show open trades separately.",
+    "Translate the outcome codes in the trades table to Russian.",
+    "Optional: guard /tester/runs/{rid}/history against a double insert, prepend a 0 point to equity, and use a linear or step line."
+  ],
+  "critical_code_review_comments": [
+    "testnet.specs(): `except bx.BybitError: break`, then `_spec[env] = (time.time(), out)` stores {} for 6 h. This silently disables every order placement.",
+    "TestnetPanel Config: `useEffect(() => setF({...cfg,...}), [cfg])` combined with a 15 s setInterval load means the form resets every poll.",
+    "tester.to_history is not atomic: the in_history check and the insert are separate steps.",
+    "RunResult polls forever if the review task died (for example a backend reload during the LLM call), because neither review nor review_error is ever set. Consider a timeout.",
+    "tester.MODEL is ('anthropic','claude-sonnet-5-5'). It worked in this run (build, refine and review all succeeded)."
+  ],
+  "updated_files": ["/app/backend/tests/test_tester_testnet_iter63.py"],
+  "success_rate": {"backend": "100% (21/21 pytest; 1 HIGH bug found by code review and a probe outside the suite)", "frontend": "~90% (all flows work; the Testnet form loses unsaved edits)"},
+  "test_credentials": "admin kftn777@gmail.com / Fvg-djAsnjlSIrtm (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "I created 1 LLM strategy ('RSI перепроданность + EMA200 тренд', id 9abd2f15…) and deleted it via DELETE /api/tester/strategies/{id}. I deleted my 4 runs on 'D1 EMA50 + H4 FVG' by id; the original run 9ddbe1aa is kept. All tester trades I added to history were removed: trades count is 7723 as before, and 0 docs have tester_run_id. Testnet config was restored (mode off, testnet, leverage 5, strategies []). Self toggles were restored: engine.target all null, be_skip [], skip []. engine.hold_tp and posttp_auto were unset (they were absent before). The timestamps in the self_toggles entries changed but they are still on:false.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the regression suite with: cd /app/backend && REACT_APP_BACKEND_URL=... pytest tests/test_tester_testnet_iter63.py -n 0 -v -s. It creates 1 LLM strategy and refines it once (costs money); delete that strategy afterwards. Its fixture removes runs from history and sets testnet mode off. Snapshot db.settings main.engine/self_toggles before running, because post-TP apply leaves engine.hold_tp={} and posttp_auto. The Bybit proxy currently gives ConnectError, so no testnet connection is possible. Self page selectors: self-rec-<i>-switch, self-rec-all, self-leaks-row-<i>-switch, self-posttp-auto-switch.",
+  "rca of the issue": "Testnet check is misleading: the probe bx.call(GET /v5/market/instruments-info) through the configured proxy raises BybitError 'нет связи с Bybit через прокси: ConnectError'. specs() swallows the error, returns and caches {}, and check() then takes the no-keys branch with the 'market data available' text. Fix: in specs(), re-raise on the first page failure and never cache an empty dict. In check(), return the error when instruments == 0. Testnet form reset: TestnetPanel.load runs every 15 s, setD creates a new d.config object, and Config's useEffect([cfg]) runs setF and wipes the inputs."
+}

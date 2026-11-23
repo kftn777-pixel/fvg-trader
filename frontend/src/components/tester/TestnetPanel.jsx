@@ -3,6 +3,7 @@ import { PlugZap, Save, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fmtDate } from "@/lib/api";
 import { Metric, Panel, RValue } from "@/components/Primitives";
+import { TestnetKeys } from "@/components/tester/TestnetKeys";
 
 const MODES = [["off", "Выключено"], ["main", "Только основная модель"], ["tester", "Только тестовые стратегии"], ["both", "Вместе"]];
 const ST_RU = { queued: "в очереди", placed: "ордер выставлен", filled: "открыта", closed: "закрыта", cancelled: "отменена", rejected: "отклонена", skipped: "пропущена" };
@@ -10,13 +11,16 @@ const inp = "h-9 w-full bg-[#0a0a0a] border border-[#262626] px-3 text-sm outlin
 
 const Config = ({ cfg, strategies, onSaved }) => {
   const [f, setF] = useState({ ...cfg, key: "", secret: "", proxy: "" });
-  useEffect(() => { setF({ ...cfg, key: "", secret: "", proxy: "" }); }, [cfg]);
+  const cfgSig = JSON.stringify(cfg);
+  useEffect(() => { setF({ ...JSON.parse(cfgSig), key: "", secret: "", proxy: "" }); }, [cfgSig]);
   const save = async () => {
     try { await api.put("/testnet/config", f); toast("Сохранено"); onSaved(); } catch (e) { toast.error(errMsg(e)); }
   };
   const check = async () => {
-    const r = await api.post("/testnet/check");
-    r.data.ok ? toast(`Связь есть · баланс ${r.data.equity?.toFixed(2)} USDT · ${r.data.instruments} инструментов`) : toast.error(r.data.error || "нет связи");
+    try {
+      const r = await api.post("/testnet/check");
+      r.data.ok ? toast(`Связь есть · баланс ${r.data.equity?.toFixed(2)} USDT · ${r.data.instruments} инструментов`) : toast.error(r.data.error || "нет связи");
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const flipS = (id) => setF((x) => ({ ...x, strategies: x.strategies.includes(id) ? x.strategies.filter((y) => y !== id) : [...x.strategies, id] }));
   return (
@@ -27,10 +31,7 @@ const Config = ({ cfg, strategies, onSaved }) => {
             <option value="testnet">Bybit Testnet (testnet.bybit.com)</option><option value="demo">Bybit Demo Trading (TradFi-пары)</option></select></label>
         <label className="text-xs text-neutral-400">Плечо
           <input data-testid="tn-leverage" type="number" min={1} max={50} value={f.leverage} onChange={(e) => setF({ ...f, leverage: Number(e.target.value) })} className={`${inp} mt-1`} /></label>
-        <label className="text-xs text-neutral-400">API-ключ {cfg.key && <span className="text-neutral-600">сохранён {cfg.key}</span>}
-          <input data-testid="tn-key" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} placeholder="вставьте, чтобы заменить" className={`${inp} mt-1 font-mono`} /></label>
-        <label className="text-xs text-neutral-400">Секрет {cfg.has_secret && <span className="text-neutral-600">сохранён</span>}
-          <input data-testid="tn-secret" type="password" value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} placeholder="вставьте, чтобы заменить" className={`${inp} mt-1 font-mono`} /></label>
+        <div className="md:col-span-2"><TestnetKeys cfg={cfg} onChanged={onSaved} /></div>
         <label className="text-xs text-neutral-400 md:col-span-2">Прокси (пусто — как у основного Bybit: {cfg.proxy || "не задан"})
           <input data-testid="tn-proxy" value={f.proxy} onChange={(e) => setF({ ...f, proxy: e.target.value })} placeholder="http://user:pass@host:port" className={`${inp} mt-1 font-mono`} /></label>
       </div>

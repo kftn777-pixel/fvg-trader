@@ -25,6 +25,7 @@ CACHE_S = 6 * 3600
 CRYPTO = {"BTCUSDT": "BINANCE:BTCUSDT", "ETHUSDT": "BINANCE:ETHUSDT", "SOLUSDT": "BINANCE:SOLUSDT", "XRPUSDT": "BINANCE:XRPUSDT",
           "BNBUSDT": "BINANCE:BNBUSDT", "DOGEUSDT": "BINANCE:DOGEUSDT"}
 WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+CHART_BARS = 6000
 OUTCOME_RU = {"tp": "тейк", "sl": "стоп", "be": "безубыток", "exit": "выход по условию", "time": "выход по времени", "open": "открыта на конец истории"}
 _jobs = PerUser({})
 
@@ -249,7 +250,8 @@ async def _run(rid, spec, symbols, years):
             spread = float(P.get("spread_pips", 1.2)) * pip_size(sym)
             tr = await asyncio.to_thread(dsl.simulate, spec, ctx, start, spread)
             first = int(ctx.b.t[np.searchsorted(ctx.b.t, start)]) if ctx.b.t[-1] >= start else None
-            cover[sym] = {"from": first, "to": int(ctx.b.t[-1]), "bars": int((ctx.b.t >= start).sum()), "trades": len(tr)}
+            n_open = sum(t["outcome"] == "open" for t in tr)
+            cover[sym] = {"from": first, "to": int(ctx.b.t[-1]), "bars": int((ctx.b.t >= start).sum()), "trades": len(tr) - n_open, "open": n_open}
             trades += [{**t, "symbol": sym} for t in tr]
         res = analyze(trades, spec)
         res["coverage"] = cover
@@ -330,7 +332,8 @@ async def chart(rid, sym):
         return None
     bars = await candles(sym, r["spec"]["timeframe"], r["years"])
     start = _start_t(r["years"])
-    return {"candles": [b for b in bars if b["t"] >= start], "trades": [t for t in r["trades"] if t["symbol"] == sym]}
+    bars = [b for b in bars if b["t"] >= start][-CHART_BARS:]
+    return {"candles": bars, "trades": [t for t in r["trades"] if t["symbol"] == sym], "cut": bool(bars) and bars[0]["t"] > start + 86400 * 7}
 
 
 # ---------- live signals → Bybit testnet ----------
@@ -400,11 +403,15 @@ def strategy_key(name, rid):
 
 
 async def to_history(rid):
-    r = await db.tester_runs.find_one({"id": rid}, {"_id": 0})
-    if not r or r["status"] != "done":
-        raise ValueError("тест не завершён")
-    if r.get("in_history"):
-        return r["history_n"]
+    r = await db.tester_runs.find_one_and_update({"id": rid, "status": "done", "in_history": {"$ne": True}, "adding": {"$ne": True}},
+                                                 {"$set": {"adding": True}}, projection={"_id": 0})
+    if not r:
+        cur = await db.tester_runs.find_one({"id": rid}, {"_id": 0, "status": 1, "in_history": 1, "history_n": 1})
+        if not cur or cur["status"] != "done":
+            raise ValueError("тест не завершён")
+        if cur.get("in_history"):
+            return cur["history_n"]
+        raise ValueError("сделки уже добавляются — подождите секунду")
     st = strategy_key(r["name"], rid)
     docs = []
     for t in r["trades"]:
@@ -418,9 +425,11 @@ async def to_history(rid):
                      "be": t["outcome"] == "be", "result_r": t["r"], "exit_price": t["exit"], "outcome": "tp" if t["outcome"] == "tp" else "sl" if t["outcome"] in ("sl", "be") else "exit",
                      "events": [], "user_decision": None, "user_result_r": None, "charts_status": "none", "tg_message_id": None,
                      "tester_run_id": rid, "tester_strategy_id": r["strategy_id"], "strategy_name": r["name"]})
-    if docs:
-        await db.trades.insert_many(docs)
-    await db.tester_runs.update_one({"id": rid}, {"$set": {"in_history": True, "history_n": len(docs), "history_strategy": st}})
+    try:
+        if docs:
+            await db.trades.insert_many(docs)
+    finally:
+        await db.tester_runs.update_one({"id": rid}, {"$set": {"in_history": bool(docs), "history_n": len(docs), "history_strategy": st, "adding": False}})
     return len(docs)
 
 

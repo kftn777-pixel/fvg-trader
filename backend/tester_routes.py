@@ -134,9 +134,12 @@ class TnConfig(BaseModel):
     mode: Optional[Literal["off", "main", "tester", "both"]] = None
     strategies: Optional[List[str]] = None
     leverage: Optional[float] = Field(None, ge=1, le=50)
-    key: Optional[str] = Field(None, max_length=200)
-    secret: Optional[str] = Field(None, max_length=200)
     proxy: Optional[str] = Field(None, max_length=300)
+
+
+class TnKeys(BaseModel):
+    key: str = Field(min_length=8, max_length=200)
+    secret: str = Field(min_length=8, max_length=200)
 
 
 class LiveSyms(BaseModel):
@@ -160,6 +163,18 @@ async def tn_put(body: TnConfig):
 async def tn_check():
     import testnet
     return await testnet.check()
+
+
+@tn.put("/keys")
+async def tn_keys(body: TnKeys):
+    import testnet
+    return await testnet.set_keys(body.key, body.secret)
+
+
+@tn.delete("/keys")
+async def tn_keys_clear():
+    import testnet
+    return await testnet.set_keys(None, None)
 
 
 @tn.post("/orders/{oid}/close")

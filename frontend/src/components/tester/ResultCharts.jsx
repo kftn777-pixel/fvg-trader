@@ -4,23 +4,26 @@ import { Panel } from "@/components/Primitives";
 const tip = { contentStyle: { background: "#0a0a0a", border: "1px solid #262626", fontSize: 12 }, labelStyle: { color: "#a3a3a3" } };
 const d = (t) => new Date(t * 1000).toLocaleDateString("ru-RU", { month: "2-digit", year: "2-digit" });
 
-export const EquityChart = ({ data }) => (
+export const EquityChart = ({ data, start }) => {
+  const pts = data.length ? [{ t: Math.min(start || data[0].t, data[0].t), r: 0 }, ...data] : [];
+  return (
   <Panel title="Кривая результата, R" testId="tester-equity">
     <div className="h-64">
       <ResponsiveContainer>
-        <AreaChart data={data} margin={{ left: -10, right: 8, top: 8 }}>
+        <AreaChart data={pts} margin={{ left: -10, right: 8, top: 8 }}>
           <defs><linearGradient id="eqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" stopOpacity={0.35} /><stop offset="100%" stopColor="#3b82f6" stopOpacity={0} /></linearGradient></defs>
           <CartesianGrid stroke="#1a1a1a" vertical={false} />
-          <XAxis dataKey="t" tickFormatter={d} stroke="#525252" fontSize={11} minTickGap={40} />
+          <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={d} stroke="#525252" fontSize={11} minTickGap={50} />
           <YAxis stroke="#525252" fontSize={11} />
           <ReferenceLine y={0} stroke="#404040" />
           <Tooltip {...tip} labelFormatter={(t) => new Date(t * 1000).toLocaleDateString("ru-RU")} formatter={(v) => [`${v}R`, "итог"]} />
-          <Area type="monotone" dataKey="r" stroke="#3b82f6" strokeWidth={2} fill="url(#eqg)" isAnimationActive={false} />
+          <Area type="stepAfter" dataKey="r" stroke="#3b82f6" strokeWidth={2} fill="url(#eqg)" isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
   </Panel>
-);
+  );
+};
 
 export const RHist = ({ h }) => {
   const data = (h.counts || []).map((n, i) => ({ r: h.from + i * h.step, n }));

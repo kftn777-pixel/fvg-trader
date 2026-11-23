@@ -2,13 +2,14 @@
 (market / limit with exchange stop and take). One trade per Bybit symbol at a time; size = the same risk % of the testnet equity."""
 import asyncio
 import logging
+import os
 import time
 from datetime import datetime, timezone
 from decimal import ROUND_DOWN
 
 import bybit_exec as bx
 from core import db, get_settings, new_id, now_iso, save_settings
-from tenant import UserLock
+from tenant import UserLock, slug
 
 log = logging.getLogger("testnet")
 bx.URLS.setdefault("testnet", "https://api-testnet.bybit.com")
@@ -22,7 +23,9 @@ _lock = UserLock()
 
 async def config():
     raw = (await get_settings()).get("testnet") or {}
-    c = {**DEFAULT, **raw}
+    c = {**DEFAULT, **raw, "from_env": False}
+    if not c["key"] and not slug() and os.environ.get("BYBIT_TESTNET_API_KEY"):
+        c.update(key=os.environ["BYBIT_TESTNET_API_KEY"].strip(), secret=os.environ.get("BYBIT_TESTNET_API_SECRET", "").strip(), from_env=True)
     if not c["proxy"]:
         c["proxy"] = (await bx.config())["proxy"]
     return c
@@ -30,7 +33,8 @@ async def config():
 
 def public(c):
     return {"env": c["env"], "mode": c["mode"], "strategies": c["strategies"], "leverage": c["leverage"], "key": bx._mask(c["key"]),
-            "has_secret": bool(c["secret"]), "proxy": bx._mask_proxy(c["proxy"])}
+            "has_secret": bool(c["secret"]), "from_env": c["from_env"], "proxy": bx._mask_proxy(c["proxy"]),
+            "keys_source": "vault" if c["from_env"] else "app" if c["key"] else "none", "keys_at": c.get("keys_at")}
 
 
 async def save(patch):
@@ -38,11 +42,22 @@ async def save(patch):
     for k in ("env", "mode", "strategies", "leverage"):
         if k in patch and patch[k] is not None:
             raw[k] = patch[k]
-    for k in ("key", "secret", "proxy"):
-        if patch.get(k):
-            raw[k] = patch[k].strip()
+    if patch.get("proxy"):
+        raw["proxy"] = patch["proxy"].strip()
     await save_settings({"testnet": raw})
     return public(await config())
+
+
+async def set_keys(key, secret):
+    """New / replaced API keys entered in the app (they take priority over the vault keys); verified right away."""
+    raw = dict((await get_settings()).get("testnet") or {})
+    if key is None:
+        raw.pop("key", None), raw.pop("secret", None), raw.pop("keys_at", None)
+    else:
+        raw.update(key=key.strip(), secret=secret.strip(), keys_at=now_iso())
+    await save_settings({"testnet": raw})
+    await _state(error="", equity=None)
+    return {"config": public(await config()), "check": await check() if key is not None or (await config())["key"] else None}
 
 
 def _on(c, source):
@@ -53,14 +68,15 @@ async def specs(c):
     hit = _spec.get(c["env"])
     if hit and time.time() - hit[0] < 6 * 3600:
         return hit[1]
-    out = {}
+    out, err = {}, None
     for t in (None, *bx.TYPES):
         cur = ""
         while True:
             try:
                 res = await bx.call(c, "GET", "/v5/market/instruments-info",
                                     {"category": "linear", "limit": 1000, **({"symbolType": t} if t else {}), **({"cursor": cur} if cur else {})}, signed=False)
-            except bx.BybitError:
+            except bx.BybitError as e:
+                err = err or e
                 break
             for x in res.get("list", []):
                 if x.get("quoteCoin") == "USDT" or t:
@@ -69,6 +85,8 @@ async def specs(c):
             cur = res.get("nextPageCursor") or ""
             if not cur:
                 break
+    if not out:
+        raise err or bx.BybitError(-1, "Bybit не вернул список инструментов")
     _spec[c["env"]] = (time.time(), out)
     return out
 

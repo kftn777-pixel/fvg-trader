@@ -54,14 +54,14 @@ export const Lab = () => {
         <Panel title={`Мои стратегии · ${list.length}`} testId="tester-list">
           {!list.length && <div className="text-sm text-neutral-500">Пока пусто.</div>}
           <div className="space-y-1">{list.map((s, i) => (
-            <div key={s.id} data-testid={`tester-item-${i}`} onClick={() => setSel(s.id)}
+            <div key={s.id} data-testid={`tester-strategy-${s.id}`} onClick={() => setSel(s.id)}
               className={`group flex items-center gap-2 px-2 py-2 cursor-pointer border transition-colors duration-150 ${sel === s.id ? "border-[#3b82f6] bg-[#3b82f6]/10" : "border-transparent hover:bg-[#1a1a1a]"}`}>
               <div className="flex-1 min-w-0">
                 <div className="text-sm truncate">{s.name}</div>
                 <div className="text-[10px] text-neutral-500 font-mono">{s.status === "building" ? "собирается…" : s.status === "error" ? "ошибка" : fmtDate(s.updated_at)}</div>
               </div>
               {s.status === "building" && <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400" />}
-              <button data-testid={`tester-item-${i}-delete`} onClick={(e) => { e.stopPropagation(); del(s.id); }} className="opacity-0 group-hover:opacity-100 text-neutral-500 hover:text-red-400 transition-opacity duration-150"><Trash2 className="w-3.5 h-3.5" /></button>
+              <button data-testid={`tester-strategy-${s.id}-delete`} onClick={(e) => { e.stopPropagation(); del(s.id); }} className="opacity-60 group-hover:opacity-100 text-neutral-500 hover:text-red-400 transition-opacity duration-150"><Trash2 className="w-3.5 h-3.5" /></button>
             </div>))}</div>
         </Panel>
       </div>
