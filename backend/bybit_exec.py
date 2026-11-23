@@ -164,6 +164,12 @@ async def call(cfg, method, path, params=None, body=None, signed=True):
             r = await cl.request(method, path, params=q if method == "GET" else None, content=text or None, headers=h)
     except httpx.ProxyError as e:
         raise BybitError(-1, f"прокси не отвечает или не принял логин/пароль: {e.__class__.__name__}") from e
+    except httpx.ConnectError as e:
+        if cfg["proxy"]:
+            hp = cfg["proxy"].rsplit("@", 1)[-1].split("://")[-1].rstrip("/")
+            raise BybitError(-1, f"прокси {hp} не принимает подключения (ConnectError) — сервер прокси выключен, истёк срок аренды "
+                                 "или доступ открыт только с разрешённых IP; проверьте у продавца прокси") from e
+        raise BybitError(-1, f"нет связи с Bybit: {e.__class__.__name__}") from e
     except httpx.HTTPError as e:
         raise BybitError(-1, f"нет связи с Bybit{via}: {e.__class__.__name__}") from e
     except Exception as e:  # noqa: BLE001 - bad proxy URL, unsupported scheme, etc.
