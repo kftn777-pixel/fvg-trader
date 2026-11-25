@@ -807,6 +807,11 @@ async def _scan_user(rid):
         await engine_scan(rid)
     await bo.scan(rid)
     try:
+        import autotrade
+        await autotrade.sync_broker_closes()
+    except Exception as e:  # noqa: BLE001
+        log.warning("broker closes sync: %s", e)
+    try:
         import tester
         await tester.live_tick()
     except Exception as e:  # noqa: BLE001

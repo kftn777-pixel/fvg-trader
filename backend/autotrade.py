@@ -511,6 +511,47 @@ async def _closed(oid, ticket, price, profit, open_price, reason, deal, sl=None)
     await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"status": "closed", "profit": total, "exit_price": price, "r": r, "fill_price": entry,
                                                                "closed_at": now_iso(), "close_reason": reason},
                                                       "$push": {"close_deals": deal or new_id(), "events": {"at": now_iso(), "status": "closed", "note": f"закрыта{why}: {total:+.2f}"}}})
+    await journal_manual({**o, "close_reason": reason, "r": r, "exit_price": price})
+
+
+async def journal_manual(o):
+    """Position closed by hand (or stop-out) in the terminal → the journal trade closes as manual too, else the app keeps showing it open."""
+    if o.get("close_reason") not in ("manual", "so") or o.get("foreign") or o.get("source") not in ("main", "bo") or o.get("journal_synced"):
+        return False
+    from trades import notify
+    now, r, px = now_iso(), o.get("r"), o.get("exit_price")
+    tr = None
+    if o["source"] == "bo":
+        res = await db.breakouts.update_one({"id": o["ref"], "trade.status": "open"}, {"$set": {
+            "trade.status": "manual", "trade.manual": True, "trade.manual_r": r, "trade.exit_price": px, "trade.exit_t": int(time.time()),
+            "trade.broker_close": o["close_reason"]}})
+        done = bool(res.modified_count)
+    else:
+        tr = await db.trades.find_one_and_update({"id": o["ref"], "status": "open"}, {
+            "$set": {"status": "closed", "outcome": "manual", "manual": True, "manual_r": r, "result_r": r, "exit_price": px, "closed_time": now,
+                     "broker_close": o["close_reason"]},
+            "$push": {"events": {"event": "broker_manual_close", "time": now, "price": px}}}, projection={"_id": 0, "tg_message_id": 1, "strategy": 1})
+        done = bool(tr)
+    await db.ea_orders.update_one({"oid": o["oid"]}, {"$set": {"journal_synced": True}})
+    if done:
+        dst = "Bybit" if o.get("bybit") else "MT5"
+        how = f"закрыто вручную в {dst}" if o["close_reason"] == "manual" else f"стоп-аут у брокера {dst}"
+        res_txt = f"\nРезультат: <b>{r:+.2f}R</b> по {px:g}" if r is not None and px else ""
+        try:
+            await notify(f"✋ <b>{_base(o['app_symbol']).upper()}</b> {o.get('strategy') or (tr or {}).get('strategy') or ''} — {how}, в журнале закрыта как ручная"
+                         f"{res_txt} (видно в «Ручные закрытия»)", (tr or {}).get("tg_message_id"))
+        except Exception:  # noqa: BLE001
+            pass
+    return done
+
+
+async def sync_broker_closes():
+    """Catch-up: hand-closed broker positions whose journal trade is still open (closed before this sync existed or while the app was down)."""
+    n = 0
+    async for o in db.ea_orders.find({"status": "closed", "close_reason": {"$in": ["manual", "so"]}, "journal_synced": {"$ne": True},
+                                      "foreign": {"$ne": True}}, {"_id": 0}):
+        n += await journal_manual(o)
+    return n
 
 
 async def report(token, oid, status, ticket="", price=0.0, lots=0.0, note="", profit=0.0, open_price=0.0, reason="", deal=""):

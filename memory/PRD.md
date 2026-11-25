@@ -514,3 +514,11 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 ## Backlog
 - P1: working proxy for Bybit (main + testnet) — user to supply new proxy.
 - P2: testnet trailing stop for tester strategies; compare testnet vs journal results per strategy.
+
+## 2026-06 — Fix: hand-closed MT5 positions stayed open in Terminal (production)
+- autotrade._closed → journal_manual(): EA close reason manual / so → journal trade closed (outcome=manual, result_r=broker R, broker_close) or BO trade.status=manual; Telegram note. sync_broker_closes() catch-up runs in the 15-min scan per tenant (fixes old stuck trades after publish). Test: backend/tests/manual_mt5_hand_close.py.
+
+## Pending (user-approved 2026-06)
+- Вкладка «Инструменты брокера»: MT5 / Bybit / Testnet — чтение списков, авто-сверка с ценой (<5% → переименовать и пересчитать сигнал), ручная правка, библиотека готовых сопоставлений по брокеру, повтор отправки пока цена в пределах; сверка при подключении и ежедневно 06:00 МСК (cron).
+- Баланс MT5 + % роста; три баланса: 1) с ручным вмешательством 2) без вмешательства (ручные закрытия → авто-исход) 3) полный автомат (с пропущенными по риску/отменёнными).
+- «Результаты»: отдельный анализ торговли MT5 и ручных закрытий + советы по истории.
