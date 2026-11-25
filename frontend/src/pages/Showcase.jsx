@@ -6,6 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import { HeroKpis, EquityChart, YearlyBars } from "@/components/showcase/Charts";
 import { BalanceChart } from "@/components/showcase/BalanceChart";
 import { Explainer, StrategyCards, AssetBreakdown, BestTrades } from "@/components/showcase/Sections";
+import { Mt5Review } from "@/components/showcase/Mt5Review";
 
 const H2 = ({ children, sub }) => (
   <div className="mb-6"><h2 className="font-display font-black text-2xl sm:text-3xl tracking-tight">{children}</h2>{sub && <p className="text-sm text-neutral-500 mt-1">{sub}</p>}</div>
@@ -30,9 +31,9 @@ const Cta = () => {
 const TABS = [["all", "Все"], ["backtest", "Бэктест"], ["live", "Форвард"]];
 const LABEL = { all: "Бэктест + форвард", backtest: "Бэктест", live: "Форвард" };
 
-const Tabs = ({ src, onSrc }) => (
+const Tabs = ({ src, onSrc, own }) => (
   <div className="flex border border-[#262626] w-fit" data-testid="showcase-source-tabs">
-    {TABS.map(([k, l]) => (
+    {(own ? [...TABS, ["mt5", "MT5 и ручные"]] : TABS).map(([k, l]) => (
       <button key={k} data-testid={`showcase-source-${k}`} onClick={() => onSrc(k)}
         className={`px-5 h-10 text-sm transition-colors duration-150 ${src === k ? "bg-[#eab308] text-black font-medium" : "text-neutral-400 hover:text-white"}`}>{l}</button>
     ))}
@@ -42,15 +43,18 @@ const Tabs = ({ src, onSrc }) => (
 const parts = (b) => [b.n_bt && `бэктест ${b.n_bt}`, b.n_fwd && `форвард ${b.n_fwd}`, b.n_demo && `демо ${b.n_demo}`].filter(Boolean).join(" · ");
 
 export default function Showcase() {
+  const { user } = useAuth();
   const [src, setSrc] = useState("all");
   const [d, setD] = useState(null);
   useEffect(() => {
     let alive = true;
     setD(null);
+    if (src === "mt5") return undefined;
     api.get("/showcase", { params: { source: src } }).then((r) => alive && setD(r.data)).catch(() => alive && setD({ empty: true }));
     return () => { alive = false; };
   }, [src]);
-  const head = <Tabs src={src} onSrc={setSrc} />;
+  const head = <Tabs src={src} onSrc={setSrc} own={!!user} />;
+  if (src === "mt5") return <div className="space-y-6 pb-12">{head}<Mt5Review /></div>;
   if (!d) return <div className="space-y-6">{head}<div className="font-mono text-xs text-neutral-500 animate-pulse" data-testid="showcase-loading">считаем результаты…</div></div>;
   if (d.empty) return <div className="space-y-6">{head}<p className="text-neutral-500" data-testid="showcase-empty">{src === "live" ? "Сделок форварда пока нет." : "Результаты бэктеста пока не готовы."}</p></div>;
   return (

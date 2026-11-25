@@ -62,6 +62,7 @@ import assistant
 import advisor
 import poscard
 import tester_routes
+import mt5review
 import help_kb
 import tenant
 import auth
@@ -2875,6 +2876,7 @@ app.include_router(advisor.router)
 app.include_router(poscard.router)
 app.include_router(tester_routes.router)
 app.include_router(tester_routes.tn)
+app.include_router(mt5review.router)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
