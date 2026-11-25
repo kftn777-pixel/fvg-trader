@@ -522,3 +522,7 @@ FastAPI (server.py, trades.py, stats.py, analysis.py, candles.py, charts.py, tel
 - Вкладка «Инструменты брокера»: MT5 / Bybit / Testnet — чтение списков, авто-сверка с ценой (<5% → переименовать и пересчитать сигнал), ручная правка, библиотека готовых сопоставлений по брокеру, повтор отправки пока цена в пределах; сверка при подключении и ежедневно 06:00 МСК (cron).
 - Баланс MT5 + % роста; три баланса: 1) с ручным вмешательством 2) без вмешательства (ручные закрытия → авто-исход) 3) полный автомат (с пропущенными по риску/отменёнными).
 - «Результаты»: отдельный анализ торговли MT5 и ручных закрытий + советы по истории.
+
+## 2026-06 — Результаты → «MT5 и ручные» (iter65)
+- backend/mt5review.py, GET /api/results/mt5 (guests 403, 10-min cache, ?fresh): MT5 balance/equity/growth % (start = balance − closed profit), totals, by close reason, by pair/strategy/4h-MSK/weekday/direction, execution (entry slippage R, broker vs journal R, rejects), hand closes vs signal replay on H4 (SL/TP/BE, stored as trades.auto_shadow once resolved), signals skipped by limits with their journal R, advice ranked by gain (R and money, panic / greedy / good cuts / disable slices / stop-outs / limits / pair_busy→Разворот / rejects).
+- UI: Showcase tab «MT5 и ручные» for logged-in users (components/showcase/Mt5Review.jsx, Mt5Parts.jsx). Seed for tests: backend/tests/seed_mt5review.py (--clean).

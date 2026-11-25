@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the MT5 review feature (GET /api/results/mt5 plus the Results tab 'MT5 и ручные') and the fix for trades closed by hand in MT5. Backend: 11 of 11 pytest tests passed. They cover the response shape, the account numbers (start = balance - profit and growth_pct, both correct), the reason and slice counts adding up to total.n and total.profit, the manual-close totals (manual_r, auto_r, delta, resolved, in_mt5 all match the rows), advice sorted by gain_r with Russian text and correct plurals (61 сигнал, 5 сделок, 3 стоп-аута, 3 раза), gain_usd = gain_r * r_usd, skipped totals, fresh vs cached results, guest 403 with a Russian message, unit tests of _replay (long: SL before TP, both hit in one bar counts as stop, breakeven, open; short case is symmetric) and _pl plurals. tests/manual_mt5_hand_close.py printed OK: a report with reason 'manual' closes the journal trade as manual with R 0.5, sync_broker_closes caught 1 older trade and found 0 on the second run, and reason 'tp' left the journal open. /api/positions/open does not list any of the trades closed in MT5. Frontend: guests see only Все/Бэктест/Форвард, logged-in users also see 'MT5 и ручные'. On that tab every requested data-testid is present with correct values: 6 KPIs, 9 advice items with 8 gain badges, 5 reason rows, 37 manual rows, all 5 slice tabs, execution, rejects and skipped. The refresh button sends fresh=true and gets 200. Switching to Все/Бэктест/Форвард and back works. No functional bugs found; only logic and design notes are listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/results/mt5 advice 'skipped'", "issue": "Signals skipped with pair_busy ('по паре уже есть сделка'; 39 signals, +25R) are counted in the advice to raise «Максимум открытых сделок». Raising that limit does not let pair_busy signals in, and they would double the exposure on the same pair, so the estimated gain (+22.47R) is too high. Use only max_open and margin_guard here, or give pair_busy its own advice."},
+      {"endpoint": "/api/results/mt5 advice gains", "issue": "Advice gains overlap. 'panic' says +14.58R while the net manual delta is only -0.77R ('manual' advice +0.77R); panic adds up only the negative deltas. Users may add the badges together. Consider capping panic at the net loss or explaining the overlap."},
+      {"endpoint": "/api/results/mt5 manual", "issue": "Inconsistent definition: manual.saved_sl counts auto in ('sl','be') but the 'manual_ok' advice text counts only 'sl'."},
+      {"endpoint": "/api/results/mt5 advice 'stopout'", "issue": "The money amount '(-240.00)' is shown without the currency."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Results → MT5 и ручные (mobile 390px)", "issues": ["document scrollWidth is 448 px on a 390 px viewport, so the page scrolls sideways (probably the top nav; may have been there before)", "The manual table (8 columns) is cut off on the right; it only scrolls inside its box with no visual hint"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_mt5review.py", "/app/backend/tests/manual_mt5_hand_close.py", "/app/test_reports/pytest/pytest_mt5review.xml"],
+  "action_items": [
+    "Exclude pair_busy from the 'raise max open trades' skipped advice, or give it separate advice",
+    "Optional: stop the panic and manual advice gains from double counting; show the currency in the stop-out advice",
+    "Optional: fix mobile sideways scroll on /showcase and the manual table width"
+  ],
+  "critical_code_review_comments": [
+    "mt5review._replay skips the H4 bar that contains the close time (bisect_right on bar open time), so a price move later in that same bar is ignored. Acceptable but worth knowing.",
+    "build() calls db.trades.find_one once per linked broker trade (N+1 queries); fine for hundreds of trades, slow for thousands. Use one $in query instead.",
+    "_skipped also calls find_one once per skipped order (N+1).",
+    "sync_broker_closes does not filter out bybit orders; journal_manual handles them on purpose (the message says 'Bybit'), but _broker() leaves Bybit out of the review. Confirm this is intended."
+  ],
+  "updated_files": ["/app/backend/tests/test_mt5review.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None created. Used the existing seed_mt5review data (left in place). manual_mt5_hand_close.py cleans up after itself.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && PYTHONPATH=. python3 -m pytest tests/test_mt5review.py (pytest.ini adds xdist). Seed values: balance 10650, start 10268, 60 MT5 trades, 37 manual rows (3 in MT5), 61 skipped (includes real preview data). The Форвард tab testid is showcase-source-live.",
+  "test_credentials": "admin kftn777@gmail.com / Fvg-djAsnjlSIrtm (from /app/memory/test_credentials.md)"
+}

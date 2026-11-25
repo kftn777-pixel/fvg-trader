@@ -76,7 +76,7 @@ export const Mt5Review = () => {
     <div className="space-y-6" data-testid="mt5-review">
       <div className="flex flex-wrap items-end gap-4">
         <div>
-          <h1 className="font-display font-black text-4xl sm:text-5xl tracking-tight">Счёт MT5 и ручные закрытия</h1>
+          <h1 className="font-display font-black text-3xl sm:text-5xl tracking-tight break-words">Счёт MT5 и ручные закрытия</h1>
           <p className="text-sm text-neutral-500 mt-2">Реальные сделки советника, ваши ручные выходы против сигнала и советы, где счёт теряет деньги. Пересчёт {fmtDate(d.at)}.</p>
         </div>
         <button data-testid="mt5-refresh" onClick={() => load(true)} disabled={busy}
@@ -86,7 +86,7 @@ export const Mt5Review = () => {
       {!d.has_mt5 && <div className="text-sm text-neutral-400 border-l-2 border-[#eab308] pl-3" data-testid="mt5-not-connected">Советник MT5 ещё не присылал сделки в этом окружении — ниже ручные закрытия и пропущенные сигналы из журнала.</div>}
       <Account d={d} />
       <Advice items={d.advice} cur={cur} />
-      {d.total.n > 0 && <Panel title="Чем закрывались сделки" testId="mt5-reasons"><GroupTable rows={d.by_reason} first="Закрытие" testId="mt5-reasons-table" cur={cur} /></Panel>}
+      {d.total.n > 0 && <Panel title="Чем закрывались сделки" testId="mt5-reasons"><div className="overflow-x-auto scroll-thin"><GroupTable rows={d.by_reason} first="Закрытие" testId="mt5-reasons-table" cur={cur} /></div></Panel>}
       <Manual m={d.manual} />
       {d.total.n > 0 && <Slices by={d.by} cur={cur} />}
       <Execution d={d} />

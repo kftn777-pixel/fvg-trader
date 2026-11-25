@@ -32,10 +32,10 @@ const TABS = [["all", "Все"], ["backtest", "Бэктест"], ["live", "Фо�
 const LABEL = { all: "Бэктест + форвард", backtest: "Бэктест", live: "Форвард" };
 
 const Tabs = ({ src, onSrc, own }) => (
-  <div className="flex border border-[#262626] w-fit" data-testid="showcase-source-tabs">
+  <div className="flex flex-wrap border border-[#262626] w-fit max-w-full" data-testid="showcase-source-tabs">
     {(own ? [...TABS, ["mt5", "MT5 и ручные"]] : TABS).map(([k, l]) => (
       <button key={k} data-testid={`showcase-source-${k}`} onClick={() => onSrc(k)}
-        className={`px-5 h-10 text-sm transition-colors duration-150 ${src === k ? "bg-[#eab308] text-black font-medium" : "text-neutral-400 hover:text-white"}`}>{l}</button>
+        className={`px-3 sm:px-5 h-10 text-sm transition-colors duration-150 ${src === k ? "bg-[#eab308] text-black font-medium" : "text-neutral-400 hover:text-white"}`}>{l}</button>
     ))}
   </div>
 );

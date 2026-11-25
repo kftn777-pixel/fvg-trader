@@ -8,7 +8,7 @@ const DIR = { long: "лонг", short: "шорт" };
 const AUTO = { tp: "тейк", sl: "стоп", be: "безубыток", open: "ещё шла бы" };
 
 export const GroupTable = ({ rows, first, testId, cur }) => (
-  <table className="w-full text-sm" data-testid={testId}>
+  <table className="w-full min-w-[520px] text-sm" data-testid={testId}>
     <thead><tr className="text-[11px] uppercase tracking-wider text-neutral-500 text-left border-b border-[#262626]">
       <th className="px-2 py-1.5 font-normal">{first}</th><th className={th}>Сделок</th><th className={th}>Прибыль</th><th className={th}>R</th><th className={th}>Винрейт</th><th className={th}>PF</th>
     </tr></thead>
@@ -29,7 +29,7 @@ export const Slices = ({ by, cur }) => {
       <div className="flex flex-wrap border border-[#262626]">{SLICES.map(([k, l]) => (
         <button key={k} data-testid={`mt5-slice-${k}`} onClick={() => setTab(k)}
           className={`px-2.5 h-7 text-xs transition-colors duration-150 ${tab === k ? "bg-[#eab308] text-black" : "text-neutral-400 hover:text-white"}`}>{l}</button>))}</div>}>
-      <div className="max-h-96 overflow-y-auto scroll-thin">
+      <div className="max-h-96 overflow-auto scroll-thin">
         {by[tab]?.length ? <GroupTable rows={by[tab]} first={SLICES.find((x) => x[0] === tab)[1]} testId={`mt5-slice-${tab}-table`} cur={cur} />
           : <div className="text-sm text-neutral-500">Нет закрытых сделок MT5.</div>}
       </div>
@@ -52,8 +52,8 @@ export const Advice = ({ items, cur }) => (
 );
 
 export const ManualTable = ({ rows }) => (
-  <div className="max-h-96 overflow-y-auto scroll-thin">
-    <table className="w-full text-xs" data-testid="mt5-manual-table">
+  <div className="max-h-96 overflow-auto scroll-thin">
+    <table className="w-full min-w-[720px] text-xs" data-testid="mt5-manual-table">
       <thead><tr className="text-neutral-500 text-left border-b border-[#262626]">{["Закрыта", "Пара", "Стратегия", "Сторона", "Где", "Вручную", "Сам сигнал", "Разница"].map((h) => <th key={h} className="px-2 py-1.5 font-normal">{h}</th>)}</tr></thead>
       <tbody>{rows.map((x, i) => (
         <tr key={x.id} data-testid={`mt5-manual-row-${i}`} className="border-b border-[#1a1a1a]">

@@ -159,39 +159,48 @@ def _advice(d, r_usd):
     adv = []
     usd = (lambda r: round(r * r_usd, 2) if r_usd else None)
     add = lambda kind, gain, text: adv.append({"kind": kind, "gain_r": round(gain, 2), "gain_usd": usd(gain), "text": text})  # noqa: E731
+    cur = d["account"]["currency"]
     man = [x for x in d["manual"]["rows"] if x["auto"] in ("tp", "sl", "be")]
     if len(man) >= 3:
-        delta = sum(x["delta"] for x in man)
         early = [x for x in man if x["auto"] == "tp" and x["delta"] < 0]
-        saved = [x for x in man if x["auto"] == "sl" and x["delta"] > 0]
-        if delta < -0.5:
-            worst = _top([x for x in early], "symbol")
-            add("manual", -delta, f"Ручные закрытия обошлись в {-delta:.1f}R: {len(early)} из {len(man)} сделок дошли бы до тейка сами. "
-                f"Держите сделку до стопа или тейка{f' — особенно {worst}' if worst else ''}; если хочется выйти — переведите стоп в безубыток вместо закрытия.")
-        elif delta > 0.5:
-            add("manual_ok", 0, f"Ручные закрытия сберегли {delta:.1f}R: в {len(saved)} случаях сигнал ушёл бы в стоп. "
-                "Ваше вмешательство пока полезно — закрывайте по тем же признакам, а на сделках с прибылью ≥1R ставьте безубыток.")
-        losers_tp = [x for x in early if x["manual_r"] < 0]
-        if len(losers_tp) >= 2:
-            add("panic", -sum(x["delta"] for x in losers_tp), f"{_pl(len(losers_tp), 'сделка закрыта', 'сделки закрыты', 'сделок закрыто')} в минусе, а потом дошли до тейка "
-                f"(потеряно {-sum(x['delta'] for x in losers_tp):.1f}R) — не закрывайте в просадке, пока цена не дошла до стопа.")
+        panic = [x for x in early if x["manual_r"] < 0]
+        greedy = [x for x in early if x["manual_r"] >= 0]
+        saved = [x for x in man if x["auto"] in ("sl", "be") and x["delta"] > 0]
+        for grp, kind, head, tail in ((panic, "panic", ("сделка закрыта", "сделки закрыты", "сделок закрыто"), "в минусе, а потом дошли до тейка сами"
+                                       " — не закрывайте в просадке, пока цена не дошла до стопа"),
+                                      (greedy, "greedy", ("сделка закрыта", "сделки закрыты", "сделок закрыто"), "с небольшой прибылью раньше тейка"
+                                       " — вместо закрытия переводите стоп в безубыток и держите до цели")):
+            lost = -sum(x["delta"] for x in grp)
+            if len(grp) >= 2 and lost >= 0.5:
+                worst = _top(grp, "symbol")
+                add(kind, lost, f"{_pl(len(grp), *head)} {tail} (недополучено {lost:.1f}R){f'; чаще всего {worst}' if worst else ''}.")
+        good = sum(x["delta"] for x in saved)
+        if len(saved) >= 2 and good >= 0.5:
+            add("manual_ok", 0, f"{_pl(len(saved), 'ручное закрытие', 'ручных закрытия', 'ручных закрытий')} сберегли {good:.1f}R — сигнал ушёл бы в стоп "
+                "или безубыток. Эти выходы полезны: закрывайте по тем же признакам.")
     for sl in ("symbol", "strategy", "hour", "weekday", "direction"):
         for r in d["by"][sl]:
             if r["n"] >= MIN_N and r["profit"] < 0 and r["r"] <= -1:
                 what = {"symbol": f"пару {r['key']}", "strategy": f"стратегию {r['key']}", "hour": f"входы в {r['key']} МСК",
                         "weekday": f"входы в {r['key']}", "direction": f"{'лонги' if r['key'] == 'long' else 'шорты'}"}[sl]
-                add(sl, -r["r"], f"Отключить для MT5 {what}: {_pl(r['n'], 'сделка', 'сделки', 'сделок')}, {r['profit']:+.2f} на счёте ({r['r']:+.1f}R, винрейт {r['winrate']}%).")
+                add(sl, -r["r"], f"Отключить для MT5 {what}: {_pl(r['n'], 'сделка', 'сделки', 'сделок')}, {r['profit']:+.2f} {cur} на счёте ({r['r']:+.1f}R, винрейт {r['winrate']}%).")
     ex = d["execution"]
     if ex["div_n"] >= MIN_N and ex["div_avg"] is not None and ex["div_avg"] < -0.1:
         add("execution", -ex["div_avg"] * ex["div_n"], f"У брокера сделки в среднем на {-ex['div_avg']:.2f}R хуже, чем в журнале ({ex['div_n']} сделок) — спред, "
             f"проскальзывание или другая цена у брокера{'; больше всего на ' + ex['worst'] if ex.get('worst') else ''}. Проверьте спред и символы во вкладке инструментов.")
     if d["by_reason"] and any(r["key"] == "стоп-аут" for r in d["by_reason"]):
         so = next(r for r in d["by_reason"] if r["key"] == "стоп-аут")
-        add("stopout", -min(so["r"], 0), f"{_pl(so['n'], 'стоп-аут', 'стоп-аута', 'стоп-аутов')} ({so['profit']:+.2f}) у брокера — снизьте риск на сделку или лимит открытых сделок.")
-    sk = d["skipped"]
-    if sk["n"] >= MIN_N and sk["r"] > 1:
-        add("skipped", sk["r"], f"Лимиты риска не пустили на счёт {_pl(sk['n'], 'сигнал', 'сигнала', 'сигналов')}, по журналу они дали {sk['r']:+.1f}R — "
-            "поднимите «Максимум открытых сделок» или включите «Разворот», если маржа позволяет.")
+        add("stopout", -min(so["r"], 0), f"{_pl(so['n'], 'стоп-аут', 'стоп-аута', 'стоп-аутов')} ({so['profit']:+.2f} {cur}) у брокера — снизьте риск на сделку или лимит открытых сделок.")
+    by = {b["reason"]: b for b in d["skipped"]["by"]}
+    lim = [by[k] for k in ("max_open", "margin_guard") if k in by]
+    n, r = sum(b["n"] for b in lim), sum(b["r"] for b in lim)
+    if n >= MIN_N and r > 1:
+        add("skipped", r, f"Лимит открытых сделок и защита маржи не пустили на счёт {_pl(n, 'сигнал', 'сигнала', 'сигналов')}, по журналу они дали {r:+.1f}R — "
+            "поднимите «Максимум открытых сделок», если запас маржи позволяет.")
+    pb = by.get("pair_busy")
+    if pb and pb["n"] >= MIN_N and pb["r"] > 1:
+        add("pair_busy", pb["r"], f"{_pl(pb['n'], 'сигнал пропущен', 'сигнала пропущены', 'сигналов пропущены')}, потому что по паре уже была сделка "
+            f"(по журналу {pb['r']:+.1f}R) — включите «Разворот», чтобы противоположный сигнал закрывал текущую сделку и открывал новую.")
     for e in ex["rejects"][:2]:
         if e["n"] >= 3:
             add("reject", 0, f"Брокер {_pl(e['n'], 'раз', 'раза', 'раз')} отклонил ордер: «{e['text']}» — исправьте причину, иначе сигналы теряются.")
@@ -256,7 +265,7 @@ async def build(fresh=False):
                    "saved_sl": sum(1 for x in res if x["auto"] in ("sl", "be") and x["delta"] > 0), "in_mt5": sum(1 for x in man if x["where"] == "MT5"),
                    "rows": man[:200]},
         "skipped": {"n": len(skipped), "closed": len(sk_closed), "r": round(sum(sk_closed), 2),
-                    "by": [{"key": SKIP_RU.get(k, k), "n": sum(1 for s in skipped if s["reason"] == k),
+                    "by": [{"reason": k, "key": SKIP_RU.get(k, k), "n": sum(1 for s in skipped if s["reason"] == k),
                             "r": round(sum(s["r"] for s in skipped if s["reason"] == k and s["r"] is not None), 2)} for k in RISK_SKIPS
                            if any(s["reason"] == k for s in skipped)]},
     }
