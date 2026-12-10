@@ -1,0 +1,11 @@
+.git
+.emergent
+.screenshots
+**/__pycache__
+**/*.py[cod]
+**/node_modules
+**/build
+**/dist
+backend/tests
+frontend/.cache
+frontend/coverage
