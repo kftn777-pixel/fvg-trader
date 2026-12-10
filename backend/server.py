@@ -6,11 +6,12 @@ import os
 import random
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import quote
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.middleware.cors import CORSMiddleware
 
@@ -2880,6 +2881,27 @@ app.include_router(mt5review.router)
 app.add_middleware(auth.AuthMiddleware)
 app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
+
+_frontend_build = Path(os.environ.get("FRONTEND_BUILD_DIR", ROOT.parent / "frontend" / "build")).resolve()
+
+
+@app.get("/{path:path}", include_in_schema=False)
+async def frontend(path: str):
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(404, "Not Found")
+
+    index = _frontend_build / "index.html"
+    if not index.is_file():
+        raise HTTPException(404, "Not Found")
+
+    target = (_frontend_build / path).resolve()
+    if not target.is_relative_to(_frontend_build):
+        raise HTTPException(404, "Not Found")
+    if target.is_file():
+        return FileResponse(target)
+    if Path(path).suffix:
+        raise HTTPException(404, "Not Found")
+    return FileResponse(index)
 
 
 _jobs = set()
