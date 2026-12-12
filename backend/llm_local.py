@@ -79,7 +79,7 @@ class CloudChat:
         self.system, self.max_tokens = system_message, 4000
         self.akey, self.okey = os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("OPENAI_API_KEY")
         self.amodel = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
-        self.omodel = os.environ.get("OPENAI_MODEL", "gpt-4.1")
+        self.omodel = os.environ.get("OPENAI_MODEL", "astra-6.3")
 
     def with_params(self, max_tokens=None, **_kw):
         self.max_tokens = max_tokens or self.max_tokens
@@ -91,7 +91,7 @@ class CloudChat:
                 yield ev
             return
         async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=10)) as c:
-            if self.akey:
+            if self.akey and not self.okey:
                 r = await c.post("https://api.anthropic.com/v1/messages",
                                  headers={"x-api-key": self.akey, "anthropic-version": "2023-06-01"},
                                  json={"model": self.amodel, "max_tokens": self.max_tokens, "system": self.system,
