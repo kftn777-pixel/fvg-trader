@@ -88,8 +88,8 @@ REVIEW = """Ты — аналитик торговых стратегий. По 
 
 
 async def _llm(system, text, sid):
-    from llm_local import LlmChat, StreamDone, TextDelta, UserMessage
-    chat = LlmChat(api_key=None, session_id=sid, system_message=system).with_model(*MODEL).with_params(max_tokens=4000)
+    from llm_local import CloudChat, StreamDone, TextDelta, UserMessage
+    chat = CloudChat(system_message=system).with_params(max_tokens=4000)
     out = []
     async for ev in chat.stream_message(UserMessage(text=text)):
         if isinstance(ev, TextDelta):
