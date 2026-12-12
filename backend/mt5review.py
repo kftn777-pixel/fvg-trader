@@ -173,7 +173,9 @@ def _advice(d, r_usd):
             lost = -sum(x["delta"] for x in grp)
             if len(grp) >= 2 and lost >= 0.5:
                 worst = _top(grp, "symbol")
-                add(kind, lost, f"{_pl(len(grp), *head)} {tail} (недополучено {lost:.1f}R){f'; чаще всего {worst}' if worst else ''}.")
+                net = -d["manual"].get("delta", 0) if isinstance(d["manual"].get("delta"), (int, float)) else None
+                note = f"; с учётом удачных ручных закрытий итог {-net:+.1f}R, суммы не складывайте" if net is not None and net < lost - 0.5 else ""
+                add(kind, lost, f"{_pl(len(grp), *head)} {tail} (недополучено {lost:.1f}R{note}){f'; чаще всего {worst}' if worst else ''}.")
         good = sum(x["delta"] for x in saved)
         if len(saved) >= 2 and good >= 0.5:
             add("manual_ok", 0, f"{_pl(len(saved), 'ручное закрытие', 'ручных закрытия', 'ручных закрытий')} сберегли {good:.1f}R — сигнал ушёл бы в стоп "
