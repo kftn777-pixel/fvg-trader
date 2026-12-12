@@ -70,3 +70,46 @@ class LlmChat:
             if isinstance(ev, TextDelta):
                 out.append(ev.content)
         return "".join(out)
+
+
+class CloudChat:
+    """Claude (ANTHROPIC_API_KEY) or ChatGPT (OPENAI_API_KEY) for strategy building/backtest AI; falls back to Ollama if no key."""
+
+    def __init__(self, system_message=""):
+        self.system, self.max_tokens = system_message, 4000
+        self.akey, self.okey = os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("OPENAI_API_KEY")
+        self.amodel = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+        self.omodel = os.environ.get("OPENAI_MODEL", "astra-6.3")
+
+    def with_params(self, max_tokens=None, **_kw):
+        self.max_tokens = max_tokens or self.max_tokens
+        return self
+
+    async def stream_message(self, message):
+        if not (self.akey or self.okey):
+            async for ev in LlmChat(system_message=self.system).with_params(max_tokens=self.max_tokens).stream_message(message):
+                yield ev
+            return
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=10)) as c:
+            if self.akey and not self.okey:
+                r = await c.post("https://api.anthropic.com/v1/messages",
+                                 headers={"x-api-key": self.akey, "anthropic-version": "2023-06-01"},
+                                 json={"model": self.amodel, "max_tokens": self.max_tokens, "system": self.system,
+                                       "messages": [{"role": "user", "content": message.text}]})
+                r.raise_for_status()
+                j = r.json()
+                text = "".join(b.get("text", "") for b in j["content"])
+                u = j.get("usage", {})
+                usage = Usage(u.get("input_tokens", 0), u.get("output_tokens", 0))
+            else:
+                r = await c.post("https://api.openai.com/v1/chat/completions",
+                                 headers={"Authorization": f"Bearer {self.okey}"},
+                                 json={"model": self.omodel, "max_completion_tokens": self.max_tokens,
+                                       "messages": [{"role": "system", "content": self.system}, {"role": "user", "content": message.text}]})
+                r.raise_for_status()
+                j = r.json()
+                text = j["choices"][0]["message"]["content"] or ""
+                u = j.get("usage", {})
+                usage = Usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
+        yield TextDelta(text)
+        yield StreamDone(usage)
