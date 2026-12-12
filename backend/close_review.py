@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import os
-from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta
+from llm_local import LlmChat, UserMessage, TextDelta
 import atsim
 import autotrade as at
 import prune
@@ -98,7 +98,7 @@ def _facts(tr, adv):
 
 
 async def _llm(facts):
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"close-{os.urandom(4).hex()}",
+    chat = LlmChat(api_key=None, session_id=f"close-{os.urandom(4).hex()}",
                    system_message="Ты разбираешь закрытые сделки FVG-стратегии. Пиши по-русски, 2–4 коротких предложения, без markdown и списков. "
                                   "Объясни, почему сделка закрылась так. Улучшение упоминай только то, что дано во входных данных, ничего не придумывай.").with_model(*MODEL)
     out = []

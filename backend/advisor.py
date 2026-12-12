@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
+from llm_local import LlmChat, StreamDone, TextDelta, UserMessage
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -25,14 +25,9 @@ router = APIRouter(prefix="/api/advisor")
 MSK = timezone(timedelta(hours=3))
 H = facts.H
 MODELS = {  # id: (provider, name, $ per 1M input, $ per 1M output, extra output tokens for reasoning)
-    "claude-sonnet-5-5": ("anthropic", "Claude Sonnet 5.5", 3.0, 15.0, 0),
-    "gpt-5.6-terra": ("openai", "GPT-5.6 Terra", 1.75, 14.0, 1500),
-    "gemini-3.1-pro-preview": ("gemini", "Gemini 3.1 Pro", 2.0, 12.0, 3000),
-    "claude-haiku-5-5": ("anthropic", "Claude Haiku 5.5 · быстрый", 1.0, 5.0, 0),
-    "gpt-5.4-mini": ("openai", "GPT-5.4 mini · быстрый", 0.25, 2.0, 1000),
-    "gemini-3-flash-preview": ("gemini", "Gemini 3 Flash · быстрый", 0.5, 3.0, 1000),
+    "ollama": ("ollama", "Ollama (свой ИИ)", 0.0, 0.0, 0),
 }
-DEFAULT = {"free_on": False, "paid_on": False, "model": "claude-sonnet-5-5", "every_h": 1, "max_cost": 0.10, "tg": True, "calendar": True, "headlines": True, "cards": True}
+DEFAULT = {"free_on": False, "paid_on": False, "model": "ollama", "every_h": 1, "max_cost": 0.10, "tg": True, "calendar": True, "headlines": True, "cards": True}
 ADV_RU = {"hold": "Держать", "be": "Стоп в безубыток", "partial": "Зафиксировать часть", "tighten": "Ужать стоп", "close": "Закрыть"}
 ARROW = {"up": "↑", "down": "↓", "flat": "↔"}
 DIR_RU = {"long": "лонг", "short": "шорт"}
@@ -104,14 +99,14 @@ def _budget(chars, n, mid, cap):
     _, _, pin, pout, extra = MODELS[mid]
     est_in = int(chars / 2.5) + 50
     left = cap - est_in * pin / 1e6
-    max_out = int(left / pout * 1e6) if left > 0 else 0
+    max_out = (int(left / pout * 1e6) if pout else 8000) if left > 0 else 0
     need_min, want = 700 * n + 300 + extra, 1200 * n + 600 + extra
     return (min(max_out, want) if max_out >= need_min else None), round(est_in * pin / 1e6 + need_min * pout / 1e6, 4)
 
 
 async def _llm(mid, prompt, max_tokens):
-    prov = MODELS[mid][0]
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"adv-{new_id()}", system_message=SYSTEM).with_model(prov, mid).with_params(max_tokens=max_tokens)
+    prov = "ollama"
+    chat = LlmChat(api_key=None, session_id=f"adv-{new_id()}", system_message=SYSTEM).with_model(prov, mid).with_params(max_tokens=max_tokens)
     out, usage = [], None
     async for ev in chat.stream_message(UserMessage(text=prompt)):
         if isinstance(ev, TextDelta):
@@ -200,7 +195,7 @@ async def run_free(F, trigger):
 
 async def run_paid(F, c, trigger):
     acc = await access()
-    cap, mid = await cap_for(c, acc), c["model"]
+    cap, mid = await cap_for(c, acc), (c["model"] if c["model"] in MODELS else "ollama")
     base = {"model": mid, "model_name": MODELS[mid][1], "cap": cap}
     prompt, mt = None, None
     for heads in ([True, False] if c["headlines"] else [False]):

@@ -112,7 +112,7 @@ PROMPT = """Ты — внутренняя память торговой плат
 
 async def distill():
     """One Claude call: condense the data into ≤ 25 lessons (kind ai)."""
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    from llm_local import LlmChat, UserMessage
     from assistant import MODEL
     auto = await learn_auto()
     notes = [r["text"] async for r in db.memory.find({"kind": "user"}, {"text": 1}).sort("at", -1).limit(40)]
@@ -121,7 +121,7 @@ async def distill():
               async for t in db.trades.find({"source": "live", "status": "closed", "result_r": {"$ne": None}, "closed_time": {"$gte": since}},
                                             {"symbol": 1, "strategy": 1, "direction": 1, "result_r": 1, "outcome": 1}).sort("closed_time", -1).limit(80)]
     data = {"факты": [f["text"] for f in auto], "указания пользователя": notes, "сделки за 14 дней": trades}
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=f"mem-{new_id()}",
+    chat = LlmChat(api_key=None, session_id=f"mem-{new_id()}",
                    system_message=PROMPT.format(n=AI_MAX, topics=list(TOPICS))).with_model(*MODEL)
     raw = await chat.send_message(UserMessage(text=json.dumps(data, ensure_ascii=False)))
     m = re.search(r"\[.*\]", raw or "", re.S)
