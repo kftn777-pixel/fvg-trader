@@ -6,7 +6,7 @@ import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+from llm_local import LlmChat, UserMessage, TextDelta, StreamDone
 import autotrade as at
 import bybit_exec as bx
 import help_kb
@@ -15,7 +15,7 @@ from engine import engine_params
 from stats import metrics
 
 log = logging.getLogger("assistant")
-MODEL = ("anthropic", "claude-opus-5-5")
+MODEL = ("ollama", "local")
 HISTORY = 20
 UI = json.load(open(os.path.join(os.path.dirname(__file__), "help_ui.json"), encoding="utf-8"))
 PAGES = {"/": "Терминал", "/journal": "Журнал", "/stats": "Статистика", "/breakouts": "Пробои", "/autotrade": "Автоторговля", "/self": "Самоанализ",
@@ -125,8 +125,8 @@ async def stream(sid, text, page):
     past = (await history(sid))[-HISTORY:]
     await db.assistant_messages.insert_one({"session_id": sid, "role": "user", "text": text, "page": page, "at": now_iso()})
     msgs = [{"role": "system", "content": await system_prompt(page)}] + [{"role": m["role"], "content": m["text"]} for m in past]
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=sid, system_message="", initial_messages=msgs).with_model(*MODEL).with_params(
-        max_tokens=8000, extra_body={"thinking": {"type": "adaptive"}})
+    chat = LlmChat(api_key=None, session_id=sid, system_message="", initial_messages=msgs).with_model(*MODEL).with_params(
+        max_tokens=8000)
     out = []
     try:
         async for ev in chat.stream_message(UserMessage(text=text)):

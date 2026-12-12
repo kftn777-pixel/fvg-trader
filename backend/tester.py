@@ -17,7 +17,7 @@ from stats import metrics
 from tenant import PerUser
 
 log = logging.getLogger("tester")
-MODEL = ("anthropic", "claude-sonnet-5-5")
+MODEL = ("ollama", "local")
 GRAN = {"H1": "H1", "H4": "H4", "D1": "D", "W1": "W"}
 PER_YEAR = {"H1": 6300, "H4": 1600, "D1": 270, "W1": 53}
 WARMUP = 300
@@ -88,8 +88,8 @@ REVIEW = """Ты — аналитик торговых стратегий. По 
 
 
 async def _llm(system, text, sid):
-    from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
-    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=sid, system_message=system).with_model(*MODEL).with_params(max_tokens=4000)
+    from llm_local import LlmChat, StreamDone, TextDelta, UserMessage
+    chat = LlmChat(api_key=None, session_id=sid, system_message=system).with_model(*MODEL).with_params(max_tokens=4000)
     out = []
     async for ev in chat.stream_message(UserMessage(text=text)):
         if isinstance(ev, TextDelta):
