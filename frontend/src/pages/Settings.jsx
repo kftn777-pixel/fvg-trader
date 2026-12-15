@@ -10,6 +10,7 @@ import { TwinPanel } from "@/components/sync/TwinPanel";
 import { OwnBot } from "@/components/settings/OwnBot";
 import { Mt5Feed } from "@/components/settings/Mt5Feed";
 import { PureMode } from "@/components/presets/PureMode";
+import { WatchdogPanel } from "@/components/autotrade/WatchdogPanel";
 
 const ALL_PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURNZD", "EURCAD", "GBPJPY", "GBPCHF", "GBPAUD", "GBPNZD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDNZD", "AUDCAD", "NZDJPY", "NZDCHF", "NZDCAD", "CADJPY", "CADCHF", "CHFJPY", "XAUUSD"];
 
@@ -113,6 +114,7 @@ export default function Settings() {
       </div>
 
       <Mt5Feed />
+      <WatchdogPanel />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title={`Инструменты · ${s.pairs.length}/${ALL_PAIRS.length}`} className="lg:col-span-2" testId="settings-pairs-panel">
