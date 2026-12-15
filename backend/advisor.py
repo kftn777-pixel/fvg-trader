@@ -25,9 +25,9 @@ router = APIRouter(prefix="/api/advisor")
 MSK = timezone(timedelta(hours=3))
 H = facts.H
 MODELS = {  # id: (provider, name, $ per 1M input, $ per 1M output, extra output tokens for reasoning)
-    "ollama": ("ollama", "Ollama (свой ИИ)", 0.0, 0.0, 0),
+    "openai": ("openai", "ChatGPT (gpt-4o-mini)", 0.15, 0.60, 0),
 }
-DEFAULT = {"free_on": False, "paid_on": False, "model": "ollama", "every_h": 1, "max_cost": 0.10, "tg": True, "calendar": True, "headlines": True, "cards": True}
+DEFAULT = {"free_on": False, "paid_on": False, "model": "openai", "every_h": 1, "max_cost": 0.10, "tg": True, "calendar": True, "headlines": True, "cards": True}
 ADV_RU = {"hold": "Держать", "be": "Стоп в безубыток", "partial": "Зафиксировать часть", "tighten": "Ужать стоп", "close": "Закрыть"}
 ARROW = {"up": "↑", "down": "↓", "flat": "↔"}
 DIR_RU = {"long": "лонг", "short": "шорт"}
@@ -105,7 +105,7 @@ def _budget(chars, n, mid, cap):
 
 
 async def _llm(mid, prompt, max_tokens):
-    prov = "ollama"
+    prov = "openai"
     chat = LlmChat(api_key=None, session_id=f"adv-{new_id()}", system_message=SYSTEM).with_model(prov, mid).with_params(max_tokens=max_tokens)
     out, usage = [], None
     async for ev in chat.stream_message(UserMessage(text=prompt)):
@@ -195,7 +195,7 @@ async def run_free(F, trigger):
 
 async def run_paid(F, c, trigger):
     acc = await access()
-    cap, mid = await cap_for(c, acc), (c["model"] if c["model"] in MODELS else "ollama")
+    cap, mid = await cap_for(c, acc), (c["model"] if c["model"] in MODELS else "openai")
     base = {"model": mid, "model_name": MODELS[mid][1], "cap": cap}
     prompt, mt = None, None
     for heads in ([True, False] if c["headlines"] else [False]):
