@@ -2,8 +2,9 @@
 
 ## Product intent & audience
 
-- Crypto/forex autotrading web app that places orders on exchanges (primary: Bybit) via a trading bot; also supports an MT5 advisor as an alternative executor.
-- Owner/operator audience: single user managing live trading from an admin-style dashboard (Autotrade page with a Bybit panel including proxy settings and "Check connection").
+- Crypto/forex autotrading web app placing orders on exchanges (primary: Bybit) via a trading bot; MT5 advisor exists as an alternative executor.
+- Single owner/operator managing live trading from an admin-style dashboard (Autotrade page with Bybit panel: proxy settings, "Check connection").
+- New subsystem: 24/7 AI watchdog (background worker) that monitors system health, applies safe auto-fixes, sends Telegram alerts, and periodically requests AI profit-tuning advice.
 
 ## Brand personality & voice
 
@@ -11,21 +12,29 @@
 
 ## Visual design & UX direction
 
-- Standard admin dashboard layout; Bybit configuration panel on the Autotrade page with fields for proxy credentials (`http://user:pass@host:port`) and a connection-check button that reports wallet balance on success.
-- No distinct visual identity established yet; treat UI as utilitarian.
+- Utilitarian admin dashboard layout; Bybit configuration panel on the Autotrade page (proxy credentials `http://user:pass@host:port`, connection-check button reporting wallet balance on success).
+- New Watchdog panel on the Autotrade page, placed under the Margin Call guard: live connection status/balance, on/off switches for monitoring and AI advice, "Ask for advice now" button, latest AI advice display.
+- Codebase patterns: Panel primitive on Autotrade page render area; backend alert/assistant loop patterns in `server.py`; core modules access `db` collections.
 
 ## Decisions, constraints & rationale
 
-- All Bybit API traffic (orders, wallet checks, testnet executor) is routed through an HTTP proxy because Bybit blocks the hosting server's country; proxy is configured in app settings, not hardcoded.
-- Production frontend deployed at `https://frontend-production-79d60db3.up.railway.app/` (Railway); frontend and backend both respond/healthy.
-- Diagnosed outage (orders not placing): the configured proxy at `81.199113.232:3696` refuses all connections from all locations — dead/expired lease — so no Bybit calls go out. App has a dedicated error message for this case.
-- Separate account-side blocker: Bybit error 110126 — required agreement must be signed on Bybit before trading the flagged contract; persists even after proxy is fixed.
-- Recommended fix path (no code changes): obtain working proxy (VPS in Germany/NL viable), update proxy in Bybit panel, sign Bybit agreement, verify via "Check connection".
-- MT5 executor path requires a connected MT5 terminal with Algo Trading enabled; evidence pointed to Bybit proxy as the actual culprit.
+- All Bybit API traffic (orders, wallet checks, testnet executor) routed through HTTP proxy because Bybit blocks the hosting server's country; proxy configured in app settings, not hardcoded. Prior proxy lease died (refused all connections), causing an order outage; fix path: working proxy (VPS in Germany/NL viable) + sign Bybit agreement (error 110126), verify via "Check connection".
+- MT5 executor path requires a connected MT5 terminal with Algo Trading enabled.
+- Watchdog design decisions:
+  - Checks every minute: executor connection, rejected/skipped-order spike (last hour), no signals in 24h while trading on, executor last-order error (e.g., Bybit agreement error).
+  - Safe auto-fixes only: cleans up orders hanging from finished trades, cancels stale test orders; never trades or touches live positions autonomously.
+  - Telegram alerts: once per incident (no spam) plus recovery messages; reuses existing Telegram connection.
+  - AI advice every 6 hours: read-only, secrets-free snapshot (settings, engine params, balance, recent orders, backtest-as-in-autotrade) sent to the built-in AI (Ollama); returns 3–5 tuning recommendations, sent to Telegram and stored in app.
+  - Watchdog starts 3 minutes after boot to let executors settle.
+  - If Ollama is unreachable, monitoring/alerting continues; only advice is skipped and retried next cycle.
+- Backend: new `watchdog.py` module wired into `server.py` startup and API routes for the panel; `_state_doc` made properly async (was sync wrapper over async call).
+- Deployment: production frontend at `https://frontend-production-79d60db3.up.railway.app/` (Railway); frontend and backend healthy.
 
 ## Open questions & assumptions
 
 - Assumed Bybit executor is the active one; MT5 advisor role/config unverified.
-- Proxy credentials/auth scheme stored in app settings; avoid persisting any credentials in memory.
 - Unresolved: whether user has replaced the proxy and signed the Bybit agreement; whether orders flow afterward.
 - Whether testnet executor shares the same proxy dependency (code suggests yes) — confirm after proxy replacement.
+- Watchdog unverified in live conditions (no DB in sandbox; pytest skipped) — first real run happens post-deploy; confirm incidents/alerts fire correctly.
+- Confirm Ollama service reachability in production for AI advice.
+- Proxy credentials/auth stored in app settings; never persist credentials in memory.
