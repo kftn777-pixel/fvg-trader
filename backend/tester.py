@@ -17,7 +17,7 @@ from stats import metrics
 from tenant import PerUser
 
 log = logging.getLogger("tester")
-MODEL = ("ollama", "local")
+MODEL = ("openai", "gpt-4o-mini")
 GRAN = {"H1": "H1", "H4": "H4", "D1": "D", "W1": "W"}
 PER_YEAR = {"H1": 6300, "H4": 1600, "D1": 270, "W1": 53}
 WARMUP = 300

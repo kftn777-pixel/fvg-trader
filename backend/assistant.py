@@ -15,7 +15,7 @@ from engine import engine_params
 from stats import metrics
 
 log = logging.getLogger("assistant")
-MODEL = ("ollama", "local")
+MODEL = ("openai", "gpt-4o-mini")
 HISTORY = 20
 UI = json.load(open(os.path.join(os.path.dirname(__file__), "help_ui.json"), encoding="utf-8"))
 PAGES = {"/": "Терминал", "/journal": "Журнал", "/stats": "Статистика", "/breakouts": "Пробои", "/autotrade": "Автоторговля", "/self": "Самоанализ",
