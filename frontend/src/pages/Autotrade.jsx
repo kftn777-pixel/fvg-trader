@@ -4,6 +4,7 @@ import { PositionActions } from "@/components/autotrade/PositionActions";
 import { EaConnect } from "@/components/autotrade/EaConnect";
 import { BybitPanel, ConfirmBanner } from "@/components/autotrade/BybitPanel";
 import { LiveGuard } from "@/components/autotrade/LiveGuard";
+import { WatchdogPanel } from "@/components/autotrade/WatchdogPanel";
 import { GridPanel } from "@/components/autotrade/GridPanel";
 import { WTarget } from "@/components/autotrade/WTarget";
 import { TunerPanel } from "@/components/autotrade/TunerPanel";
@@ -207,6 +208,7 @@ export default function Autotrade() {
         </div>
       </Panel>
       <LiveGuard />
+      <WatchdogPanel />
       {!bb && <Panel title="Как подключить" testId="at-howto">
         <ol className="text-sm text-neutral-400 space-y-1 list-decimal pl-5 max-w-4xl">
           <li>Откройте демо-счёт у любого MT5-брокера (например, Bybit MT5 TradFi) и войдите в терминал MT5 на ПК или VPS — он должен работать постоянно. Скачивайте советник в рабочей (опубликованной) версии приложения: preview засыпает, и советник теряет связь.</li>

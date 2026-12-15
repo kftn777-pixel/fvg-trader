@@ -31,6 +31,7 @@ from stats import compute, parse_strategy_csv, metrics, heat_matrix
 import telegram_client as tg
 import selfanalysis as sa
 import selfimprove as si
+import watchdog
 import breakout as bo
 import bo_analysis as boa
 import bo_entry as boe
@@ -2861,6 +2862,31 @@ async def pairrank_get():
     return {**await pairrank.get(), "model_job": posodds.job()}
 
 
+class WatchdogPatch(BaseModel):
+    on: Optional[bool] = None
+    advice: Optional[bool] = None
+
+
+@api.get("/watchdog")
+async def watchdog_get():
+    return await watchdog.status()
+
+
+@api.put("/watchdog")
+async def watchdog_put(body: WatchdogPatch):
+    patch = {k: v for k, v in body.dict().items() if v is not None}
+    await watchdog.save(patch)
+    return await watchdog.status()
+
+
+@api.post("/watchdog/advice")
+async def watchdog_advice():
+    doc = await watchdog.advice(force=True)
+    if not doc:
+        raise HTTPException(409, "советы ИИ выключены в настройках watchdog")
+    return doc
+
+
 @api.get("/datacheck")
 async def datacheck_report():
     import datacheck
@@ -2932,6 +2958,7 @@ async def startup():
     asyncio.create_task(twin.loop())
     asyncio.create_task(poscard.loop())
     asyncio.create_task(_datacheck_loop())
+    asyncio.create_task(watchdog.loop())
 
 
 async def _datacheck_loop():
