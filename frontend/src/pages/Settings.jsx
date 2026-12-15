@@ -31,6 +31,7 @@ export default function Settings() {
   const [form, setForm] = useState({});
   const [chats, setChats] = useState([]);
   const [hook, setHook] = useState(null);
+  const [okey, setOkey] = useState("");
   const [report, setReport] = useState("");
   const loadHook = () => api.get("/telegram/webhook-info").then((r) => setHook(r.data)).catch(() => setHook(null));
   const load = () => api.get("/settings").then((r) => { setS(r.data); setForm({ risk_limit_pct: r.data.risk_limit_pct, default_risk_pct: r.data.default_risk_pct, limit_cancel_bars: r.data.limit_cancel_bars, telegram_chat_id: r.data.telegram_chat_id, oanda_account: r.data.oanda_account, oanda_token: "", oanda_env: r.data.oanda_env, tv_exchange: r.data.tv_exchange }); });
@@ -138,6 +139,19 @@ export default function Settings() {
           </div>
         </Panel>
       </div>
+
+      <Panel title="ИИ (ChatGPT)" testId="settings-ai-panel">
+        <div className="text-xs mb-3 font-mono" data-testid="ai-status">
+          {s.openai_configured ? <span className="text-emerald-400">● ключ подключён ({s.openai_key_masked})</span> : <span className="text-amber-400">● ключ не задан — советы идут от локальной модели</span>}
+        </div>
+        <Field label="OpenAI API-ключ" hint="Ключ вида sk-… хранится на бэкенде, в браузер не возвращается; используется наблюдателем и тестером стратегий">
+          <Input data-testid="ai-key-input" type="password" placeholder="sk-…" value={okey} onChange={(e) => setOkey(e.target.value)} />
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <Btn primary data-testid="ai-key-save" onClick={() => call(() => api.put("/settings", { openai_key: okey }), () => { toast.success("Ключ сохранён"); setOkey(""); load(); })} disabled={!okey.trim()}>Сохранить</Btn>
+          <Btn data-testid="ai-key-test" onClick={() => call(() => api.post("/settings/ai-test"), (d) => toast.success(`ИИ отвечает: ${d.reply}`))}>Проверить</Btn>
+        </div>
+      </Panel>
 
       <Panel title="Вечерняя сводка · Пн–Пт 21:00 МСК" testId="settings-report-panel">
         <p className="text-xs text-neutral-500 mb-3">Открытые сделки, риск по валютам и итог дня в R. Отправляется автоматически по расписанию.</p>

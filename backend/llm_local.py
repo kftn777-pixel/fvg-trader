@@ -9,6 +9,12 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama.railway.internal:11434"
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
 
 
+async def settings_openai_key():
+    """OpenAI key entered on the Settings page (stored in app settings), if any."""
+    from core import get_settings
+    return ((await get_settings()).get("openai_key") or "").strip() or None
+
+
 @dataclass
 class UserMessage:
     text: str
@@ -75,9 +81,9 @@ class LlmChat:
 class CloudChat:
     """Claude (ANTHROPIC_API_KEY) or ChatGPT (OPENAI_API_KEY) for strategy building/backtest AI; falls back to Ollama if no key."""
 
-    def __init__(self, system_message=""):
+    def __init__(self, system_message="", openai_key=None):
         self.system, self.max_tokens = system_message, 4000
-        self.akey, self.okey = os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("OPENAI_API_KEY")
+        self.akey, self.okey = os.environ.get("ANTHROPIC_API_KEY"), openai_key or os.environ.get("OPENAI_API_KEY")
         self.amodel = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
         self.omodel = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 

@@ -42,8 +42,9 @@ async def _notify(text):
 
 async def _llm(text):
     """ChatGPT when an OpenAI key is configured (falls back to the local model otherwise), same as the strategy builder."""
-    from llm_local import CloudChat, UserMessage
-    chat = CloudChat(system_message="Ты — ИИ-наблюдатель торговой системы FVG Trader. Отвечай по-русски, коротко, списком, без гарантий прибыли.")
+    from llm_local import CloudChat, UserMessage, settings_openai_key
+    chat = CloudChat(system_message="Ты — ИИ-наблюдатель торговой системы FVG Trader. Отвечай по-русски, коротко, списком, без гарантий прибыли.",
+                     openai_key=await settings_openai_key())
     return await chat.with_params(max_tokens=1200).send_message(UserMessage(text=text))
 
 

@@ -123,6 +123,7 @@ class SettingsPatch(BaseModel):
     telegram_chat_id: Optional[str] = None
     telegram_enabled: Optional[bool] = None
     oanda_token: Optional[str] = None
+    openai_key: Optional[str] = None
     oanda_account: Optional[str] = None
     oanda_env: Optional[Literal["practice", "live"]] = None
     limit_cancel_bars: Optional[int] = None
@@ -144,9 +145,12 @@ async def _me_doc():
 
 async def _public_settings(s):
     token, acct, env = oanda_creds(s)
-    out = {k: v for k, v in s.items() if k not in ("oanda_token", "sync_key", "sync_remote")}
+    out = {k: v for k, v in s.items() if k not in ("oanda_token", "sync_key", "sync_remote", "openai_key")}
     out["oanda_configured"] = bool(token)
     out["oanda_token_masked"] = (token[:4] + "…" + token[-4:]) if token else ""
+    okey = s.get("openai_key") or os.environ.get("OPENAI_API_KEY")
+    out["openai_configured"] = bool(okey)
+    out["openai_key_masked"] = (okey[:7] + "…" + okey[-4:]) if okey else ""
     out["telegram_bot_configured"] = bool(tenant.tg_token())
     u = await _me_doc() or {}
     out["telegram_own_bot"] = bool(u.get("tg_token"))
@@ -609,7 +613,24 @@ async def update_settings(p: SettingsPatch):
         patch["engine"] = {**cur, **patch["engine"], **({"enabled": {**(cur.get("enabled") or {}), **patch["engine"]["enabled"]}} if "enabled" in patch["engine"] else {})}
     if tenant.is_admin() and any(k in patch for k in ("oanda_token", "oanda_env", "candle_source", "tv_exchange")):
         await db.candle_cache.delete_many({})
+    if "openai_key" in patch:
+        patch["openai_key"] = patch["openai_key"].strip()
+        if not patch["openai_key"]:
+            patch.pop("openai_key")  # empty = keep the stored key
     return await _public_settings(await save_settings(patch))
+
+
+@api.post("/settings/ai-test")
+async def ai_test():
+    from llm_local import CloudChat, UserMessage, settings_openai_key
+    chat = CloudChat(system_message="Ответь ровно одним словом.", openai_key=await settings_openai_key())
+    try:
+        text = (await chat.send_message(UserMessage(text="Скажи: ок"))).strip()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"ИИ не ответил: {e}")
+    if not text:
+        raise HTTPException(502, "ИИ вернул пустой ответ")
+    return {"ok": True, "reply": text[:100]}
 
 
 @api.post("/settings/pause")
