@@ -3,17 +3,18 @@
 ## Product intent & audience
 
 - Crypto/forex autotrading web app placing orders on exchanges (primary: Bybit) via a trading bot; MT5 advisor exists as an alternative executor.
-- Single owner/operator managing live trading from an admin-style dashboard (Autotrade page with Bybit panel: proxy settings, "Check connection").
+- Single owner/operator managing live trading from an admin-style dashboard (Autotrade and Settings pages; Bybit panel with proxy settings and "Check connection").
 - 24/7 AI watchdog (background worker) monitors system health, applies safe auto-fixes, sends Telegram alerts, and periodically requests AI profit-tuning advice.
 
 ## Brand personality & voice
 
-- Functional, technical troubleshooting tone; UI copy includes Russian-language error messages, suggesting a Russian-speaking end user.
+- Functional, technical troubleshooting tone; UI copy includes Russian-language error messages/labels (e.g. "ИИ-наблюдатель 24/7"), suggesting a Russian-speaking end user.
 
 ## Visual design & UX direction
 
-- Utilitarian admin dashboard layout; Bybit configuration panel on the Autotrade page (proxy credentials `http://user:pass@host:port`, connection-check button reporting wallet balance on success).
-- Watchdog panel on the Autotrade page under the Margin Call guard: live connection status/balance, on/off switches for monitoring and AI advice, "Ask for advice now" button, latest AI advice display.
+- Utilitarian admin dashboard; Watchdog panel ("ИИ-наблюдатель 24/7") deliberately mirrored in two places: Autotrade page (under Margin Call guard) and Settings page (among the engine/feed panels) — identical panel component, same data, in both locations.
+- Watchdog panel shows live connection status/balance, on/off switches for monitoring and AI advice, "Ask for advice now" button, latest AI advice display.
+- Bybit panel uses proxy credentials format `http://user:pass@host:port`; connection-check button reports wallet balance on success.
 - Codebase patterns: Panel primitive on Autotrade page render area; backend alert/assistant loop patterns in `server.py`; core modules access `db` collections.
 
 ## Decisions, constraints & rationale
@@ -26,9 +27,10 @@
   - Telegram alerts once per incident plus recovery messages; reuses existing Telegram connection.
   - AI advice every 6 hours: read-only, secrets-free snapshot sent to the AI advisor; returns 3–5 tuning recommendations, sent to Telegram and stored in app.
   - Starts 3 minutes after boot; if AI provider unreachable, monitoring/alerting continue and advice is retried next cycle.
-- AI advisor switched from local-only (Ollama) to ChatGPT via the project's cloud chat helper: uses ChatGPT when `OPENAI_API_KEY` is set, otherwise falls back to the local model. OpenAI key lives in backend secrets (never in memory). User wants ChatGPT as the advisor.
-- Backend: `watchdog.py` wired into `server.py` startup and API routes; `_state_doc` made properly async.
-- Deployment: production at `https://frontend-production-79d60db3.up.railway.app/` (Railway); frontend and backend healthy.
+- AI advisor uses ChatGPT when `OPENAI_API_KEY` is set, otherwise falls back to the local model. Key lives in backend secrets (never in memory). User wants ChatGPT as the advisor.
+- ChatGPT default model fixed to `gpt-4o-mini` (previous default was a non-standard name that could fail with a regular OpenAI key); `OPENAI_MODEL` backend setting overrides it if set.
+- `watchdog.py` wired into `server.py` startup and API routes; `_state_doc` made properly async.
+- Deployment: production at `https://frontend-production-79d60db3.up.railway.app/` (Railway); amendments above (Settings-page watchdog + model default) require backend + frontend redeploy to go live.
 
 ## Open questions & assumptions
 
@@ -37,3 +39,4 @@
 - Whether testnet executor shares the same proxy dependency — confirm after proxy replacement.
 - Watchdog unverified in live conditions (no DB in sandbox); confirm incidents/alerts fire correctly post-deploy.
 - Confirm `OPENAI_API_KEY` (and optional `OPENAI_MODEL`) are set as Railway backend secrets so ChatGPT is actually used in production; without it, advice silently falls back to the local model.
+- Verify after redeploy that the Watchdog panel renders correctly on the Settings page alongside existing panels.
