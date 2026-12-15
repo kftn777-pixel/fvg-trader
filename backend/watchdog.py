@@ -41,9 +41,10 @@ async def _notify(text):
 
 
 async def _llm(text):
-    from llm_local import LlmChat, UserMessage
-    chat = LlmChat(session_id="watchdog", system_message="").with_params(max_tokens=1200)
-    return await chat.send_message(UserMessage(text=text))
+    """ChatGPT when an OpenAI key is configured (falls back to the local model otherwise), same as the strategy builder."""
+    from llm_local import CloudChat, UserMessage
+    chat = CloudChat(system_message="Ты — ИИ-наблюдатель торговой системы FVG Trader. Отвечай по-русски, коротко, списком, без гарантий прибыли.")
+    return await chat.with_params(max_tokens=1200).send_message(UserMessage(text=text))
 
 
 async def _state_doc():
