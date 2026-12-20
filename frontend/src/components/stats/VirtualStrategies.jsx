@@ -65,9 +65,9 @@ const PerSymbol = ({ rows, fixed }) => (
 
 export const VirtualStrategies = () => {
   const [d, setD] = useState(null);
-  const load = useCallback(() => api.get("/vstrat").then((r) => setD(r.data)).catch(() => {}), []);
+  const load = useCallback(() => api.get("/vstrat").then((r) => setD((prev) => (prev && prev.running === r.data.running && prev.stage === r.data.stage && prev.result?.at === r.data.result?.at && prev.cfg.buf_pct === r.data.cfg.buf_pct && prev.cfg.tp_mult === r.data.cfg.tp_mult ? prev : r.data))).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (!d?.running) return undefined; const id = setInterval(load, 3000); return () => clearInterval(id); }, [d?.running, load]);
+  useEffect(() => { if (!d?.running) return undefined; const id = setInterval(load, 5000); return () => clearInterval(id); }, [d?.running, load]);
   const run = async () => { await api.post("/vstrat/run"); toast("Расчёт тестовых стратегий запущен"); load(); };
   useEffect(() => { if (d && !d.result && !d.running) run(); }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return null;

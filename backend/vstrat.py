@@ -124,7 +124,7 @@ def _summary(name, sigs, c, dep, risk_money, pairs):
     rep |= {"pairs": [p for p in pairs if p in syms] + sorted(syms - set(pairs)), "usd_basis": {"risk_usd": round(risk_money, 2)},
             "usd_growth": round(r["final"] - dep, 2), "deposit": dep}
     return {"name": name, "metrics": metrics([x["r"] for x in r["taken"]]), "final": round(r["final"], 2), "return_pct": round((r["final"] / dep - 1) * 100, 2),
-            "max_dd_pct": round(r["max_dd"] * 100, 2), "curve": r["curve"], "taken": len(r["taken"]), "signals": len(sigs)}, rep
+            "max_dd_pct": round(r["max_dd"] * 100, 2), "curve": atsim._thin(r["curve"]), "taken": len(r["taken"]), "signals": len(sigs)}, rep
 
 
 async def run():
