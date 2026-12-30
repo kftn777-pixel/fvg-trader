@@ -32,9 +32,10 @@ export const EnginePanel = ({ signalSource, onSource }) => {
     } catch (e) { toast.error(errMsg(e)); }
   };
   const scan = async () => {
-    await api.post("/engine/scan");
-    toast("Сканирование запущено — результат через ~1 мин");
-    setTimeout(load, 60000);
+    try {
+      await api.post("/engine/observations/scan");
+      toast("Поиск наблюдений запущен. Результат в журнале FVG (без ордеров)");
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const run = st?.last_run;
   return (
@@ -45,7 +46,7 @@ export const EnginePanel = ({ signalSource, onSource }) => {
           <button key={v} data-testid={`signal-source-${v}`} onClick={() => onSource(v)}
             className={`h-8 px-3 text-xs border transition-colors ${signalSource === v ? "border-[#3b82f6] bg-[#3b82f6]/15 text-white" : "border-[#262626] text-neutral-500 hover:text-white"}`}>{l}</button>
         ))}
-        <button data-testid="engine-scan-button" onClick={scan} className="ml-auto flex items-center gap-2 h-8 px-3 text-xs bg-[#3b82f6] hover:bg-blue-500 text-white rounded-sm"><Play className="w-3.5 h-3.5" />Сканировать сейчас</button>
+        <button data-testid="engine-scan-button" onClick={scan} className="ml-auto flex items-center gap-2 h-8 px-3 text-xs bg-[#3b82f6] hover:bg-blue-500 text-white rounded-sm"><Play className="w-3.5 h-3.5" />Искать сетапы (без ордеров)</button>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-3 mb-4">
         {FIELDS.map(([k, l, step]) => { const W = k === "be_at_r" ? "div" : "label"; return (
@@ -74,12 +75,12 @@ export const EnginePanel = ({ signalSource, onSource }) => {
       <div className="flex items-center gap-4">
         <button data-testid="engine-save-button" onClick={save} className="h-9 px-4 text-sm bg-[#3b82f6] hover:bg-blue-500 text-white rounded-sm">Сохранить</button>
         <div data-testid="engine-last-run" className="font-mono text-[11px] text-neutral-500">
-          {run ? `Последний скан: ${fmtDate(run.at)} · пар ${run.pairs} · сетапов ${run.setups.length} · ошибок ${run.errors.length}` : "Сканов ещё не было"}
+          {run ? `Последний скан старого движка: ${fmtDate(run.at)} · пар ${run.pairs} · сетапов ${run.setups.length} · ошибок ${run.errors.length}` : "Сканов ещё не было"}
           {run?.setups?.length > 0 && <span className="text-neutral-300"> — {run.setups.map((x) => `${x.symbol} ${stratLabel(x.strategy)}: ${x.status}`).join(", ")}</span>}
         </div>
       </div>
       <p className="text-[11px] text-neutral-600 mt-3">Безубыток выключен — стоп не переносится на вход ни у новых, ни у уже открытых сделок (MT5 и Bybit); бэктест и самоанализ тоже считаются без него. Уже перенесённые стопы остаются как есть.</p>
-      <p className="text-[11px] text-neutral-600 mt-1">Автоскан каждые 15 минут (после публикации). Новые сетапы ищутся только на только что закрытой свече H4; открытые сделки и лимиты сопровождаются по каждой новой свече.</p>
+      <p className="text-[11px] text-neutral-600 mt-1">Фоновый поиск наблюдений использует закрытые свечи H4; результаты и ошибки котировок показаны в журнале. Он не сопровождает позиции и не открывает сделки.</p>
     </Panel>
   );
 };

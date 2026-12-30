@@ -25,6 +25,7 @@ from cbrates import align
 from engine import scan as engine_scan, DEFAULT_ENGINE, manage as engine_manage
 from candles import get_candles
 import backtest as bt
+import setup_scan
 from tvfeed import live_bar
 from bankrates import align_bank, collect as collect_bank_rates, coverage as bank_coverage
 from stats import compute, parse_strategy_csv, metrics, heat_matrix
@@ -1886,6 +1887,21 @@ async def breakout_item_mt5(bid: str, rid: str = Query(...)):
     return m
 
 
+@api.get("/engine/observations")
+async def engine_observations():
+    if not tenant.me() or tenant.me().get("guest"):
+        raise HTTPException(401, "Требуется вход")
+    return await setup_scan.status()
+
+
+@api.post("/engine/observations/scan")
+async def engine_observations_scan(bg: BackgroundTasks):
+    if not tenant.me() or tenant.me().get("guest") or not tenant.me().get("active"):
+        raise HTTPException(401, "Требуется вход")
+    bg.add_task(setup_scan.scan)
+    return {"status": "started"}
+
+
 @api.post("/engine/scan")
 async def engine_scan_now(bg: BackgroundTasks):
     bg.add_task(engine_scan, "manual")
@@ -2932,6 +2948,7 @@ async def startup():
     asyncio.create_task(twin.loop())
     asyncio.create_task(poscard.loop())
     asyncio.create_task(_datacheck_loop())
+    asyncio.create_task(setup_scan.loop())
 
 
 async def _datacheck_loop():

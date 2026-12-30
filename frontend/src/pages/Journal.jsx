@@ -5,6 +5,7 @@ import { Panel, StatusBadge, RValue } from "@/components/Primitives";
 import { TradeDrawer } from "@/components/TradeDrawer";
 import { BreakoutCard } from "@/components/breakouts/BreakoutCard";
 import { MoneyCells, MONEY_HEADERS } from "@/components/journal/MoneyCells";
+import SetupObservations from "@/components/journal/SetupObservations";
 import { CompoundToggle } from "@/components/journal/CompoundToggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -50,6 +51,7 @@ export default function Journal() {
         <h1 className="font-display font-bold tracking-tight text-3xl sm:text-4xl lg:text-5xl">Журнал</h1>
         <p className="text-neutral-500 text-sm mt-2">Каждое событие идемпотентно: символ + стратегия + бар + событие.</p>
       </div>
+      <SetupObservations />
       <div className="flex flex-wrap gap-3">
         <Filter testId="filter-symbol" value={f.symbol} onChange={set("symbol")} placeholder="Пара" options={pairs.map((p) => [p, p])} />
         <Filter testId="filter-strategy" value={f.strategy} onChange={set("strategy")} placeholder="Стратегия" options={[...STRATEGIES.map((s) => [s, STRATEGY_NAMES[s]]), ["BO", "Пробой W"]]} />
